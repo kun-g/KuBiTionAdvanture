@@ -1,0 +1,116 @@
+{
+  "wheatCrop": {
+    "desc": "[小麦]",
+    "timeMax": 96,
+    "timeNeed": 1,
+    "require": {
+      "fertilizer": 4,
+      "seed": 10,
+      "water": 2,
+      "hoe": 1
+    },
+    "itemGet": "wheat",
+    "itemAmount": 24
+  },
+  "fruitCrop": {
+    "desc": "[浆果]",
+    "timeMax": 96,
+    "timeNeed": 1,
+    "require": {
+      "fertilizer": 4,
+      "seed": 10,
+      "water": 2,
+      "hoe": 1
+    },
+    "itemGet": "fruit",
+    "itemAmount": 24
+  },
+  "vegCrop": {
+    "desc": "[生菜]",
+    "timeMax": 96,
+    "timeNeed": 1,
+    "require": {
+      "fertilizer": 4,
+      "seed": 10,
+      "water": 2,
+      "hoe": 1
+    },
+    "itemGet": "veg",
+    "itemAmount": 24
+  },
+  "carrotCrop": {
+    "desc": "[胡萝]",
+    "timeMax": 96,
+    "timeNeed": 1,
+    "require": {
+      "fertilizer": 4,
+      "seed": 10,
+      "water": 2,
+      "hoe": 1
+    },
+    "itemGet": "carrot",
+    "itemAmount": 24
+  },
+  "herbCrop": {
+    "desc": "[草药]",
+    "timeMax": 88,
+    "timeNeed": 1,
+    "require": {
+      "fertilizer": 4,
+      "seed": 10,
+      "water": 2,
+      "hoe": 1
+    },
+    "itemGet": "herb",
+    "itemAmount": 24
+  },
+  "hayCrop": {
+    "desc": "[牧草]",
+    "timeMax": 88,
+    "timeNeed": 1,
+    "require": {
+      "fertilizer": 4,
+      "seed": 10,
+      "hoe": 1
+    },
+    "itemGet": "hay",
+    "itemAmount": 30
+  },
+  "iceCrop": {
+    "desc": "[冰露]",
+    "timeMax": 72,
+    "timeNeed": 1,
+    "require": {
+      "fertilizer": 4,
+      "seed": 10,
+      "water": 2,
+      "hoe": 1
+    },
+    "itemGet": "ice",
+    "itemAmount": 20
+  },
+  "fireCrop": {
+    "desc": "[火草]",
+    "timeMax": 72,
+    "timeNeed": 1,
+    "require": {
+      "fertilizer": 4,
+      "seed": 10,
+      "water": 2,
+      "hoe": 1
+    },
+    "itemGet": "fire",
+    "itemAmount": 20
+  },
+  "wood": {
+    "desc": "[榕树]",
+    "timeMax": 178,
+    "timeNeed": 1,
+    "require": {
+      "wood": 5,
+      "water": 20
+    },
+    "itemGet": "wood",
+    "itemAmount": 80
+  }
+}

@@ -1,0 +1,214 @@
+import type { DomainCatalogView, DomainEvent, WorldState } from '../state/world-state.js';
+import { addItemsToBox, consumeRequiredItems } from './inventory.js';
+import { advanceTime, clampVital } from './time.js';
+
+export function collectResource(
+  state: WorldState,
+  placeId: string,
+  resourceId: string,
+  times: number,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const placeDef = catalog.getPlace(placeId);
+  const resDef = placeDef?.resource?.[resourceId];
+  if (!placeDef || !resDef) {
+    return { ok: false, errorCode: 'UNKNOWN_RESOURCE', nextState: state, events: [] };
+  }
+  const count = Math.max(1, Math.floor(times));
+  const placeState = state.places[placeId];
+  const remain = placeState?.remainingResources[resourceId] ?? resDef.initAmount ?? 15;
+  if (remain < count) {
+    return { ok: false, errorCode: 'RESOURCE_DEPLETED', nextState: state, events: [] };
+  }
+
+  const psCost = (resDef.require?.ps ?? 0) * count;
+  if (state.player.vitals.ps < psCost) {
+    return { ok: false, errorCode: 'INSUFFICIENT_STAMINA', nextState: state, events: [] };
+  }
+
+  const gained: Record<string, number> = {};
+  for (const [itemId, amt] of Object.entries(resDef.things)) {
+    gained[itemId] = amt * count;
+  }
+
+  let cur: WorldState = {
+    ...state,
+    player: {
+      ...state.player,
+      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, catalog.balance.MAX_STATE) },
+    },
+    places: {
+      ...state.places,
+      [placeId]: {
+        visited: true,
+        remainingResources: {
+          ...(placeState?.remainingResources ?? {}),
+          [resourceId]: remain - count,
+        },
+      },
+    },
+  };
+
+  const added = addItemsToBox(cur, 'bag', gained);
+  cur = added.nextState;
+  const timed = advanceTime(cur, resDef.timeNeed * count, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [...added.events, ...timed.events],
+  };
+}
+
+export function buildOrUpgrade(
+  state: WorldState,
+  buildingId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const def = catalog.getBuilding(buildingId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_BUILDING', nextState: state, events: [] };
+  const consumed = consumeRequiredItems(state, def.require ?? {});
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+
+  const prev = consumed.nextState.buildings[buildingId] ?? { owned: false, level: 0 };
+  const nextLevel = prev.level + 1;
+  let cur: WorldState = {
+    ...consumed.nextState,
+    buildings: {
+      ...consumed.nextState.buildings,
+      [buildingId]: { owned: true, level: nextLevel },
+    },
+  };
+  const events: DomainEvent[] = [
+    ...consumed.events,
+    { type: 'BUILDING_CHANGED', buildingId, newLevel: nextLevel },
+  ];
+
+  const timed = advanceTime(cur, def.timeNeed ?? 1, catalog);
+  return { ok: true, nextState: timed.nextState, events: [...events, ...timed.events] };
+}
+
+export function craftItem(
+  state: WorldState,
+  station: 'make' | 'alchemy' | 'magic',
+  recipeId: string,
+  count: number,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const def = catalog.getRecipe(station, recipeId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_RECIPE', nextState: state, events: [] };
+  if (def.science && !state.player.skills[def.science]) {
+    return { ok: false, errorCode: 'SCIENCE_LOCKED', nextState: state, events: [] };
+  }
+  if (def.event && !state.events[def.event]?.experienced) {
+    return { ok: false, errorCode: 'EVENT_LOCKED', nextState: state, events: [] };
+  }
+  const n = Math.max(1, Math.floor(count));
+  const totalReq: Record<string, number> = {};
+  for (const [k, v] of Object.entries(def.require ?? {})) totalReq[k] = v * n;
+
+  const consumed = consumeRequiredItems(state, totalReq);
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+
+  const yieldCount = (def.amount ?? 1) * n;
+  const added = addItemsToBox(consumed.nextState, 'bag', { [recipeId]: yieldCount });
+  const timed = advanceTime(added.nextState, (def.timeNeed ?? 1) * n, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [...consumed.events, ...added.events, ...timed.events],
+  };
+}
+
+export function cookRecipe(
+  state: WorldState,
+  outputItemId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const recipe = catalog.getCookRecipes().find((r) => r.name === outputItemId);
+  if (!recipe) return { ok: false, errorCode: 'UNKNOWN_COOK_RECIPE', nextState: state, events: [] };
+
+  const req: Record<string, number> = {};
+  for (const ing of recipe.require) req[ing] = (req[ing] ?? 0) + 1;
+
+  const consumed = consumeRequiredItems(state, req);
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+
+  const added = addItemsToBox(consumed.nextState, 'bag', { [outputItemId]: 1 });
+  const timed = advanceTime(added.nextState, catalog.balance.COOK_TIME_NEED, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [...consumed.events, ...added.events, ...timed.events],
+  };
+}
+
+export function researchScience(
+  state: WorldState,
+  scienceId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const def = catalog.getScience(scienceId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_SCIENCE', nextState: state, events: [] };
+  if (def.science && !state.player.skills[def.science]) {
+    return { ok: false, errorCode: 'PREREQUISITE_SCIENCE_LOCKED', nextState: state, events: [] };
+  }
+  if (def.building && !state.buildings[def.building]?.owned) {
+    return { ok: false, errorCode: 'BUILDING_LOCKED', nextState: state, events: [] };
+  }
+  const consumed = consumeRequiredItems(state, def.require ?? {});
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+
+  const nextState: WorldState = {
+    ...consumed.nextState,
+    player: {
+      ...consumed.nextState.player,
+      skills: { ...consumed.nextState.player.skills, [scienceId]: 1 },
+    },
+  };
+  const timed = advanceTime(nextState, def.timeNeed ?? 2, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [...consumed.events, { type: 'SCIENCE_UNLOCKED', scienceId }, ...timed.events],
+  };
+}
+
+export function sleepAtCamp(
+  state: WorldState,
+  hours: number,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const h = Math.max(1, Math.min(12, Math.floor(hours)));
+  const max = catalog.balance.MAX_STATE;
+  const timed = advanceTime(state, h, catalog);
+  if (timed.nextState.dead) {
+    return { ok: true, nextState: timed.nextState, events: timed.events };
+  }
+  const sleepBonus = state.buildings.sleepPlace?.owned ? 1.3 : 1.0;
+  const prev = timed.nextState.player.vitals;
+  const nextVitals = {
+    ...prev,
+    ps: clampVital(prev.ps + h * 10 * sleepBonus, max),
+    hp: clampVital(prev.hp + h * 3 * sleepBonus, max),
+    san: clampVital(prev.san + h * 4 * sleepBonus, max),
+  };
+  return {
+    ok: true,
+    nextState: {
+      ...timed.nextState,
+      player: { ...timed.nextState.player, vitals: nextVitals },
+    },
+    events: [
+      ...timed.events,
+      {
+        type: 'VITALS_CHANGED',
+        delta: {
+          ps: nextVitals.ps - prev.ps,
+          hp: nextVitals.hp - prev.hp,
+          san: nextVitals.san - prev.san,
+        },
+        reason: 'sleep',
+      },
+    ],
+  };
+}

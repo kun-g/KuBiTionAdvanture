@@ -1,0 +1,44 @@
+{
+  "fruitAlco": {
+    "desc": "[果酒]",
+    "timeMax": 72,
+    "timeNeed": 1,
+    "require": {
+      "fruit": 6,
+      "water": 6
+    },
+    "itemGet": "fruitAlco",
+    "itemAmount": 4
+  },
+  "beer": {
+    "desc": "[麦酒]",
+    "timeMax": 72,
+    "timeNeed": 1,
+    "require": {
+      "wheat": 6,
+      "water": 6
+    },
+    "itemGet": "beer",
+    "itemAmount": 4
+  },
+  "alco_beer": {
+    "desc": "[纯化]",
+    "timeMax": 72,
+    "timeNeed": 1,
+    "require": {
+      "beer": 4
+    },
+    "itemGet": "alco",
+    "itemAmount": 4
+  },
+  "alco_fruitAlco": {
+    "desc": "[纯化]",
+    "timeMax": 72,
+    "timeNeed": 1,
+    "require": {
+      "fruitAlco": 4
+    },
+    "itemGet": "alco",
+    "itemAmount": 4
+  }
+}

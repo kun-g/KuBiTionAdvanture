@@ -1,0 +1,35 @@
+import React from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { GamePluginPort, PluginContext } from '@kubition/application';
+import { createAssetManifest, createFallbackAssetManifest, type AssetManifestConfig, type AssetManifestPort } from './assets/manifest.js';
+import { Renderer2DView } from './hud/Renderer2DView.js';
+import { ensureRenderer2DStyles } from './hud/styles.js';
+
+export { createAssetManifest, createFallbackAssetManifest, type AssetManifestConfig, type AssetManifestPort };
+
+export function createRenderer2DPlugin(options?: { readonly manifest?: AssetManifestPort }): GamePluginPort {
+  let reactRoot: Root | null = null;
+  let hostEl: HTMLElement | null = null;
+
+  return {
+    id: 'renderer-2d',
+    kind: 'renderer',
+    mount(ctx: PluginContext, container?: HTMLElement): void {
+      if (!container) return;
+      ensureRenderer2DStyles();
+      hostEl = container;
+      reactRoot = createRoot(container);
+      reactRoot.render(React.createElement(Renderer2DView, { ctx, manifest: options?.manifest }));
+    },
+    unmount(): void {
+      if (reactRoot) {
+        reactRoot.unmount();
+        reactRoot = null;
+      }
+      if (hostEl) {
+        hostEl.innerHTML = '';
+        hostEl = null;
+      }
+    },
+  };
+}

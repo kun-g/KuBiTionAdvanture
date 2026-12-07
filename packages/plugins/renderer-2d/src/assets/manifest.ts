@@ -1,0 +1,79 @@
+export interface BuildingVisual {
+  readonly x: number;
+  readonly y: number;
+  readonly color: number;
+  readonly shape: 'tent' | 'bench' | 'chest' | 'cauldron' | 'trap' | 'box';
+  readonly spriteUrl?: string;
+}
+
+export interface PlaceVisual {
+  readonly x: number;
+  readonly y: number;
+  readonly color: number;
+}
+
+export interface MonsterVisual {
+  readonly spriteUrl?: string;
+  readonly tint?: number;
+}
+
+export interface AssetManifestPort {
+  readonly scenes: Readonly<{
+    readonly campBackdrop?: string;
+    readonly dungeonCorridor?: string;
+  }>;
+  resolveBuilding(buildingId: string, index: number): BuildingVisual;
+  resolvePlace(placeId: string, index: number): PlaceVisual;
+  resolveMonster(monsterId: string): MonsterVisual;
+  listReferencedSpriteUrls(): readonly string[];
+}
+
+export interface AssetManifestConfig {
+  readonly scenes?: AssetManifestPort['scenes'];
+  readonly buildings?: Readonly<Record<string, BuildingVisual>>;
+  readonly places?: Readonly<Record<string, PlaceVisual>>;
+  readonly monsters?: Readonly<Record<string, MonsterVisual>>;
+}
+
+export function createAssetManifest(config: AssetManifestConfig = {}): AssetManifestPort {
+  const scenes = config.scenes ?? {};
+  const buildings = config.buildings ?? {};
+  const places = config.places ?? {};
+  const monsters = config.monsters ?? {};
+
+  return {
+    scenes,
+    resolveBuilding(buildingId: string, index: number): BuildingVisual {
+      const hit = buildings[buildingId];
+      if (hit) return hit;
+      const col = index % 4;
+      const row = Math.floor(index / 4);
+      return { x: 150 + col * 155, y: 265 + row * 56, color: 0x78716c, shape: 'box' };
+    },
+    resolvePlace(placeId: string, index: number): PlaceVisual {
+      const hit = places[placeId];
+      if (hit) return hit;
+      const angle = (index * 1.15) % (Math.PI * 2);
+      return {
+        x: Math.round(380 + Math.cos(angle) * 210),
+        y: Math.round(235 + Math.sin(angle) * 140),
+        color: 0xa69c8e,
+      };
+    },
+    resolveMonster(monsterId: string): MonsterVisual {
+      return monsters[monsterId] ?? {};
+    },
+    listReferencedSpriteUrls(): readonly string[] {
+      const urls = new Set<string>();
+      if (scenes.campBackdrop) urls.add(scenes.campBackdrop);
+      if (scenes.dungeonCorridor) urls.add(scenes.dungeonCorridor);
+      for (const b of Object.values(buildings)) if (b.spriteUrl) urls.add(b.spriteUrl);
+      for (const m of Object.values(monsters)) if (m.spriteUrl) urls.add(m.spriteUrl);
+      return [...urls];
+    },
+  };
+}
+
+export function createFallbackAssetManifest(): AssetManifestPort {
+  return createAssetManifest({});
+}

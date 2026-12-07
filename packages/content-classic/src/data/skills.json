@@ -1,0 +1,105 @@
+{
+  "greedy": {
+    "isTalent": true,
+    "name": "拾荒者",
+    "desc": "每一级使得拾荒以及采集获得的物品增加(100%)。",
+    "buff": 1,
+    "cost": 1,
+    "costInc": 2
+  },
+  "lucky": {
+    "isTalent": true,
+    "name": "幸运儿",
+    "desc": "每一级使得敌人材料掉落增加(50%)。",
+    "buff": 0.5,
+    "cost": 2,
+    "costInc": 2
+  },
+  "durable": {
+    "isTalent": true,
+    "name": "耐久强化",
+    "desc": "每一级使得精神和体力的最大值提升(100%)。",
+    "buff": 1,
+    "cost": 1,
+    "costInc": 2
+  },
+  "physique": {
+    "isTalent": true,
+    "name": "体能强化",
+    "desc": "每一级使得生命、水分、满腹的最大值各提升(100%)。",
+    "buff": 1,
+    "cost": 2,
+    "costInc": 2
+  },
+  "seller": {
+    "isTalent": true,
+    "name": "商业大亨",
+    "desc": "每一级使得商人最大交易量增加(100%)。",
+    "buff": 1,
+    "cost": 1,
+    "costInc": 2
+  },
+  "manage": {
+    "isTalent": true,
+    "name": "经营手腕",
+    "desc": "每一级使得建筑产出速度加快(100%)。",
+    "buff": 1,
+    "cost": 2,
+    "costInc": 2
+  },
+  "fighter": {
+    "isTalent": true,
+    "name": "战斗专家",
+    "desc": "每一级使得伤害额外增加(100%)。",
+    "buff": 1,
+    "cost": 3,
+    "costInc": 2
+  },
+  "blood": {
+    "name": "嗜血",
+    "desc": "当你获得胜利时，将恢复20%的生命。",
+    "buff": 0.2,
+    "one": true
+  },
+  "absorb": {
+    "name": "吸收",
+    "desc": "当你获得胜利时，将恢复20%的精神。",
+    "buff": 0.2,
+    "one": true
+  },
+  "melee": {
+    "name": "格斗技巧",
+    "desc": "每一级使你的近战伤害增加15%。",
+    "buff": 0.15
+  },
+  "shoot": {
+    "name": "射击技巧",
+    "desc": "每一级使你的远程伤害增加15%。",
+    "buff": 0.15
+  },
+  "def": {
+    "name": "防御技巧",
+    "desc": "每一级使你所受的伤害减少10%。",
+    "buff": 0.9
+  },
+  "agile": {
+    "name": "敏捷技巧",
+    "desc": "每一级使你的射程加成1。",
+    "buff": 1
+  },
+  "farm": {
+    "name": "耕种技巧",
+    "desc": "每一级使你的农作物额外获得10%的产量。",
+    "buff": 0.1
+  },
+  "alco": {
+    "name": "酿酒技巧",
+    "desc": "每一级使你的酿酒额外获得15%的产量。",
+    "buff": 0.15
+  },
+  "magic": {
+    "name": "魔法技巧",
+    "desc": "每一级使你的魔法伤害增加15%。",
+    "buff": 0.15
+  }
+}
