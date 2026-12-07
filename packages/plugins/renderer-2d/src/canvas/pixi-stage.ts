@@ -1,5 +1,6 @@
 const persistentTextureCache = new Map<string, import('pixi.js').Texture>();
 const persistentOutlineCache = new Map<string, import('pixi.js').Texture>();
+const persistentRadialGlowCache = new Map<string, import('pixi.js').Texture>();
 const inflightTextureLoads = new Set<string>();
 import { t } from '@kubition/application';
 import type { Application, Container, Graphics, TextStyle } from 'pixi.js';
@@ -169,6 +170,35 @@ export function createPixiStage(
       const outTex = pixi.Texture.from(canvas);
       persistentOutlineCache.set(key, outTex);
       return outTex;
+    } catch {
+      return null;
+    }
+  }
+
+  function getSoftRadialGlowTexture(key: string, centerRgba: string, midRgba: string, edgeRgba: string): import('pixi.js').Texture | null {
+    if (!pixi || typeof document === 'undefined') return null;
+    const cached = persistentRadialGlowCache.get(key);
+    if (cached && !cached.destroyed) return cached;
+    try {
+      const w = 256;
+      const h = 128;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.save();
+      ctx.scale(1, h / w);
+      const grad = ctx.createRadialGradient(w / 2, w / 2, 4, w / 2, w / 2, w / 2);
+      grad.addColorStop(0, centerRgba);
+      grad.addColorStop(0.45, midRgba);
+      grad.addColorStop(1, edgeRgba);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, w);
+      ctx.restore();
+      const tex = pixi.Texture.from(canvas);
+      persistentRadialGlowCache.set(key, tex);
+      return tex;
     } catch {
       return null;
     }
@@ -376,14 +406,39 @@ export function createPixiStage(
     const vpScale = Math.max(0.82, Math.min(1.26, viewH / REF_H));
     const fire = projectPanoramicPoint(CAMP_FIRE_REF_X, CAMP_FIRE_REF_Y, worldW);
 
-    // Soft grounded firelight glow strictly beneath the cooker tripod & cauldron (never smudging over pot front)
+    // Seamless feathered radial-gradient firelight + natural ground contact shadow strictly beneath the bonfire/cooker
     const glow = new pixi.Container();
     glow.label = 'campfire_glow';
-    const outerGlow = new pixi.Graphics();
-    outerGlow.ellipse(fire.x, fire.y + 8 * vpScale, 98 * vpScale, 38 * vpScale).fill({ color: 0xea580c, alpha: night ? 0.18 : 0.10 });
-    outerGlow.ellipse(fire.x, fire.y + 5 * vpScale, 54 * vpScale, 22 * vpScale).fill({ color: 0xf97316, alpha: night ? 0.20 : 0.12 });
-    outerGlow.ellipse(fire.x, fire.y + 2 * vpScale, 24 * vpScale, 10 * vpScale).fill({ color: 0xfde047, alpha: night ? 0.22 : 0.13 });
-    glow.addChild(outerGlow);
+    const groundShadowTex = getSoftRadialGlowTexture(
+      'camp_ground_shadow',
+      'rgba(9, 8, 6, 0.42)',
+      'rgba(9, 8, 6, 0.16)',
+      'rgba(9, 8, 6, 0)'
+    );
+    if (groundShadowTex) {
+      const shSp = new pixi.Sprite(groundShadowTex);
+      shSp.anchor.set(0.5, 0.5);
+      shSp.x = fire.x;
+      shSp.y = fire.y + 12 * vpScale;
+      shSp.width = 128 * vpScale;
+      shSp.height = 46 * vpScale;
+      glow.addChild(shSp);
+    }
+    const fireGlowTex = getSoftRadialGlowTexture(
+      night ? 'camp_fire_glow_night' : 'camp_fire_glow_day',
+      night ? 'rgba(255, 165, 60, 0.28)' : 'rgba(255, 165, 60, 0.22)',
+      night ? 'rgba(245, 130, 40, 0.11)' : 'rgba(245, 130, 40, 0.08)',
+      'rgba(234, 88, 12, 0)'
+    );
+    if (fireGlowTex) {
+      const glowSp = new pixi.Sprite(fireGlowTex);
+      glowSp.anchor.set(0.5, 0.5);
+      glowSp.x = fire.x;
+      glowSp.y = fire.y + 8 * vpScale;
+      glowSp.width = 216 * vpScale;
+      glowSp.height = 84 * vpScale;
+      glow.addChild(glowSp);
+    }
     rootLayer.addChild(glow);
 
     // Mount embers layer inside rootLayer BEFORE building sprites so sparks rise behind the cauldron/bonfire
