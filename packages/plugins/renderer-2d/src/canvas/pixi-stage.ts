@@ -477,40 +477,115 @@ export function createPixiStage(
 
   function drawBattle(vm: GameViewModel): void {
     if (!rootLayer || !pixi) return;
+    const b = vm.battle;
     const bg = new pixi.Graphics();
-    bg.rect(0, 0, W, H).fill(0x161110);
-    bg.ellipse(210, 345, 92, 22).fill({ color: 0x000000, alpha: 0.45 });
-    bg.ellipse(550, 345, 102, 24).fill({ color: 0x000000, alpha: 0.45 });
-
-    bg.circle(210, 212, 22).fill(0xd95d24);
-    bg.poly([176, 332, 190, 242, 230, 242, 244, 332]).fill(0x44403c).stroke({ color: 0xf2ede4, width: 1.5 });
+    bg.rect(0, 0, W, H).fill(0x14110f);
     rootLayer.addChild(bg);
 
-    const pLbl = new pixi.Text({ text: `冒险者 HP ${vm.player.vitals.hp}/${vm.player.maxVital}`, style: labelStyle! });
+    const retScene = b?.returnScene;
+    const bgUrl =
+      retScene?.current === 'dungeon'
+        ? manifest.scenes.dungeonCorridor
+        : retScene?.current === 'home'
+          ? manifest.scenes.campBackdrop
+          : manifest.resolvePlaceBackdrop(retScene?.placeId ?? vm.scene.placeId);
+    const bgTex = bgUrl ? textureCache.get(bgUrl) : undefined;
+    if (bgTex) {
+      const sp = new pixi.Sprite(bgTex);
+      sp.width = W;
+      sp.height = H;
+      sp.alpha = 0.78;
+      rootLayer.addChild(sp);
+    }
+    const vignette = new pixi.Graphics();
+    vignette.rect(0, 0, W, H).fill({ color: 0x090807, alpha: 0.44 });
+    vignette.rect(0, 0, W, H).stroke({ color: 0x040302, width: 28, alpha: 0.65 });
+    rootLayer.addChild(vignette);
+
+    const pHpInt = Math.round(vm.player.vitals.hp);
+    const pMaxInt = Math.round(vm.player.maxVital);
+    const pPct = Math.max(0, Math.min(1, pHpInt / Math.max(1, pMaxInt)));
+    const pCard = new pixi.Graphics();
+    pCard.roundRect(105, 112, 190, 236, 14).fill({ color: 0x1c1917, alpha: 0.92 }).stroke({ color: 0x2dd4bf, width: 2 });
+    pCard.roundRect(128, 300, 144, 10, 5).fill(0x292524);
+    pCard.roundRect(128, 300, Math.round(144 * pPct), 10, 5).fill(0x2dd4bf);
+    rootLayer.addChild(pCard);
+
+    const pUrl = manifest.resolvePlayerPortrait();
+    const pTex = pUrl ? textureCache.get(pUrl) : undefined;
+    if (pTex) {
+      const pSp = new pixi.Sprite(pTex);
+      pSp.anchor.set(0.5);
+      pSp.x = 200;
+      pSp.y = 192;
+      pSp.width = 132;
+      pSp.height = 132;
+      rootLayer.addChild(pSp);
+    }
+
+    const pTitle = new pixi.Text({
+      resolution: dpr,
+      text: '冒险者',
+      style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 14, fontWeight: '700', fill: 0x99f6e4 }),
+    });
+    pTitle.anchor.set(0.5);
+    pTitle.x = 200;
+    pTitle.y = 276;
+    rootLayer.addChild(pTitle);
+
+    const pLbl = new pixi.Text({
+      resolution: dpr,
+      text: `HP ${pHpInt} / ${pMaxInt}`,
+      style: labelStyle!,
+    });
     pLbl.anchor.set(0.5);
-    pLbl.x = 210;
-    pLbl.y = 374;
+    pLbl.x = 200;
+    pLbl.y = 328;
     rootLayer.addChild(pLbl);
 
-    const b = vm.battle;
-    const card = new pixi.Graphics();
-    card.roundRect(465, 136, 170, 192, 14).fill(0x251c1a).stroke({ color: b ? 0xef4444 : 0x57534e, width: 2.2 });
+    const vsTxt = new pixi.Text({
+      resolution: dpr,
+      text: 'VS',
+      style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 24, fontWeight: '900', fill: 0xfde68a }),
+    });
+    vsTxt.anchor.set(0.5);
+    vsTxt.x = W / 2;
+    vsTxt.y = 212;
+    rootLayer.addChild(vsTxt);
+
     if (b) {
-      const pct = Math.max(0, b.monsterHp / Math.max(1, b.monsterMaxHp));
-      card.roundRect(488, 278, 124, 10, 5).fill(0x3b2320);
-      card.roundRect(488, 278, Math.round(124 * pct), 10, 5).fill(0xef4444);
+      const distTxt = new pixi.Text({
+        resolution: dpr,
+        text: `距离 ${Math.round(b.distance ?? b.monsterRange ?? 10)}m`,
+        style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 11.5, fontWeight: '600', fill: 0xd6cfc2 }),
+      });
+      distTxt.anchor.set(0.5);
+      distTxt.x = W / 2;
+      distTxt.y = 244;
+      rootLayer.addChild(distTxt);
+    }
+
+    const mHpInt = Math.round(b?.monsterHp ?? 0);
+    const mMaxInt = Math.round(b?.monsterMaxHp ?? 1);
+    const card = new pixi.Graphics();
+    card.roundRect(465, 112, 190, 236, 14).fill({ color: 0x251c1a, alpha: 0.92 }).stroke({ color: b ? 0xef4444 : 0x57534e, width: 2.2 });
+    if (b) {
+      const pct = Math.max(0, Math.min(1, mHpInt / Math.max(1, mMaxInt)));
+      card.roundRect(488, 300, 144, 10, 5).fill(0x3b2320);
+      card.roundRect(488, 300, Math.round(144 * pct), 10, 5).fill(0xef4444);
     }
     rootLayer.addChild(card);
+
     if (b?.monsterId) {
       const mVis = manifest.resolveMonster(b.monsterId);
       const mTex = mVis.spriteUrl ? textureCache.get(mVis.spriteUrl) : undefined;
       if (mTex) {
         const sp = new pixi.Sprite(mTex);
         sp.anchor.set(0.5);
-        sp.x = 550;
-        sp.y = 196;
-        sp.width = 112;
-        sp.height = 112;
+        sp.x = 560;
+        sp.y = 192;
+        sp.width = 132;
+        sp.height = 132;
         if (mVis.tint) sp.tint = mVis.tint;
         rootLayer.addChild(sp);
       }
@@ -522,18 +597,18 @@ export function createPixiStage(
       style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 14, fontWeight: '700', fill: 0xfca5a5 }),
     });
     mTitle.anchor.set(0.5);
-    mTitle.x = 550;
-    mTitle.y = 246;
+    mTitle.x = 560;
+    mTitle.y = 276;
     rootLayer.addChild(mTitle);
 
     const mHp = new pixi.Text({
       resolution: dpr,
-      text: b ? `HP ${b.monsterHp} / ${b.monsterMaxHp}` : '在野外探索中可能触发遭遇战',
+      text: b ? `HP ${mHpInt} / ${mMaxInt}` : '在野外探索中可能触发遭遇战',
       style: labelStyle!,
     });
     mHp.anchor.set(0.5);
-    mHp.x = 550;
-    mHp.y = 305;
+    mHp.x = 560;
+    mHp.y = 328;
     rootLayer.addChild(mHp);
   }
 

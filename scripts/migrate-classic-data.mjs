@@ -90,6 +90,84 @@ const tables = {
 };
 
 // Strip undefined / validate JSON-serializability
+
+const REPEATABLE_EVENTS = new Set([
+  'drinker_end', 'farmer_end', 'minerFood', 'goblin_end', 'iceTownEvent_end', 'fireTownEvent_end',
+]);
+const DEDICATED_HANDLERS = {
+  tramp: 'tramp',
+  boss: 'boss',
+  reincarnation: 'reincarnation',
+  iceTownEvent: 'faction',
+  fireTownEvent: 'faction',
+  thief_2: 'thief',
+  meleeUpgrade: 'trainer',
+  shootUpgrade: 'trainer',
+  magicUpgrade: 'trainer',
+  agileUpgrade: 'trainer',
+  defUpgrade: 'trainer',
+  farmUpgrade: 'trainer',
+  alcoUpgrade: 'trainer',
+};
+const STORY_GIFT_META = {
+  miner: {
+    place: '矿洞',
+    get: { pickaxe: 1 },
+    d_2: ['我们的矿洞有大量的矿石资源。', '你也要加入我们吗？', '采矿小分队标出了【矿洞】的位置，并赠予你一把铁镐。'],
+  },
+  trade: {
+    place: '集市',
+    get: { security: 2 },
+    d_2: ['你好，我们正准备在这个偏僻的小镇设置集市。', '希望能方便大家交换物品。', '商队标出了【集市】的位置，并赠予你 2 张抵价券。'],
+  },
+  giveScroll: {
+    get: { scroll: 1 },
+    d_2: ['你好勇士，前方就是地牢了。', '地牢坑爹的设定是，你不能随时回去。', '别担心，我送你一个回城卷轴，祝你玩得愉快...'],
+  },
+  santa: {
+    get: { security: 10, boilEgg: 2 },
+    d_2: ['嗨，圣诞快乐！', '拿好你的礼物不要掉了！'],
+  },
+  huntIntro: {
+    get: { meat: 1 },
+    d_2: ['这里有很多小兔子，但要小心那些老鹰。', '对付它们最好带上一把猎枪。', '这些是我今天的猎物，很乐意与你分享。'],
+  },
+  robberQuestGet: {
+    place: '贼窝',
+    d_2: ['几个星期前，一个村民离开家去远处采草药，被盗贼袭击了，小镇因此人心惶惶。', '你能帮我去贼窝解决掉一些贼吗？贼窝里的赃物都归你了。', '村长标记出了【贼窝】的位置。'],
+  },
+  spiderQuestGet: {
+    place: '蜘蛛巢穴',
+    d_2: ['村子的侦察兵报告说周边地区充斥着可怕的蜘蛛，并且已经建立了自己的巢穴。', '你能帮我去蜘蛛巢穴解决掉蛛魔的首领吗？', '村长标记出了【蜘蛛巢穴】的位置。'],
+  },
+  dragonQuestGet: {
+    place: '龙之峡谷',
+    d_2: ['我们接到越来越多的报告，邪恶的龙群正在滋扰附近的地区。', '我给那些畜牲挂了悬赏，但我相信只有你能阻止它们。', '村长标记出了【龙之峡谷】的位置。'],
+  },
+};
+function inferNpcPortrait(id, ev) {
+  if (id === 'tramp') return 'tramp';
+  if (id.startsWith('map_') || id.endsWith('QuestGet') || id.endsWith('Quest') || ev.name === '长者' || ev.name === '村长') return 'elder';
+  if (id === 'huntIntro' || id.startsWith('traces_') || id.startsWith('police_') || ev.name === '赏金猎人' || ev.name === '年迈的猎人') return 'bountyHunter';
+  if (id === 'trade' || id.startsWith('farmer_') || id.startsWith('drinker_') || ev.name === '商队') return 'merchant';
+  return undefined;
+}
+for (const [id, ev] of Object.entries(tables.events)) {
+  if (DEDICATED_HANDLERS[id]) {
+    ev.interactionType = DEDICATED_HANDLERS[id];
+  } else if (STORY_GIFT_META[id]) {
+    ev.interactionType = 'story_gift';
+    Object.assign(ev, STORY_GIFT_META[id]);
+  } else if (REPEATABLE_EVENTS.has(id)) {
+    ev.interactionType = 'quest_repeatable';
+    ev.forever = true;
+  } else {
+    ev.interactionType = 'quest';
+  }
+  const portrait = inferNpcPortrait(id, ev);
+  if (portrait) ev.npcPortraitId = portrait;
+}
+
 for (const [name, data] of Object.entries(tables)) {
   const json = JSON.stringify(data, null, 2);
   fs.writeFileSync(path.join(OUT_DIR, `${name}.json`), json + '\n', 'utf8');

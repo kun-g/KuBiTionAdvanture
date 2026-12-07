@@ -75,7 +75,7 @@ describe('M3 Optional Agent/AI Plugins & Art Asset Pipeline', () => {
   it('Scenario J: AssetManifest maps all dark-woodblock sprite assets (incl. transparent PNG buildings & parchment map) and every file exists on disk', () => {
     const manifest = createClassicArtManifest();
     const urls = manifest.listReferencedSpriteUrls();
-    expect(urls.length).toBe(22);
+    expect(urls.length).toBe(26);
     for (const url of urls) {
       const diskPath = path.resolve(process.cwd(), 'apps/web/public', url.replace(/^\//, ''));
       expect(fs.existsSync(diskPath), `Missing sprite on disk: ${diskPath}`).toBe(true);

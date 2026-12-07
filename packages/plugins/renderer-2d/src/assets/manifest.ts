@@ -23,6 +23,7 @@ export interface AssetManifestPort {
     readonly dungeonCorridor?: string;
     readonly worldMapBackdrop?: string;
     readonly defaultPlaceBackdrop?: string;
+    readonly playerPortrait?: string;
     readonly placeBackdrops?: Readonly<Record<string, string>>;
   }>;
   hasBuildingSlot(buildingId: string): boolean;
@@ -31,6 +32,9 @@ export interface AssetManifestPort {
   resolveMonster(monsterId: string): MonsterVisual;
   resolvePlaceBackdrop(placeId: string | null): string | undefined;
   resolveItemIcon(itemId: string): string | undefined;
+  resolvePlayerPortrait(): string | undefined;
+  resolveNpcPortrait(npcId: string | undefined): string | undefined;
+  listReferencedNpcUrls(): readonly string[];
   listReferencedIconUrls(): readonly string[];
   listReferencedSpriteUrls(): readonly string[];
 }
@@ -41,6 +45,7 @@ export interface AssetManifestConfig {
   readonly places?: Readonly<Record<string, PlaceVisual>>;
   readonly monsters?: Readonly<Record<string, MonsterVisual>>;
   readonly itemIcons?: Readonly<Record<string, string>>;
+  readonly npcPortraits?: Readonly<Record<string, string>>;
 }
 
 export function createAssetManifest(config: AssetManifestConfig = {}): AssetManifestPort {
@@ -49,6 +54,7 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
   const places = config.places ?? {};
   const monsters = config.monsters ?? {};
   const itemIcons = config.itemIcons ?? {};
+  const npcPortraits = config.npcPortraits ?? {};
 
   return {
     scenes,
@@ -86,12 +92,23 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
     listReferencedIconUrls(): readonly string[] {
       return [...new Set(Object.values(itemIcons).filter(Boolean))];
     },
+    resolvePlayerPortrait(): string | undefined {
+      return scenes.playerPortrait;
+    },
+    resolveNpcPortrait(npcId: string | undefined): string | undefined {
+      if (!npcId) return undefined;
+      return npcPortraits[npcId];
+    },
+    listReferencedNpcUrls(): readonly string[] {
+      return [...new Set(Object.values(npcPortraits).filter(Boolean))];
+    },
     listReferencedSpriteUrls(): readonly string[] {
       const urls = new Set<string>();
       if (scenes.campBackdrop) urls.add(scenes.campBackdrop);
       if (scenes.dungeonCorridor) urls.add(scenes.dungeonCorridor);
       if (scenes.worldMapBackdrop) urls.add(scenes.worldMapBackdrop);
       if (scenes.defaultPlaceBackdrop) urls.add(scenes.defaultPlaceBackdrop);
+      if (scenes.playerPortrait) urls.add(scenes.playerPortrait);
       for (const u of Object.values(scenes.placeBackdrops ?? {})) if (u) urls.add(u);
       for (const b of Object.values(buildings)) if (b.spriteUrl) urls.add(b.spriteUrl);
       for (const m of Object.values(monsters)) if (m.spriteUrl) urls.add(m.spriteUrl);

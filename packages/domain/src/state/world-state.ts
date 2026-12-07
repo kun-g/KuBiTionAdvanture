@@ -40,6 +40,34 @@ export type EquipSlot = 'head' | 'body' | 'hand' | 'foot';
 export type SceneId = 'home' | 'map' | 'place' | 'dungeon' | 'battle' | 'event';
 export type TempStatusId = 'veryCold' | 'cold' | 'cool' | 'nice' | 'warm' | 'hot' | 'veryHot';
 
+export type EventInteractionType =
+  | 'quest'
+  | 'quest_repeatable'
+  | 'story_gift'
+  | 'tramp'
+  | 'boss'
+  | 'reincarnation'
+  | 'faction'
+  | 'thief'
+  | 'trainer';
+
+export interface CombatWeaponPreview {
+  readonly weaponId: string | null;
+  readonly name: string;
+  readonly range: number;
+  readonly rangeAdvantagePct: number;
+  readonly playerDamage: number;
+  readonly monsterDamage: number;
+  readonly canAttack: boolean;
+  readonly disabledReason?: string;
+}
+
+export interface CombatPreview {
+  readonly weapons: readonly CombatWeaponPreview[];
+  readonly fleeSuccessPct: number;
+  readonly fleeChaseDamage: number;
+}
+
 export interface RegenSpeedInfo {
   readonly level: 'stopped' | 'very_slow' | 'slow' | 'normal' | 'fast';
   readonly label: string;
@@ -239,7 +267,7 @@ export type DomainEvent =
   | { readonly type: 'DUNGEON_STEPPED'; readonly action: 'enter' | 'next_room' | 'next_stair' | 'leave' | 'boss'; readonly stair: number; readonly room: number }
   | { readonly type: 'DUNGEON_LOOT_FOUND'; readonly stair: number; readonly loot: Readonly<Record<string, number>> }
   | { readonly type: 'EVENT_BLOCKED_DIALOG'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[] }
-  | { readonly type: 'EVENT_RESOLVED'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[]; readonly unlockedPlaces?: readonly string[]; readonly giftItems?: Readonly<Record<string, number>> }
+  | { readonly type: 'EVENT_RESOLVED'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[]; readonly unlockedPlaces?: readonly string[]; readonly giftItems?: Readonly<Record<string, number>>; readonly repeatable?: boolean; readonly triggerMonsterId?: string }
   | { readonly type: 'ACTION_REJECTED'; readonly commandType: string; readonly reasonCode: string };
 
 export interface CatalogPlaceDef {
@@ -444,6 +472,13 @@ export interface DomainCatalogView {
     readonly event?: string;
     readonly d_1?: readonly string[];
     readonly d_2?: readonly string[];
+    readonly interactionType?: EventInteractionType;
+    readonly forever?: boolean;
+    readonly giveDesc?: string;
+    readonly get?: Readonly<Record<string, number>>;
+    readonly chanceGet?: Readonly<Record<string, number>>;
+    readonly mst?: string;
+    readonly npcPortraitId?: string;
     readonly handlerType?: 'tramp' | 'boss' | 'reincarnation' | 'faction' | 'thief' | 'trainer';
     readonly giftItems?: Readonly<Record<string, number>>;
   } | undefined;

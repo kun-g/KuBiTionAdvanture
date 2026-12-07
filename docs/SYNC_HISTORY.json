@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.9",
+      "release": "kubition-m15-event-quest-parity.zip",
+      "syncedAt": "2026-12-07T09:02:53.268Z",
+      "prUrl": "",
+      "notes": "自动同步上线"
+    },
+    {
       "version": "v0.1.8",
       "release": "kubition-m13-icons-and-facilities.zip",
       "syncedAt": "2026-12-07T08:07:17.459Z",

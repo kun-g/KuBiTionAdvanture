@@ -16,6 +16,7 @@ export function createClassicArtManifest(): AssetManifestPort {
       dungeonCorridor: resolveAssetUrl('/assets/sprites/dungeon_corridor.jpg'),
       worldMapBackdrop: resolveAssetUrl('/assets/sprites/world_map_backdrop.jpg'),
       defaultPlaceBackdrop: resolveAssetUrl('/assets/sprites/place_wilderness.jpg'),
+      playerPortrait: resolveAssetUrl('/assets/sprites/player_adventurer.jpg'),
       placeBackdrops: {
         forest: resolveAssetUrl('/assets/sprites/place_forest.jpg'),
         river: resolveAssetUrl('/assets/sprites/place_river.jpg'),
@@ -75,13 +76,22 @@ export function createClassicArtManifest(): AssetManifestPort {
       herb: resolveAssetUrl('/assets/icons/item_herb.png'),
       iron: resolveAssetUrl('/assets/icons/item_iron.png'),
     },
+    npcPortraits: {
+      tramp: resolveAssetUrl('/assets/npc/npc_tramp.jpg'),
+      elder: resolveAssetUrl('/assets/npc/npc_elder.jpg'),
+      bountyHunter: resolveAssetUrl('/assets/npc/npc_bounty_hunter.jpg'),
+      merchant: resolveAssetUrl('/assets/npc/npc_merchant.jpg'),
+    },
     monsters: {
       robber_1: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_robber_1.jpg') },
       robber_2: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_robber_1.jpg'), tint: 0xfca5a5 },
       skeleton: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_skeleton.jpg') },
       skeletonShooter: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_skeleton.jpg'), tint: 0x93c5fd },
-      creeper: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_creeper.jpg') },
+      scaryFlower: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_creeper.jpg') },
       woodMan: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_creeper.jpg'), tint: 0xfcd34d },
+      crow: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_crow.jpg') },
+      butterFly: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_butterFly.jpg') },
+      wolf: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_wolf.jpg') },
     },
   });
 }
