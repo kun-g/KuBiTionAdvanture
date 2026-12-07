@@ -28,6 +28,7 @@ export type GameCommand =
   | { readonly type: 'UNEQUIP_SLOT'; readonly slot: EquipSlot }
   | { readonly type: 'TRANSFER_ITEM'; readonly fromBox: 'bag' | 'bigBox'; readonly toBox: 'bag' | 'bigBox'; readonly itemId: string; readonly count: number | 'all' }
   | { readonly type: 'TRANSFER_MATERIALS_TO_BOX' }
+  | { readonly type: 'TRANSFER_ALL_TO_BOX' }
   | { readonly type: 'SORT_CONTAINER'; readonly boxId: 'bag' | 'bigBox' }
   | { readonly type: 'SLEEP'; readonly hours: number }
   | { readonly type: 'START_COMBAT'; readonly monsterId: string; readonly forcedPrefixId?: string | null }

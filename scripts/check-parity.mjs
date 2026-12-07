@@ -104,6 +104,12 @@ if (renderer2dSrc.includes('饱食')) {
 if (/\?\?\s*ev\.reasonCode/.test(renderer2dSrc)) {
   errors.push(`renderer-2d must not fall back to raw uppercase ev.reasonCode; use translateErrorCode()`);
 }
+if (runtimeCode.includes('SLEEP_TIER_LABELS') || runtimeCode.includes('毛皮床') || runtimeCode.includes('羽绒床')) {
+  errors.push(`Runtime code must not hardcode sleep tier names (SLEEP_TIER_LABELS/毛皮床/羽绒床); read from items.json via catalog`);
+}
+if (/\bb\.level\b/.test(renderer2dSrc)) {
+  errors.push(`renderer-2d must use data-driven b.displayLabel / b.upgradeLevel instead of static b.level`);
+}
 
 if (errors.length > 0) {
   console.error('check-parity FAILED:\n' + errors.map((e) => `  - ${e}`).join('\n'));

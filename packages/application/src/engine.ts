@@ -40,6 +40,7 @@ import {
   stepDungeon,
   transferItem,
   transferMaterialsToBigBox,
+  transferAllUnequippedToBigBox,
   triggerTownEvent,
   unequipSlot,
   upgradeBuildingChain,
@@ -351,6 +352,13 @@ export function createGameEngine(options: {
         }
         case 'TRANSFER_MATERIALS_TO_BOX': {
           const res = transferMaterialsToBigBox(state, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TRANSFER_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'TRANSFER_ALL_TO_BOX': {
+          const res = transferAllUnequippedToBigBox(state, catalog);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'TRANSFER_FAILED');
           nextState = res.nextState;
           events = res.events;

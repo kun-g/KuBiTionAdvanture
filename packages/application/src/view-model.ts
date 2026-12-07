@@ -681,7 +681,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     const ownedList = state.buildingUpgrades?.[chainId] ?? [];
     upgradeLevelByBase.set(baseId, ownedList.length);
   }
-  const bedTierLabel = previewSleepRecovery(state, 1, catalog).tierLabel;
+  const sleepPreview1h = previewSleepRecovery(state, 1, catalog);
+  const bedTierLabel = sleepPreview1h.tierLevel === 0 ? t('ui.sleepFloor') : sleepPreview1h.tierLabel;
 
   const camp: CampBuildingView[] = catalog
     .listBuildingIds()
@@ -1484,7 +1485,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   const sleep1h = previewSleepRecovery(state, 1, catalog);
   const sleepSummary = {
     tierLevel: sleep1h.tierLevel,
-    tierLabel: sleep1h.tierLabel,
+    tierLabel: sleep1h.tierLevel === 0 ? t('ui.sleepFloor') : sleep1h.tierLabel,
     sleepBonus: sleep1h.sleepBonus,
     perHourPs: sleep1h.ps,
     perHourHp: sleep1h.hp,

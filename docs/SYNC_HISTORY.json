@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.29",
+      "release": "kubition-m36-put-all-and-upgrade-labels.zip",
+      "syncedAt": "2026-12-07T12:58:17.955Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/34",
+      "notes": "M18: Durability Breakage Loop, Camp Build Sub-View, Clean BigBox & 1:1 Sleep Parity；M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Driven Building Labels；M36: BigBox Put-All vs Store-Materials, Build List Upgrade Labels & Dynamic Bed Tier Names"
+    },
+    {
       "version": "v0.1.28",
       "release": "kubition-m35-workshop-output-preview.zip",
       "syncedAt": "2026-12-07T12:44:57.576Z",

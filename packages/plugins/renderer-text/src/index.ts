@@ -65,7 +65,7 @@ export function createTextRendererPlugin(): GamePluginPort {
       .slice(0, 8)
       .map(
         (b) =>
-          `<button data-build-id="${escapeHtml(b.buildingId)}" ${b.canBuild ? '' : 'disabled'} style="margin:3px;padding:5px 9px;background:#201E1B;color:#F2EDE4;border:1px solid #36312B;border-radius:5px;cursor:pointer;">${escapeHtml(b.name)} Lv.${b.level}</button>`
+          `<button data-build-id="${escapeHtml(b.buildingId)}" ${b.canBuild ? '' : 'disabled'} style="margin:3px;padding:5px 9px;background:#201E1B;color:#F2EDE4;border:1px solid #36312B;border-radius:5px;cursor:pointer;">${escapeHtml(b.owned ? b.displayLabel : b.name)}</button>`
       )
       .join('');
 
