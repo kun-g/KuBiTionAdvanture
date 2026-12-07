@@ -61,7 +61,7 @@ describe('M10 Final Polish Black-Box Acceptance', () => {
   it('Scenario AN: Full asset kit verifies all 18 sprites + 13 audio files and PixiJS enables HiDPI Retina crispness', () => {
     const artUrls = createClassicArtManifest().listReferencedSpriteUrls();
     const audioUrls = createClassicAudioManifest().listReferencedAudioUrls();
-    expect(artUrls.length).toBe(22);
+    expect(artUrls.length).toBe(26);
     expect(audioUrls.length).toBe(13);
 
     const stageSrc = fs.readFileSync(

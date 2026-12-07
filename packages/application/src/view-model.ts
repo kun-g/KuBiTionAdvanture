@@ -7,6 +7,9 @@ import {
   describeRegenSpeed,
   describeTrampDialog,
   previewSleepRecovery,
+  getCombatActionPreview,
+  type CombatPreview,
+  type EventInteractionType,
   computeTravelTime,
   type RegenSpeedInfo,
   getTotalItemCount,
@@ -70,6 +73,15 @@ export interface WorldEventView {
   readonly want: readonly RequirementView[];
   readonly experienced: boolean;
   readonly handlerType?: string;
+  readonly interactionType: EventInteractionType;
+  readonly forever: boolean;
+  readonly giveDesc?: string;
+  readonly d1: readonly string[];
+  readonly d2: readonly string[];
+  readonly placeUnlockLabel?: string;
+  readonly gifts: ReadonlyArray<{ readonly itemId: string; readonly name: string; readonly count: number }>;
+  readonly triggerMonsterId?: string;
+  readonly npcPortraitId?: string;
   readonly unlocked: boolean;
   readonly canResolve: boolean;
 }
@@ -364,6 +376,7 @@ export interface GameViewModel {
     readonly protectedItems: readonly string[];
     readonly capacity: number;
   };
+  readonly combatPreview: CombatPreview | null;
   readonly battle: BattleState | null;
 }
 
@@ -774,8 +787,21 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         want: mapReqList(state, wantMap, catalog),
         experienced,
         ...(def.handlerType ? { handlerType: def.handlerType } : {}),
+        interactionType: (def.interactionType ?? (def.handlerType ?? (def.forever ? 'quest_repeatable' : 'quest'))) as EventInteractionType,
+        forever: Boolean(def.forever || def.interactionType === 'quest_repeatable'),
+        ...(def.giveDesc ? { giveDesc: def.giveDesc } : {}),
+        d1: def.d_1 ?? [],
+        d2: def.d_2 ?? [],
+        ...(def.place ? { placeUnlockLabel: def.place } : {}),
+        gifts: Object.entries({ ...(def.reward ?? {}), ...(def.get ?? {}), ...(def.giftItems ?? {}) }).map(([itemId, count]) => ({
+          itemId,
+          name: catalog.getItem(itemId)?.name ?? itemId,
+          count,
+        })),
+        ...(def.mst ? { triggerMonsterId: def.mst } : {}),
+        ...(def.npcPortraitId ? { npcPortraitId: def.npcPortraitId } : {}),
         unlocked,
-        canResolve,
+        canResolve: unlocked && (Boolean(def.forever || def.interactionType === 'quest_repeatable') || !experienced) && Object.entries(wantMap).every(([id, need]) => getTotalItemCount(state, id) >= need),
       };
     })
     .filter((ev): ev is WorldEventView => ev !== null);
@@ -1057,9 +1083,13 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     .filter((n): n is string => Boolean(n));
 
   const trampEvId = catalog.initialLoadout.trampEventId;
-  const trampFoodValue = state.townProgress?.trampFoodValue ?? 0;
-  const trampUnlockedTown = Boolean(trampEvId && state.events[trampEvId]?.experienced);
+  const trampUnlockedTown = Boolean(
+    (trampEvId && state.events[trampEvId]?.experienced) ||
+    (state.townProgress?.trampFoodValue ?? 0) >= 50
+  );
+  const trampFoodValue = trampUnlockedTown ? Math.max(50, state.townProgress?.trampFoodValue ?? 0) : (state.townProgress?.trampFoodValue ?? 0);
   const hasTramp = Boolean(
+    !trampUnlockedTown &&
     state.scene.current === 'place' &&
     trampEvId &&
     activePlaceDef?.event &&
@@ -1102,7 +1132,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     deathCause: state.deathCause,
     generation: state.generation,
     clock: { day: state.time.day, hour: state.time.hour, season: state.season, isNight: night, envTemp, bodyTemp, tempStatus, weather, timeOfDayLabel },
-    player: { vitals: state.player.vitals, maxVital: catalog.balance.MAX_STATE, equip: state.player.equip, durable: state.player.durable },
+    player: { vitals: { ...state.player.vitals, hp: Math.round(state.player.vitals.hp) }, maxVital: catalog.balance.MAX_STATE, equip: state.player.equip, durable: state.player.durable },
     scene: { current: state.scene.current, placeId: state.scene.placeId, placeName, returnHomeHours },
     camp,
     upgrades,
@@ -1155,6 +1185,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     placeResources,
     sleepSummary,
     securityBox,
+    combatPreview: state.battle.active ? getCombatActionPreview(state, catalog) : null,
     battle: state.battle.active ? state.battle : null,
   };
 }

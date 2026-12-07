@@ -1,5 +1,5 @@
 import type { RandomPort } from '../prng.js';
-import type { DomainCatalogView, DomainEvent, ReincarnationRecord, WorldState } from '../state/world-state.js';
+import type { CombatPreview, CombatWeaponPreview, DomainCatalogView, DomainEvent, ReincarnationRecord, WorldState } from '../state/world-state.js';
 import { createInitialWorldState } from '../state/world-state.js';
 import { addItemsToBox, consumeRequiredItems, getTotalItemCount, useConsumableItem } from './inventory.js';
 import { advanceTime, clampVital } from './time.js';
@@ -503,5 +503,78 @@ export function reincarnateWorld(
   return {
     nextState,
     events: [{ type: 'REINCARNATED', generation: nextGen, keptItems: keptItemIds, keptSkills: keptSkillIds }],
+  };
+}
+
+export function computeSingleWeaponDamage(
+  state: WorldState,
+  weaponId: string | null,
+  catalog: DomainCatalogView
+): { readonly damage: number; readonly range: number; readonly canAttack: boolean; readonly disabledReason?: string } {
+  const weaponDef = weaponId ? catalog.getItem(weaponId) : undefined;
+  const wType = weaponDef?.weaponType ?? 'melee';
+  const effectiveRange = (weaponDef?.range ?? 5) + (state.player.skills.agile ?? 0);
+  if (weaponDef?.bullet && getTotalItemCount(state, weaponDef.bullet) < 1) {
+    return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '弹药不足' };
+  }
+  if (wType === 'magic' && weaponDef?.require?.san && state.player.vitals.san < weaponDef.require.san) {
+    return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '理智不足' };
+  }
+  const basePlayerDmg = weaponDef?.damage ?? 12;
+  const skillMul =
+    (wType === 'shoot'
+      ? 1 + (state.player.skills.shoot ?? 0) * 0.15
+      : wType === 'magic'
+        ? 1 + (state.player.skills.magic ?? 0) * 0.15
+        : 1 + (state.player.skills.melee ?? 0) * 0.15) *
+    (1 + (state.player.skills.fighter ?? 0));
+  const defMult = state.battle.prefixId === 'def' ? 0.8 : 1.0;
+  return {
+    damage: Math.max(1, Math.round(basePlayerDmg * skillMul * defMult)),
+    range: effectiveRange,
+    canAttack: true,
+  };
+}
+
+export function getCombatActionPreview(
+  state: WorldState,
+  catalog: DomainCatalogView,
+  weaponIds?: readonly (string | null)[]
+): CombatPreview {
+  const defLvl = state.player.skills.def ?? 0;
+  const dmgTakenMul = Math.pow(0.9, defLvl);
+  const monsterDmg = Math.max(1, Math.round(state.battle.monsterDamage * dmgTakenMul));
+  const monsterRange = Math.max(1, state.battle.monsterRange ?? 10);
+  const chase = state.battle.chaseChance ?? 0;
+  const fleeSuccessPct = Math.round((1 - Math.min(0.75, Math.max(0, chase))) * 100);
+
+  const slots: Array<string | null> =
+    weaponIds && weaponIds.length > 0
+      ? [...weaponIds]
+      : [
+          state.player.quickWeapons?.[0] ?? state.player.equip.hand ?? null,
+          state.player.quickWeapons?.[1] ?? null,
+        ];
+
+  const weapons: CombatWeaponPreview[] = slots.map((wid) => {
+    const def = wid ? catalog.getItem(wid) : undefined;
+    const calc = computeSingleWeaponDamage(state, wid, catalog);
+    const rangeAdvantagePct = Math.round(((calc.range - monsterRange) / monsterRange) * 100);
+    return {
+      weaponId: wid,
+      name: def?.name ?? '赤手空拳',
+      range: calc.range,
+      rangeAdvantagePct,
+      playerDamage: calc.damage,
+      monsterDamage: monsterDmg,
+      canAttack: calc.canAttack,
+      ...(calc.disabledReason ? { disabledReason: calc.disabledReason } : {}),
+    };
+  });
+
+  return {
+    weapons,
+    fleeSuccessPct,
+    fleeChaseDamage: monsterDmg,
   };
 }

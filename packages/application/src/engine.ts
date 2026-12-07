@@ -24,6 +24,7 @@ import {
   computeTravelTime,
   takeGroundLoot,
   dropBagItem,
+  normalizeWorldState,
   plantCrop,
   reincarnateWorld,
   researchScience,
@@ -65,7 +66,7 @@ export function createGameEngine(options: {
   readonly initialState?: WorldState;
 }): GameEngine {
   const { catalog } = options;
-  let state: WorldState = options.initialState ?? createInitialWorldState(options.seed ?? 1, catalog);
+  let state: WorldState = normalizeWorldState(options.initialState ?? createInitialWorldState(options.seed ?? 1, catalog), catalog);
   const listeners = new Set<EngineListener>();
 
   function emit(events: readonly DomainEvent[]): void {
@@ -86,7 +87,7 @@ export function createGameEngine(options: {
     getViewModel: () => projectViewModel(state, catalog),
 
     loadState(nextState: WorldState): void {
-      state = nextState;
+      state = normalizeWorldState(nextState, catalog);
       emit([]);
     },
 
@@ -414,7 +415,7 @@ export function createGameEngine(options: {
           break;
         }
         case 'RESOLVE_EVENT': {
-          const res = resolveWorldEvent(state, command.eventId, catalog);
+          const res = resolveWorldEvent(state, command.eventId, catalog, rng);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'EVENT_FAILED', res.events);
           nextState = res.nextState;
           events = res.events;

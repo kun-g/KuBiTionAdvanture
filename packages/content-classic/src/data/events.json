@@ -12,7 +12,9 @@
     "d_2": [
       "duang~",
       "暗道缓缓打开了..."
-    ]
+    ],
+    "interactionType": "quest",
+    "npcPortraitId": "bountyHunter"
   },
   "part_1": {
     "name": "神秘机关I",
@@ -27,7 +29,8 @@
       "duang~",
       "暗道缓缓打开了..."
     ],
-    "event": "traces_1"
+    "event": "traces_1",
+    "interactionType": "quest"
   },
   "traces_2": {
     "name": "赏金猎人",
@@ -43,7 +46,9 @@
       "duang~",
       "暗道缓缓打开了..."
     ],
-    "event": "part_1"
+    "event": "part_1",
+    "interactionType": "quest",
+    "npcPortraitId": "bountyHunter"
   },
   "part_2": {
     "name": "神秘机关II",
@@ -58,7 +63,8 @@
       "duang~",
       "暗道缓缓打开了..."
     ],
-    "event": "traces_2"
+    "event": "traces_2",
+    "interactionType": "quest"
   },
   "traces_3": {
     "name": "赏金猎人",
@@ -74,7 +80,9 @@
       "duang~",
       "暗道缓缓打开了..."
     ],
-    "event": "part_2"
+    "event": "part_2",
+    "interactionType": "quest",
+    "npcPortraitId": "bountyHunter"
   },
   "denBox": {
     "name": "恶魔的宝箱",
@@ -90,7 +98,8 @@
       "“快去银溪镇，强光平民的钱！”",
       ""
     ],
-    "event": "traces_3"
+    "event": "traces_3",
+    "interactionType": "quest"
   },
   "police_1": {
     "name": "赏金猎人",
@@ -102,19 +111,32 @@
     "d_1": [
       "嗨，我们可以一起去追查盗贼的下落。..."
     ],
-    "d_2": "有线索吗？"
+    "d_2": "有线索吗？",
+    "interactionType": "quest",
+    "npcPortraitId": "bountyHunter"
   },
   "reincarnation": {
     "name": "转生之石",
-    "desc": "只有你变得足够强大，才能获得转生的资格。"
+    "desc": "只有你变得足够强大，才能获得转生的资格。",
+    "interactionType": "reincarnation"
   },
   "boss": {
     "name": "邪恶的封印阵",
-    "desc": "据说禁锢着传说中的魔王。"
+    "desc": "据说禁锢着传说中的魔王。",
+    "interactionType": "boss"
   },
   "santa": {
     "name": "麋鹿",
-    "desc": "嗨，圣诞快乐..."
+    "desc": "嗨，圣诞快乐...",
+    "interactionType": "story_gift",
+    "get": {
+      "security": 10,
+      "boilEgg": 2
+    },
+    "d_2": [
+      "嗨，圣诞快乐！",
+      "拿好你的礼物不要掉了！"
+    ]
   },
   "map_1": {
     "name": "长者",
@@ -128,7 +150,9 @@
       "你得带纸过来，我才能标注给你啊...",
       "冰冻荒原和黑森林？他们在..."
     ],
-    "d_2": "不用谢，我们银溪镇人一向好客..."
+    "d_2": "不用谢，我们银溪镇人一向好客...",
+    "interactionType": "quest",
+    "npcPortraitId": "elder"
   },
   "map_2": {
     "name": "长者",
@@ -141,7 +165,9 @@
       "遥远的湿地？在..."
     ],
     "d_2": "湿地住着酒仙，你可以带点酒和他唠唠嗑。",
-    "event": "map_1"
+    "event": "map_1",
+    "interactionType": "quest",
+    "npcPortraitId": "elder"
   },
   "map_3": {
     "name": "长者",
@@ -156,7 +182,9 @@
       "我很确定它们需要一些年轻的打手。"
     ],
     "d_2": "希望你不要也成为战争的牺牲品...",
-    "event": "map_2"
+    "event": "map_2",
+    "interactionType": "quest",
+    "npcPortraitId": "elder"
   },
   "map_4": {
     "name": "长者",
@@ -171,7 +199,9 @@
       "当然，作为材料的零件是少不了的。"
     ],
     "d_2": "去地牢要带足补给品，不要问为什么...",
-    "event": "map_3"
+    "event": "map_3",
+    "interactionType": "quest",
+    "npcPortraitId": "elder"
   },
   "thief": {
     "name": "覆面忍者",
@@ -187,7 +217,8 @@
       "瞧，他们睡着了！不过我需要十足的把握。",
       "我要先让我的匕首沾上一触即死的致命毒药！"
     ],
-    "d_2": "哼，干得不错，小兄弟。来穿上这个，后面还有其他要做的。"
+    "d_2": "哼，干得不错，小兄弟。来穿上这个，后面还有其他要做的。",
+    "interactionType": "quest"
   },
   "thief_1": {
     "name": "覆面忍者",
@@ -202,7 +233,8 @@
       "嗨，我准备从这边突破，你快帮我解决掉那边的两个！"
     ],
     "d_2": "好样的，带上这个，低头，不要暴露自己。",
-    "event": "thief"
+    "event": "thief",
+    "interactionType": "quest"
   },
   "thief_2": {
     "name": "覆面忍者",
@@ -211,15 +243,37 @@
       "嗨，多亏你的帮助，我拿到了这个宝物。",
       "它散发着金色的光辉，肯定是古董错不了！"
     ],
-    "event": "thief_1"
+    "event": "thief_1",
+    "interactionType": "thief"
   },
   "trade": {
     "name": "商队",
-    "desc": "你好冒险者，我们正在过来..."
+    "desc": "你好冒险者，我们正在过来...",
+    "interactionType": "story_gift",
+    "place": "集市",
+    "get": {
+      "security": 2
+    },
+    "d_2": [
+      "你好，我们正准备在这个偏僻的小镇设置集市。",
+      "希望能方便大家交换物品。",
+      "商队标出了【集市】的位置，并赠予你 2 张抵价券。"
+    ],
+    "npcPortraitId": "merchant"
   },
   "miner": {
     "name": "采矿小分队",
-    "desc": "什么，你不知道矿洞在哪里?"
+    "desc": "什么，你不知道矿洞在哪里?",
+    "interactionType": "story_gift",
+    "place": "矿洞",
+    "get": {
+      "pickaxe": 1
+    },
+    "d_2": [
+      "我们的矿洞有大量的矿石资源。",
+      "你也要加入我们吗？",
+      "采矿小分队标出了【矿洞】的位置，并赠予你一把铁镐。"
+    ]
   },
   "minerFood": {
     "name": "采矿小分队",
@@ -235,19 +289,42 @@
       "gem": 0.2
     },
     "d_1": "你有带面包来吗？我们可以给你我们的挖掘物。",
-    "d_2": "谢谢。这是我们的一些心意。"
+    "d_2": "谢谢。这是我们的一些心意。",
+    "interactionType": "quest_repeatable",
+    "forever": true
   },
   "giveScroll": {
     "name": "神秘旅者",
-    "desc": "你好冒险者，我已经等你很久了..."
+    "desc": "你好冒险者，我已经等你很久了...",
+    "interactionType": "story_gift",
+    "get": {
+      "scroll": 1
+    },
+    "d_2": [
+      "你好勇士，前方就是地牢了。",
+      "地牢坑爹的设定是，你不能随时回去。",
+      "别担心，我送你一个回城卷轴，祝你玩得愉快..."
+    ]
   },
   "huntIntro": {
     "name": "年迈的猎人",
-    "desc": "嗯..新来的？"
+    "desc": "嗯..新来的？",
+    "interactionType": "story_gift",
+    "get": {
+      "meat": 1
+    },
+    "d_2": [
+      "这里有很多小兔子，但要小心那些老鹰。",
+      "对付它们最好带上一把猎枪。",
+      "这些是我今天的猎物，很乐意与你分享。"
+    ],
+    "npcPortraitId": "bountyHunter"
   },
   "tramp": {
     "name": "饥饿的流浪汉",
-    "desc": "救命..."
+    "desc": "救命...",
+    "interactionType": "tramp",
+    "npcPortraitId": "tramp"
   },
   "farmer_1": {
     "name": "农场主",
@@ -262,7 +339,9 @@
       "上了年纪，腿脚就有点不灵了",
       "好心人啊，能帮我收割一下小麦么。"
     ],
-    "d_2": "谢谢你，小伙子。这是给你的。"
+    "d_2": "谢谢你，小伙子。这是给你的。",
+    "interactionType": "quest",
+    "npcPortraitId": "merchant"
   },
   "farmer_2": {
     "name": "农场主",
@@ -277,7 +356,9 @@
     },
     "event": "farmer_1",
     "d_1": "我需要一些木头来扩建我的农场，能给我一些么。。",
-    "d_2": "谢谢。这是我的一些心意。"
+    "d_2": "谢谢。这是我的一些心意。",
+    "interactionType": "quest",
+    "npcPortraitId": "merchant"
   },
   "farmer_3": {
     "name": "农场主",
@@ -293,7 +374,9 @@
     },
     "event": "farmer_2",
     "d_1": "我需要一些农具，能给我一些么。。",
-    "d_2": "谢谢。这是我种田多年的心得，希望你收下。"
+    "d_2": "谢谢。这是我种田多年的心得，希望你收下。",
+    "interactionType": "quest",
+    "npcPortraitId": "merchant"
   },
   "farmer_end": {
     "name": "农场主",
@@ -309,11 +392,22 @@
       "谢谢你之前的帮忙。最近收成不怎么样。",
       "我正计划卖掉一些种子，感兴趣吗?"
     ],
-    "d_2": "谢谢。这是我种田多年的心得，希望你收下。"
+    "d_2": "谢谢。这是我种田多年的心得，希望你收下。",
+    "interactionType": "quest_repeatable",
+    "forever": true,
+    "npcPortraitId": "merchant"
   },
   "robberQuestGet": {
     "name": "村长",
-    "desc": "我们遭到了盗贼的袭击..."
+    "desc": "我们遭到了盗贼的袭击...",
+    "interactionType": "story_gift",
+    "place": "贼窝",
+    "d_2": [
+      "几个星期前，一个村民离开家去远处采草药，被盗贼袭击了，小镇因此人心惶惶。",
+      "你能帮我去贼窝解决掉一些贼吗？贼窝里的赃物都归你了。",
+      "村长标记出了【贼窝】的位置。"
+    ],
+    "npcPortraitId": "elder"
   },
   "robberQuest": {
     "name": "村长",
@@ -327,12 +421,22 @@
     },
     "event": "robberQuestGet",
     "d_1": "盗贼消除的怎么样了？",
-    "d_2": "英雄！希望你收下我们村民的礼物。"
+    "d_2": "英雄！希望你收下我们村民的礼物。",
+    "interactionType": "quest",
+    "npcPortraitId": "elder"
   },
   "spiderQuestGet": {
     "name": "村长",
     "desc": "我们又有一些麻烦...",
-    "event": "robberQuest"
+    "event": "robberQuest",
+    "interactionType": "story_gift",
+    "place": "蜘蛛巢穴",
+    "d_2": [
+      "村子的侦察兵报告说周边地区充斥着可怕的蜘蛛，并且已经建立了自己的巢穴。",
+      "你能帮我去蜘蛛巢穴解决掉蛛魔的首领吗？",
+      "村长标记出了【蜘蛛巢穴】的位置。"
+    ],
+    "npcPortraitId": "elder"
   },
   "spiderQuest": {
     "name": "村长",
@@ -346,12 +450,22 @@
     },
     "event": "spiderQuestGet",
     "d_1": "你已经消除了蛛魔之后了吗？",
-    "d_2": "英雄！希望你收下我们村民的礼物。"
+    "d_2": "英雄！希望你收下我们村民的礼物。",
+    "interactionType": "quest",
+    "npcPortraitId": "elder"
   },
   "dragonQuestGet": {
     "name": "村长",
     "desc": "你好啊，勇士...",
-    "event": "spiderQuest"
+    "event": "spiderQuest",
+    "interactionType": "story_gift",
+    "place": "龙之峡谷",
+    "d_2": [
+      "我们接到越来越多的报告，邪恶的龙群正在滋扰附近的地区。",
+      "我给那些畜牲挂了悬赏，但我相信只有你能阻止它们。",
+      "村长标记出了【龙之峡谷】的位置。"
+    ],
+    "npcPortraitId": "elder"
   },
   "dragonQuest": {
     "name": "村长",
@@ -365,7 +479,9 @@
     },
     "event": "dragonQuestGet",
     "d_1": "勇士，我们相信你的实力...",
-    "d_2": "英雄！希望你收下我们村民的礼物。"
+    "d_2": "英雄！希望你收下我们村民的礼物。",
+    "interactionType": "quest",
+    "npcPortraitId": "elder"
   },
   "robbotQuest": {
     "name": "村长",
@@ -379,7 +495,9 @@
     },
     "event": "spiderQuestGet",
     "d_1": "你已经消除了蛛魔之后了吗？",
-    "d_2": "英雄！希望你收下我们村民的礼物。"
+    "d_2": "英雄！希望你收下我们村民的礼物。",
+    "interactionType": "quest",
+    "npcPortraitId": "elder"
   },
   "gulf": {
     "name": "水手",
@@ -390,7 +508,8 @@
     "place": "藏宝湾",
     "event": "dragonQuest",
     "d_1": "我才不会告诉你藏宝湾的位置，除非...",
-    "d_2": "那..我就大发慈悲地告诉你..."
+    "d_2": "那..我就大发慈悲地告诉你...",
+    "interactionType": "quest"
   },
   "drinker_1": {
     "name": "酒仙",
@@ -402,7 +521,9 @@
       "defUpgrade": 1
     },
     "d_1": "兄弟，给我带点酒来，我可以传授你一些战斗技巧...",
-    "d_2": "好酒！(大笑)"
+    "d_2": "好酒！(大笑)",
+    "interactionType": "quest",
+    "npcPortraitId": "merchant"
   },
   "drinker_2": {
     "name": "酒仙",
@@ -415,7 +536,9 @@
     },
     "d_1": "兄弟，给我带点酒来，我可以传授你一些战斗技巧...",
     "d_2": "好酒！(大笑)",
-    "event": "drinker_1"
+    "event": "drinker_1",
+    "interactionType": "quest",
+    "npcPortraitId": "merchant"
   },
   "drinker_3": {
     "name": "酒仙",
@@ -428,7 +551,9 @@
     },
     "d_1": "兄弟，给我带点酒来，我可以传授你一些战斗技巧...",
     "d_2": "好酒！(大笑)",
-    "event": "drinker_2"
+    "event": "drinker_2",
+    "interactionType": "quest",
+    "npcPortraitId": "merchant"
   },
   "drinker_4": {
     "name": "酒仙",
@@ -441,7 +566,9 @@
     },
     "d_1": "附近的挖掘场出土了一些了不起的神器...",
     "d_2": "好酒！(大笑)",
-    "event": "drinker_3"
+    "event": "drinker_3",
+    "interactionType": "quest",
+    "npcPortraitId": "merchant"
   },
   "drinker_end": {
     "name": "酒仙",
@@ -454,7 +581,10 @@
     },
     "d_1": "兄弟，我没有什么可以传授给你了，但你带酒过来的话，我很乐意付钱的...",
     "d_2": "好酒！(大笑)",
-    "event": "drinker_4"
+    "event": "drinker_4",
+    "interactionType": "quest_repeatable",
+    "forever": true,
+    "npcPortraitId": "merchant"
   },
   "misteryQuest_1": {
     "name": "古董学家",
@@ -472,7 +602,8 @@
       "如果看到，请务必带给我...",
       "切记,千万不能打开它。"
     ],
-    "d_2": "拿去吧，这是你应得的奖励。"
+    "d_2": "拿去吧，这是你应得的奖励。",
+    "interactionType": "quest"
   },
   "misteryQuest_2": {
     "name": "古董学家",
@@ -489,7 +620,8 @@
       "我需要一只瓶子...",
       "那是被注入黑暗之力的瓶子，传闻它被沼泽的魔王控制着..."
     ],
-    "d_2": "拿去吧，这是你应得的奖励。"
+    "d_2": "拿去吧，这是你应得的奖励。",
+    "interactionType": "quest"
   },
   "misteryQuest_3": {
     "name": "古董学家",
@@ -506,7 +638,8 @@
       "这个古董的坐标，似乎是在一个郊外的墓地...",
       "天哪，千万不要有鬼怪出没。"
     ],
-    "d_2": "拿去吧，这是你应得的奖励。"
+    "d_2": "拿去吧，这是你应得的奖励。",
+    "interactionType": "quest"
   },
   "goblin": {
     "name": "地精探险者",
@@ -516,7 +649,8 @@
     },
     "place": "地精村庄",
     "d_1": "我的载具突然爆缸了，需要修理，能帮我带点零件来吗...",
-    "d_2": "谢谢你！"
+    "d_2": "谢谢你！",
+    "interactionType": "quest"
   },
   "goblin_1": {
     "name": "地精工匠",
@@ -532,7 +666,8 @@
       "但我缺乏制做那种饮料的重要食材——",
       "给我带点，好吗?"
     ],
-    "d_2": "漂亮,让我来教你一些东西..."
+    "d_2": "漂亮,让我来教你一些东西...",
+    "interactionType": "quest"
   },
   "goblin_2": {
     "name": "地精工匠",
@@ -547,7 +682,8 @@
       "什么，你不知道做果酱的方法?",
       "先准备一些浆果,然后..."
     ],
-    "d_2": "漂亮,让我来教你一些东西..."
+    "d_2": "漂亮,让我来教你一些东西...",
+    "interactionType": "quest"
   },
   "goblin_3": {
     "name": "地精工匠",
@@ -562,7 +698,8 @@
       "当你做好汉堡之后带来给我，我会邀请我们的工程师朋友们也来尝尝。",
       "当然...这也是为了锻炼你的厨艺嘛"
     ],
-    "d_2": "漂亮,让我来教你一些东西..."
+    "d_2": "漂亮,让我来教你一些东西...",
+    "interactionType": "quest"
   },
   "goblin_4": {
     "name": "地精工匠",
@@ -578,7 +715,8 @@
       "那里的鱼味道可棒啦！",
       "快，快帮我带一些来！"
     ],
-    "d_2": "漂亮,让我来教你一些东西..."
+    "d_2": "漂亮,让我来教你一些东西...",
+    "interactionType": "quest"
   },
   "goblin_5": {
     "name": "地精工匠",
@@ -593,7 +731,8 @@
       "听说使用龙骨熬出来的汤格外的鲜美？",
       "我已经等不及要品尝一碗了！"
     ],
-    "d_2": "漂亮,让我来教你一些东西..."
+    "d_2": "漂亮,让我来教你一些东西...",
+    "interactionType": "quest"
   },
   "goblin_end": {
     "name": "地精工匠",
@@ -606,7 +745,9 @@
       "part": 40
     },
     "d_1": "我没什么可以教你了兄弟，但你可以从我这收购一些零件...",
-    "d_2": "成交！"
+    "d_2": "成交！",
+    "interactionType": "quest_repeatable",
+    "forever": true
   },
   "graveEvent": {
     "name": "可疑的祭坛",
@@ -621,17 +762,20 @@
     "mst": "darkSoul",
     "giveDesc": "埋葬",
     "d_1": "这是一个十分可疑的墓穴。",
-    "d_2": "棺材缓缓得打开了，伴随着宝藏，四周响起了可怕的哀嚎..."
+    "d_2": "棺材缓缓得打开了，伴随着宝藏，四周响起了可怕的哀嚎...",
+    "interactionType": "quest"
   },
   "iceTownEvent": {
     "name": "食人族长",
     "desc": "你是...",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "faction"
   },
   "fireTownEvent": {
     "name": "黑衣贤者",
     "desc": "你是...",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "faction"
   },
   "iceTownEvent_1": {
     "name": "食人族长",
@@ -646,7 +790,8 @@
     },
     "d_1": "过去把他们都干掉！",
     "d_2": "干得漂亮！",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "quest"
   },
   "iceTownEvent_2": {
     "name": "食人族长",
@@ -661,7 +806,8 @@
     },
     "d_1": "我们按人头记功...",
     "d_2": "这才是我们需要的勇猛战士！",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "quest"
   },
   "iceTownEvent_3": {
     "name": "食人族长",
@@ -676,7 +822,8 @@
     },
     "d_1": "把他们干掉，我就奖赏你...",
     "d_2": "这才是我们需要的勇猛战士！",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "quest"
   },
   "iceTownEvent_end": {
     "name": "食人族长",
@@ -690,7 +837,9 @@
     },
     "d_1": "我们按人头记功...",
     "d_2": "这才是我们需要的勇猛战士！",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "quest_repeatable",
+    "forever": true
   },
   "fireTownEvent_1": {
     "name": "黑衣贤者",
@@ -708,7 +857,8 @@
       "削弱他们的力量然后回来向我报告。"
     ],
     "d_2": "干得好,我想你需要这些装备...",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "quest"
   },
   "fireTownEvent_2": {
     "name": "黑衣贤者",
@@ -726,7 +876,8 @@
       "再杀掉一些食人魔，然后回来向我汇报。"
     ],
     "d_2": "恩...这将强化你的魔法力量...",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "quest"
   },
   "fireTownEvent_3": {
     "name": "黑衣贤者",
@@ -744,7 +895,8 @@
       "否则他们就会摧毁我们用生命换来的土地！"
     ],
     "d_2": "恩...这将强化你的魔法力量...",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "quest"
   },
   "fireTownEvent_end": {
     "name": "黑衣贤者",
@@ -758,41 +910,50 @@
     },
     "d_1": "消灭了多少敌人了？...",
     "d_2": "恩...",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "quest_repeatable",
+    "forever": true
   },
   "meleeUpgrade": {
     "name": "击剑教头",
     "skill": "melee",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "trainer"
   },
   "shootUpgrade": {
     "name": "王牌猎人",
     "skill": "shoot",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "trainer"
   },
   "magicUpgrade": {
     "name": "黑衣贤者",
     "skill": "magic",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "trainer"
   },
   "agileUpgrade": {
     "name": "迅捷忍者",
     "skill": "agile",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "trainer"
   },
   "defUpgrade": {
     "name": "防御大师",
     "skill": "def",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "trainer"
   },
   "farmUpgrade": {
     "name": "种植大师",
     "skill": "farm",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "trainer"
   },
   "alcoUpgrade": {
     "name": "酿酒大师",
     "skill": "alco",
-    "btn": "对话"
+    "btn": "对话",
+    "interactionType": "trainer"
   }
 }

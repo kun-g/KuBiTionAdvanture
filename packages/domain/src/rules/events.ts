@@ -1,19 +1,24 @@
+import type { RandomPort } from '../prng.js';
 import type { DomainCatalogView, DomainEvent, WorldState } from '../state/world-state.js';
 import { addItemsToBox, consumeRequiredItems } from './inventory.js';
+
+const DEDICATED_INTERACTION_TYPES = new Set(['tramp', 'boss', 'reincarnation', 'faction', 'thief', 'trainer']);
 
 export function resolveWorldEvent(
   state: WorldState,
   eventId: string,
-  catalog: DomainCatalogView
+  catalog: DomainCatalogView,
+  rng?: RandomPort
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   const def = catalog.getEvent(eventId);
   if (!def) {
     return { ok: false, errorCode: 'UNKNOWN_EVENT', nextState: state, events: [] };
   }
-  if (def.handlerType) {
+  if (def.handlerType || (def.interactionType && DEDICATED_INTERACTION_TYPES.has(def.interactionType))) {
     return { ok: false, errorCode: 'USE_DEDICATED_HANDLER', nextState: state, events: [] };
   }
-  if (state.events[eventId]?.experienced) {
+  const repeatable = Boolean(def.forever || def.interactionType === 'quest_repeatable');
+  if (!repeatable && state.events[eventId]?.experienced) {
     return { ok: false, errorCode: 'EVENT_ALREADY_RESOLVED', nextState: state, events: [] };
   }
   if (def.event && !state.events[def.event]?.experienced) {
@@ -35,9 +40,15 @@ export function resolveWorldEvent(
     };
   }
 
-  const combinedGifts: Record<string, number> = { ...(def.reward ?? {}) };
-  for (const [k, v] of Object.entries(def.giftItems ?? {})) {
-    combinedGifts[k] = (combinedGifts[k] ?? 0) + v;
+  const combinedGifts: Record<string, number> = {
+    ...(def.reward ?? {}),
+    ...(def.get ?? def.giftItems ?? {}),
+  };
+  for (const [k, chance] of Object.entries(def.chanceGet ?? {})) {
+    const roll = rng ? rng.next() : 0.25;
+    if (roll < chance) {
+      combinedGifts[k] = (combinedGifts[k] ?? 0) + 1;
+    }
   }
 
   let postGiftState = consumed.nextState;
@@ -57,12 +68,14 @@ export function resolveWorldEvent(
     }
   }
 
+  const nextEventsMap = repeatable
+    ? postGiftState.events
+    : { ...postGiftState.events, [eventId]: { experienced: true } };
+
   const nextState: WorldState = {
     ...postGiftState,
-    events: {
-      ...postGiftState.events,
-      [eventId]: { experienced: true },
-    },
+    ...(rng ? { rngState: rng.getState() } : {}),
+    events: nextEventsMap,
   };
 
   const unlockedPlaces: string[] = [];
@@ -89,6 +102,8 @@ export function resolveWorldEvent(
         dialog: def.d_2 ?? [],
         ...(unlockedPlaces.length > 0 ? { unlockedPlaces } : {}),
         ...(Object.keys(combinedGifts).length > 0 ? { giftItems: combinedGifts } : {}),
+        ...(repeatable ? { repeatable: true } : {}),
+        ...(def.mst ? { triggerMonsterId: def.mst } : {}),
       },
     ],
   };

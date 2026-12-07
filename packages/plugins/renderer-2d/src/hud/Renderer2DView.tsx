@@ -176,7 +176,7 @@ function formatEventLog(ev: DomainEvent): LogEntry | null {
 export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): React.ReactElement {
   const [vm, setVm] = useState<GameViewModel>(() => ctx.getViewModel());
   const [outboundMap, setOutboundMap] = useState(false);
-  const [sideTab, setSideTab] = useState<SideTab>('actions');
+  const [sideTab, setSideTab] = useState<SideTab>('bag');
   const [studioTab, setStudioTab] = useState<StudioSubTab>('make');
   const [campSubTab, setCampSubTab] = useState<CampSubTab>('build');
   const [bagContainerTab, setBagContainerTab] = useState<'bag' | 'bigBox'>('bag');
@@ -186,7 +186,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [filterText, setFilterText] = useState('');
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [animLabel, setAnimLabel] = useState<string | null>(null);
-  const [dialogBanner, setDialogBanner] = useState<{ title: string; lines: readonly string[] } | null>(null);
+  const [activeEventModal, setActiveEventModal] = useState<{ eventId: string; resolvedDialog?: readonly string[]; unlockedPlaces?: readonly string[]; giftItems?: Readonly<Record<string, number>>; triggerMonsterId?: string } | null>(null);
   const [trampModalOpen, setTrampModalOpen] = useState(false);
   const [trampFeedback, setTrampFeedback] = useState<string | null>(null);
   const [activeFacilityId, setActiveFacilityId] = useState<string | null>(null);
@@ -322,8 +322,18 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       stage.update(nextVm, deriveVisualTab(nextVm, nextShowMap), events);
       if (events.length > 0) {
         for (const ev of events) {
-          if ((ev.type === 'EVENT_RESOLVED' || ev.type === 'EVENT_BLOCKED_DIALOG') && ev.dialog.length > 0) {
-            setDialogBanner({ title: ev.name, lines: ev.dialog });
+          if (ev.type === 'EVENT_RESOLVED') {
+            setActiveEventModal((prev) =>
+              prev && prev.eventId === ev.eventId
+                ? {
+                    eventId: ev.eventId,
+                    resolvedDialog: ev.dialog,
+                    unlockedPlaces: ev.unlockedPlaces,
+                    giftItems: ev.giftItems,
+                    triggerMonsterId: ev.triggerMonsterId,
+                  }
+                : prev
+            );
           }
         }
         const formatted = events.map(formatEventLog).filter((x): x is LogEntry => x !== null);
@@ -566,7 +576,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                               setTrampModalOpen(true);
                             }}
                           >
-                            🥖 饥饿的流浪汉 ({vm.placeExploration.tramp.foodValue}/{vm.placeExploration.tramp.targetValue})
+                            {artManifest.resolveNpcPortrait('tramp') && <img src={artManifest.resolveNpcPortrait('tramp')!} alt="流浪汉" style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover', verticalAlign: 'middle', marginRight: 5 }} />}饥饿的流浪汉 ({vm.placeExploration.tramp.foodValue}/{vm.placeExploration.tramp.targetValue})
                           </button>
                         )}
                         {vm.thief.atTheftPlace && vm.thief.unlocked && (
@@ -581,19 +591,27 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           </button>
                         )}
                         {vm.events
-                          .filter((e) => !e.experienced && !e.handlerType)
-                          .slice(0, 6)
-                          .map((ev) => (
-                            <button
-                              key={ev.eventId}
-                              type="button"
-                              className="kr2d-btn"
-                              style={{ padding: '4px 9px', fontSize: 11 }}
-                              onClick={() => dispatchWithFeedback({ type: 'RESOLVE_EVENT', eventId: ev.eventId }, ev.name)}
-                            >
-                              💬 {ev.name}
-                            </button>
-                          ))}
+                          .filter((e) => (e.forever || !e.experienced) && e.interactionType !== 'tramp')
+                          .slice(0, 8)
+                          .map((ev) => {
+                            const npcUrl = artManifest.resolveNpcPortrait(ev.npcPortraitId);
+                            return (
+                              <button
+                                key={ev.eventId}
+                                type="button"
+                                className="kr2d-btn"
+                                style={{ padding: '3px 9px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                onClick={() => setActiveEventModal({ eventId: ev.eventId })}
+                              >
+                                {npcUrl ? (
+                                  <img src={npcUrl} alt={ev.name} style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover', border: '1px solid #574636' }} />
+                                ) : (
+                                  <span>💬</span>
+                                )}
+                                <span>{ev.name}</span>
+                              </button>
+                            );
+                          })}
                       </div>
                     )}
                   </div>
@@ -1062,6 +1080,74 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           </div>
         </div>
 
+        {vm.battle && vm.combatPreview && (
+          <div style={{ padding: '10px 14px', borderTop: '1px solid #4A3832', background: '#181412', display: 'flex', flexDirection: 'column', gap: 7 }}>
+            {vm.combatPreview.weapons.slice(0, 2).map((w, idx) => (
+              <div key={`slot-${idx}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', borderRadius: 8, background: '#211C19', border: '1px solid #3B322C' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <select
+                    value={w.weaponId ?? ''}
+                    onChange={(e) => {
+                      const chosen = e.target.value;
+                      const currentIds = vm.combatPreview!.weapons.map((x) => x.weaponId).filter((x): x is string => Boolean(x));
+                      const next = [...currentIds];
+                      if (chosen) next[idx] = chosen;
+                      else next.splice(idx, 1);
+                      const valid = next.filter(Boolean);
+                      if (valid.length > 0) ctx.dispatch({ type: 'SET_QUICK_WEAPONS', weaponIds: valid });
+                    }}
+                    style={{ background: '#141210', color: '#F2EDE4', border: '1px solid #574636', borderRadius: 6, padding: '3px 7px', fontSize: 12 }}
+                  >
+                    <option value="">赤手空拳</option>
+                    {vm.quickWeapons.map((qw) => (
+                      <option key={qw.itemId} value={qw.itemId}>{qw.name}</option>
+                    ))}
+                  </select>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: w.rangeAdvantagePct >= 0 ? '#4ADE80' : '#F87171' }}>
+                    射程优势 {w.rangeAdvantagePct >= 0 ? `+${w.rangeAdvantagePct}%` : `${w.rangeAdvantagePct}%`}
+                  </span>
+                  <span style={{ fontSize: 12, color: '#FDE68A', fontWeight: 600 }}>
+                    {w.playerDamage} vs {w.monsterDamage}
+                  </span>
+                  {w.disabledReason && <span style={{ fontSize: 11, color: '#F87171' }}>({w.disabledReason})</span>}
+                </div>
+                <button
+                  type="button"
+                  className="kr2d-btn primary"
+                  style={{ padding: '4px 14px', fontSize: 12 }}
+                  disabled={!w.canAttack}
+                  onClick={() =>
+                    dispatchWithFeedback(
+                      { type: 'COMBAT_ACTION', action: 'attack', ...(w.weaponId ? { weaponId: w.weaponId } : {}) },
+                      `${w.name} 攻击`
+                    )
+                  }
+                >
+                  攻击
+                </button>
+              </div>
+            ))}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', borderRadius: 8, background: '#1D1916', border: '1px solid #36312B' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 12, color: '#38BDF8', fontWeight: 600 }}>
+                  成功几率 ({vm.combatPreview.fleeSuccessPct}%)
+                </span>
+                <span style={{ fontSize: 12, color: '#A69C8E' }}>
+                  0 vs {vm.combatPreview.fleeChaseDamage}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="kr2d-btn"
+                style={{ padding: '4px 14px', fontSize: 12 }}
+                onClick={() => dispatchWithFeedback({ type: 'COMBAT_ACTION', action: 'flee' }, '尝试跑路')}
+              >
+                跑路
+              </button>
+            </div>
+          </div>
+        )}
+
         <div style={{ padding: '7px 16px', fontSize: 11.5, color: '#A69C8E', borderTop: '1px solid #36312B', background: '#1A1815' }}>
           💡 {statusTip}
         </div>
@@ -1069,21 +1155,13 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
       <aside className="kr2d-side">
         <div className="kr2d-tabs" style={{ overflowX: 'auto' }}>
-          {(vm.scene.current === 'place' && !vm.battle
-            ? ([
-                ['bag', '背包'],
-                ['log', '日志'],
-                ...(vm.trades.length > 0 || vm.atAcademy || vm.faction.options.some((f) => f.placeId === vm.scene.placeId)
-                  ? ([['actions', '设施/交易']] as const)
-                  : ([] as const)),
-              ] as const)
-            : ([
-                ['actions', '行动'],
-                ...(vm.scene.current === 'home' ? ([['studio', '工坊'], ['camp', '建造']] as const) : ([] as const)),
-                ['bag', vm.scene.current === 'home' && vm.bigBox.owned ? '背包/箱' : '背包'],
-                ['log', '日志'],
-              ] as const)
-          ).map(([id, label]) => (
+          {([
+            ['bag', vm.scene.current === 'home' && vm.bigBox.owned ? '背包/箱' : '背包'],
+            ['log', '日志'],
+            ...(vm.scene.current === 'place' && !vm.battle && (vm.trades.length > 0 || vm.atAcademy || vm.faction.options.some((f) => f.placeId === vm.scene.placeId))
+              ? ([['actions', '城镇/设施']] as const)
+              : ([] as const)),
+          ] as const).map(([id, label]) => (
             <button key={id} type="button" className={`kr2d-tab ${sideTab === id ? 'active' : ''}`} onClick={() => setSideTab(id)}>
               {label}
             </button>
@@ -1784,17 +1862,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
           {sideTab === 'events' && (
             <>
-              {dialogBanner && (
-                <div style={{ background: '#26201B', border: '1px solid #D95D24', borderRadius: 8, padding: '8px 10px', marginBottom: 10 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <strong style={{ fontSize: 12.5, color: '#FDE68A' }}>💬 {dialogBanner.title}</strong>
-                    <button type="button" className="kr2d-btn" style={{ padding: '2px 6px', fontSize: 10 }} onClick={() => setDialogBanner(null)}>关闭</button>
-                  </div>
-                  {dialogBanner.lines.map((ln, idx) => (
-                    <div key={idx} style={{ fontSize: 12, color: '#F2EDE4', lineHeight: 1.5 }}>{ln}</div>
-                  ))}
-                </div>
-              )}
+
               <div style={{ fontSize: 11.5, color: '#A69C8E', marginBottom: 8 }}>
                 {vm.scene.placeName}奇遇（全局已完成 {vm.eventStats.completed} / {vm.eventStats.total}）
               </div>
@@ -2056,7 +2124,20 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   </div>
                 )}
               </div>
-            </>
+            
+              <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid #36312B' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#A69C8E', marginBottom: 4 }}>近期日志</div>
+                {logs.length === 0 ? (
+                  <div style={{ fontSize: 11, color: '#78716C' }}>暂无记录</div>
+                ) : (
+                  logs.slice(0, 6).map((entry, idx) => (
+                    <div key={`mini-log-${idx}`} style={{ fontSize: 11.5, lineHeight: 1.45, color: LOG_COLORS[entry.tone], padding: '2px 0' }}>
+                      {entry.text}
+                    </div>
+                  ))
+                )}
+              </div>
+</>
           )}
 
           {sideTab === 'log' && (
@@ -2082,51 +2163,257 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         </div>
       </aside>
 
-      {dialogBanner && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 56,
-            background: 'rgba(8, 7, 6, 0.78)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-        >
+      {activeEventModal && (() => {
+        const ev = vm.events.find((x) => x.eventId === activeEventModal.eventId);
+        if (!ev) return null;
+        const portraitUrl = artManifest.resolveNpcPortrait(ev.npcPortraitId);
+        const resolved = activeEventModal.resolvedDialog !== undefined;
+        const deliveryLabel = ev.giveDesc
+          ? ev.giveDesc
+          : ev.want.length > 0
+            ? `给 ${ev.want.map((w) => `${w.name} ${w.need}`).join(' · ')}`
+            : '交付';
+
+        return (
           <div
             style={{
-              width: 'min(440px, 100%)',
-              background: '#1C1917',
-              border: '1px solid #D97706',
-              borderRadius: 12,
-              padding: 18,
-              color: '#F2EDE4',
-              boxShadow: '0 22px 54px rgba(0, 0, 0, 0.7)',
+              position: 'fixed',
+              inset: 0,
+              zIndex: 56,
+              background: 'rgba(8, 7, 6, 0.80)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
             }}
           >
-            <div style={{ fontSize: 15, fontWeight: 700, color: '#FDE68A', marginBottom: 10 }}>
-              💬 {dialogBanner.title}
-            </div>
-            <div style={{ fontSize: 13, lineHeight: 1.65, color: '#E7E0D4', marginBottom: 14 }}>
-              {dialogBanner.lines.map((line, idx) => (
-                <p key={idx} style={{ margin: '0 0 6px' }}>{line}</p>
-              ))}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="kr2d-btn primary"
-                style={{ padding: '6px 16px', fontSize: 12 }}
-                onClick={() => setDialogBanner(null)}
-              >
-                收下并继续
-              </button>
+            <div
+              style={{
+                width: 'min(480px, 100%)',
+                background: '#1C1917',
+                border: '1px solid #574636',
+                borderRadius: 12,
+                padding: 18,
+                color: '#F2EDE4',
+                boxShadow: '0 22px 54px rgba(0, 0, 0, 0.72)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                {portraitUrl && (
+                  <img
+                    src={portraitUrl}
+                    alt={ev.name}
+                    style={{ width: 64, height: 64, borderRadius: 10, objectFit: 'cover', border: '1.5px solid #D97706', flexShrink: 0 }}
+                  />
+                )}
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#FDE68A' }}>{ev.name}</div>
+                  {ev.desc && <div style={{ fontSize: 12, color: '#A69C8E', marginTop: 2 }}>{ev.desc}</div>}
+                </div>
+              </div>
+
+              {(ev.interactionType === 'quest' || ev.interactionType === 'quest_repeatable') && (
+                <>
+                  <div style={{ fontSize: 13, lineHeight: 1.65, color: '#E7E0D4', padding: '10px 12px', borderRadius: 8, background: '#141210', border: '1px solid #36312B', marginBottom: 12 }}>
+                    {(resolved ? (activeEventModal.resolvedDialog?.length ? activeEventModal.resolvedDialog : ev.d2) : (ev.d1.length > 0 ? ev.d1 : [ev.desc || '...'])).map((line, i) => (
+                      <p key={i} style={{ margin: '0 0 5px' }}>{line}</p>
+                    ))}
+                    {resolved && (activeEventModal.unlockedPlaces?.length ?? 0) > 0 && (
+                      <p style={{ margin: '6px 0 0', color: '#4ADE80', fontWeight: 700 }}>
+                        新地点已解锁：[{activeEventModal.unlockedPlaces!.join('、')}]
+                      </p>
+                    )}
+                    {resolved && activeEventModal.giftItems && Object.keys(activeEventModal.giftItems).length > 0 && (
+                      <p style={{ margin: '6px 0 0', color: '#FDE68A' }}>
+                        获得物资：{Object.entries(activeEventModal.giftItems).map(([k, v]) => `${k} ×${v}`).join(' · ')}（已放至背包/拾取区）
+                      </p>
+                    )}
+                  </div>
+
+                  {(!resolved || ev.forever) && ev.want.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                      {ev.want.map((w) => (
+                        <span
+                          key={w.itemId}
+                          style={{
+                            padding: '3px 8px',
+                            borderRadius: 6,
+                            fontSize: 11.5,
+                            background: '#141210',
+                            border: `1px solid ${w.have >= w.need ? '#15803D' : '#991B1B'}`,
+                            color: w.have >= w.need ? '#4ADE80' : '#F87171',
+                          }}
+                        >
+                          {w.name} {w.have}/{w.need}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                    {(!resolved || ev.forever) && (
+                      <button
+                        type="button"
+                        className="kr2d-btn primary"
+                        disabled={!ev.canResolve}
+                        onClick={() => ctx.dispatch({ type: 'RESOLVE_EVENT', eventId: ev.eventId })}
+                      >
+                        {deliveryLabel}
+                      </button>
+                    )}
+                    {resolved && activeEventModal.triggerMonsterId && (
+                      <button
+                        type="button"
+                        className="kr2d-btn primary"
+                        onClick={() => {
+                          const mid = activeEventModal.triggerMonsterId!;
+                          setActiveEventModal(null);
+                          ctx.dispatch({ type: 'START_COMBAT', monsterId: mid });
+                        }}
+                      >
+                        挑战
+                      </button>
+                    )}
+                    <button type="button" className="kr2d-btn" onClick={() => setActiveEventModal(null)}>
+                      返回
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {ev.interactionType === 'story_gift' && (
+                <>
+                  <div style={{ fontSize: 13, lineHeight: 1.65, color: '#E7E0D4', padding: '10px 12px', borderRadius: 8, background: '#141210', border: '1px solid #36312B', marginBottom: 12 }}>
+                    {(ev.d2.length > 0 ? ev.d2 : [ev.desc]).map((line, i) => (
+                      <p key={i} style={{ margin: '0 0 5px' }}>{line}</p>
+                    ))}
+                    {ev.placeUnlockLabel && (
+                      <p style={{ margin: '6px 0 0', color: '#4ADE80', fontWeight: 700 }}>
+                        标出新地点：[{ev.placeUnlockLabel}]
+                      </p>
+                    )}
+                    {ev.gifts.length > 0 && (
+                      <p style={{ margin: '6px 0 0', color: '#FDE68A' }}>
+                        赠礼：{ev.gifts.map((g) => `${g.name} ×${g.count}`).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    {!ev.experienced && !resolved && (
+                      <button
+                        type="button"
+                        className="kr2d-btn primary"
+                        onClick={() => ctx.dispatch({ type: 'RESOLVE_EVENT', eventId: ev.eventId })}
+                      >
+                        {ev.gifts.length > 0 ? '领取' : '确认'}
+                      </button>
+                    )}
+                    <button type="button" className="kr2d-btn" onClick={() => setActiveEventModal(null)}>
+                      返回
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {ev.interactionType === 'boss' && (
+                <>
+                  <div style={{ fontSize: 13, color: '#FCA5A5', padding: '10px 12px', borderRadius: 8, background: '#141210', border: '1px solid #7F1D1D', marginBottom: 12 }}>
+                    <p style={{ margin: '0 0 6px' }}>邪恶的封印阵正在震颤，当前魔王强度：Lv.{vm.reincarnation.maouLevel + 1}。</p>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="kr2d-btn primary"
+                      onClick={() => {
+                        setActiveEventModal(null);
+                        ctx.dispatch({ type: 'DUNGEON_STEP', action: 'boss' });
+                      }}
+                    >
+                      挑战
+                    </button>
+                    <button type="button" className="kr2d-btn" onClick={() => setActiveEventModal(null)}>
+                      返回
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {ev.interactionType === 'reincarnation' && (
+                <>
+                  <div style={{ fontSize: 13, color: '#C4B5FD', padding: '10px 12px', borderRadius: 8, background: '#141210', border: '1px solid #4C1D95', marginBottom: 12 }}>
+                    <p style={{ margin: '0 0 6px' }}>转生之石允许你携带至多 {vm.reincarnation.keepLimit} 件遗产与天赋进入第 {vm.generation + 2} 周目。</p>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="kr2d-btn primary"
+                      disabled={!vm.reincarnation.canReincarnate}
+                      onClick={() => {
+                        setActiveEventModal(null);
+                        ctx.dispatch({ type: 'REINCARNATE' });
+                      }}
+                    >
+                      转生
+                    </button>
+                    <button type="button" className="kr2d-btn" onClick={() => setActiveEventModal(null)}>
+                      返回
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {ev.interactionType === 'faction' && (
+                <>
+                  <div style={{ fontSize: 12.5, color: '#D6CFC2', marginBottom: 10 }}>
+                    {vm.faction.choiceName ? `当前已加入阵营：${vm.faction.choiceName}` : '选择一个阵营加入（二选一互斥）：'}
+                  </div>
+                  {vm.faction.options.map((f) => (
+                    <div className="kr2d-row" key={f.id}>
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{f.name} · 技能「{f.skillName}」</div>
+                        <div style={{ fontSize: 11, color: '#A69C8E' }}>{f.desc}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`kr2d-btn ${!vm.faction.choice ? 'primary' : ''}`}
+                        disabled={Boolean(vm.faction.choice)}
+                        onClick={() => ctx.dispatch({ type: 'CHOOSE_FACTION', factionId: f.id })}
+                      >
+                        {f.chosen ? '已加入' : f.locked ? '敌对' : '加入'}
+                      </button>
+                    </div>
+                  ))}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+                    <button type="button" className="kr2d-btn" onClick={() => setActiveEventModal(null)}>
+                      返回
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {(ev.interactionType === 'thief' || ev.interactionType === 'trainer') && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  {ev.interactionType === 'thief' && vm.thief.canAttempt && (
+                    <button
+                      type="button"
+                      className="kr2d-btn primary"
+                      onClick={() => {
+                        setActiveEventModal(null);
+                        ctx.dispatch({ type: 'ATTEMPT_THEFT' });
+                      }}
+                    >
+                      潜行偷窃
+                    </button>
+                  )}
+                  <button type="button" className="kr2d-btn" onClick={() => setActiveEventModal(null)}>
+                    返回
+                  </button>
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {trampModalOpen && (
         <div

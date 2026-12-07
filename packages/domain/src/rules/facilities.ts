@@ -726,3 +726,26 @@ export function toggleSecurityItem(
     events: [{ type: 'SECURITY_BOX_UPDATED', protectedItems: current, capacity }],
   };
 }
+
+export function normalizeWorldState(state: WorldState, catalog: DomainCatalogView): WorldState {
+  const trampEvId = catalog.initialLoadout.trampEventId;
+  const tradePlaceId = catalog.initialLoadout.tradePlaceId;
+  const tp = state.townProgress ?? { trampFoodCount: 0, trampFoodValue: 0, townEventLevel: 0 };
+  const trampDone = Boolean(
+    (trampEvId && state.events[trampEvId]?.experienced) ||
+    (tp.trampFoodValue ?? 0) >= 50 ||
+    (tradePlaceId && state.places[tradePlaceId]?.visited)
+  );
+  if (!trampDone) return state;
+  const nextEvents =
+    trampEvId && !state.events[trampEvId]?.experienced
+      ? { ...state.events, [trampEvId]: { experienced: true } }
+      : state.events;
+  const nextFoodValue = Math.max(50, tp.trampFoodValue ?? 0);
+  if (nextEvents === state.events && nextFoodValue === tp.trampFoodValue) return state;
+  return {
+    ...state,
+    events: nextEvents,
+    townProgress: { ...tp, trampFoodValue: nextFoodValue },
+  };
+}

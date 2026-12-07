@@ -149,6 +149,13 @@ export const EventSchema = z.object({
   event: z.string().optional(),
   d_1: z.union([z.array(z.string()), z.string()]).transform((v) => (Array.isArray(v) ? v : [v])).optional(),
   d_2: z.union([z.array(z.string()), z.string()]).transform((v) => (Array.isArray(v) ? v : [v])).optional(),
+  interactionType: z.enum(['quest', 'quest_repeatable', 'story_gift', 'tramp', 'boss', 'reincarnation', 'faction', 'thief', 'trainer']).optional(),
+  forever: z.boolean().optional(),
+  giveDesc: z.string().optional(),
+  get: NumberMap.optional(),
+  chanceGet: NumberMap.optional(),
+  mst: z.string().optional(),
+  npcPortraitId: z.string().optional(),
 }).passthrough();
 
 export const BalanceSchema = z.object({
