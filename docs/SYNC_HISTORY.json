@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.18",
+      "release": "kubition-m25-make-icons-and-bonfire-cooker.zip",
+      "syncedAt": "2026-12-07T10:59:30.261Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/23",
+      "notes": "M25: 100% Make Table Icons (60/60, 78 Total) & Bonfire-Merged Camp Cooker"
+    },
+    {
       "version": "v0.1.17",
       "release": "kubition-m24-ux-polish-and-recipe-fix.zip",
       "syncedAt": "2026-12-07T10:50:15.484Z",
