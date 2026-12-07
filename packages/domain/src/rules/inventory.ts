@@ -190,6 +190,9 @@ export function transferMaterialsToBigBox(
   state: WorldState,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') {
+    return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
+  }
   const bigBoxBld = catalog.initialLoadout.bigBoxBuildingId;
   if (bigBoxBld && !state.buildings[bigBoxBld]?.owned) {
     return { ok: false, errorCode: 'BIG_BOX_NOT_BUILT', nextState: state, events: [] };

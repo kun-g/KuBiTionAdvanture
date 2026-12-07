@@ -124,7 +124,7 @@ export function buildOrUpgrade(
     { type: 'BUILDING_CHANGED', buildingId, newLevel: nextLevel },
   ];
 
-  const timed = advanceTime(cur, def.timeNeed ?? 1, catalog);
+  const timed = advanceTime(cur, def.timeNeed ?? 4, catalog);
   return { ok: true, nextState: timed.nextState, events: [...events, ...timed.events] };
 }
 
@@ -197,6 +197,9 @@ export function researchScience(
   if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const def = catalog.getScience(scienceId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_SCIENCE', nextState: state, events: [] };
+  if (state.player.skills[scienceId]) {
+    return { ok: false, errorCode: 'SCIENCE_ALREADY_COMPLETED', nextState: state, events: [] };
+  }
   if (def.science && !state.player.skills[def.science]) {
     return { ok: false, errorCode: 'PREREQUISITE_SCIENCE_LOCKED', nextState: state, events: [] };
   }
