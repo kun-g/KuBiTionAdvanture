@@ -926,6 +926,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     </button>
                   </div>
 
+                  {merchants.length === 0 ? (
+                    <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: 13, color: '#A69C8E', background: '#141210', borderRadius: 8, border: '1px dashed #36312B' }}>
+                      今日暂无商队来访，次日再来查看
+                    </div>
+                  ) : (
+                    <>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {merchants.map((m) => (
                       <button
@@ -1023,17 +1029,55 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                         {vm.bag.items.filter((it) => it.tradeValue > 0).map((it) => {
                           const offered = barterOffers[it.itemId] ?? 0;
                           return (
-                            <div key={it.itemId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 6px', borderRadius: 6, background: '#1A1714', border: '1px solid #2C2722', fontSize: 11.5 }}>
-                              <span>{it.name} ×{it.count} <span style={{ color: '#A69C8E' }}>(折价 {it.tradeValue})</span></span>
-                              <button
-                                type="button"
-                                className="kr2d-btn"
-                                style={{ padding: '1px 7px', fontSize: 10.5 }}
-                                disabled={offered >= it.count}
-                                onClick={() => setBarterOffers((prev) => ({ ...prev, [it.itemId]: Math.min(it.count, (prev[it.itemId] ?? 0) + 1) }))}
-                              >
-                                +1
-                              </button>
+                            <div key={it.itemId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, padding: '4px 6px', borderRadius: 6, background: '#1A1714', border: '1px solid #2C2722', fontSize: 11 }}>
+                              <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {it.name} ×{it.count} <span style={{ color: '#A69C8E' }}>(折价 {it.tradeValue})</span>
+                              </span>
+                              <div style={{ display: 'flex', gap: 3, flexShrink: 0 }}>
+                                <button
+                                  type="button"
+                                  className="kr2d-btn"
+                                  style={{ padding: '1px 5px', fontSize: 10 }}
+                                  disabled={offered <= 0}
+                                  onClick={() =>
+                                    setBarterOffers((prev) => {
+                                      const next = { ...prev };
+                                      if ((next[it.itemId] ?? 0) <= 1) delete next[it.itemId];
+                                      else next[it.itemId] = next[it.itemId]! - 1;
+                                      return next;
+                                    })
+                                  }
+                                >
+                                  -1
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kr2d-btn"
+                                  style={{ padding: '1px 5px', fontSize: 10 }}
+                                  disabled={offered >= it.count}
+                                  onClick={() => setBarterOffers((prev) => ({ ...prev, [it.itemId]: Math.min(it.count, (prev[it.itemId] ?? 0) + 1) }))}
+                                >
+                                  +1
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kr2d-btn"
+                                  style={{ padding: '1px 5px', fontSize: 10 }}
+                                  disabled={offered >= it.count}
+                                  onClick={() => setBarterOffers((prev) => ({ ...prev, [it.itemId]: Math.min(it.count, (prev[it.itemId] ?? 0) + 10) }))}
+                                >
+                                  +10
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kr2d-btn"
+                                  style={{ padding: '1px 5px', fontSize: 10 }}
+                                  disabled={offered >= it.count}
+                                  onClick={() => setBarterOffers((prev) => ({ ...prev, [it.itemId]: it.count }))}
+                                >
+                                  全放
+                                </button>
+                              </div>
                             </div>
                           );
                         })}
@@ -1075,6 +1119,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       </button>
                     </div>
                   </div>
+                    </>
+                  )}
                 </div>
               );
             })()}
@@ -2674,9 +2720,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             {item.name.slice(0, 1)}
                           </span>
                         )}
-                        <span className="kr2d-bag-count">×{item.count}</span>
                       </div>
                       <span className="kr2d-bag-name" style={{ color: bagItemColor(item) }}>{item.name}</span>
+                      {item.count > 1 && <span className="kr2d-bag-count">×{item.count}</span>}
                       {item.maxDurable !== undefined && item.durable !== undefined && (
                         <div className="kr2d-bag-dur-track">
                           <div

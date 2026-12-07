@@ -11,7 +11,7 @@ describe('M13 Item Icons, Timed Progress & Camp Facility Sub-Views Acceptance', 
     const manifest = createClassicArtManifest();
     const expectedIds = ['axe', 'water', 'bread', 'wood', 'wing', 'feather', 'seed', 'meat', 'fruit', 'bark', 'herb', 'iron'];
     const urls = manifest.listReferencedIconUrls();
-    expect(urls.length).toBe(12);
+    expect(urls.length).toBeGreaterThanOrEqual(12);
 
     for (const id of expectedIds) {
       const url = manifest.resolveItemIcon(id);

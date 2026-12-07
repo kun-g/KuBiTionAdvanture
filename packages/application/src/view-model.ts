@@ -3,6 +3,8 @@ import {
   computeBodyTemperature,
   computeEnvTemperature,
   computePassiveBonuses,
+  computeTradeMaxStock,
+  ensureActiveMarketQueue,
   describeBodyTemperature,
   describeTimeOfDay,
   describeRegenSpeed,
@@ -1325,24 +1327,25 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     market: (() => {
       const tradeEvId = catalog.initialLoadout.tradeEventId;
       const unlocked = !tradeEvId || Boolean(state.events[tradeEvId]?.experienced);
-      const list = (catalog.listTradeIds?.() ?? [])
-        .map((tradeId) => {
-          const def = catalog.getTrade?.(tradeId);
+      const visiting = unlocked ? ensureActiveMarketQueue(state, catalog) : [];
+      const list = visiting
+        .map((entry) => {
+          const def = catalog.getTrade?.(entry.tradeId);
           if (!def) return null;
-          if (def.day && state.time.day < def.day) return null;
-          if (def.season && state.season !== def.season) return null;
-          const ts = state.trades?.[tradeId] ?? { stock: def.max, refreshRemainingHours: def.time };
+          const maxStock = computeTradeMaxStock(def.max, state, catalog);
+          const ts = state.trades?.[entry.tradeId];
+          const stock = ts ? Math.min(maxStock, ts.stock) : maxStock;
           const giveDef = catalog.getItem(def.give);
           return {
-            tradeId,
+            tradeId: entry.tradeId,
             merchantName: def.name,
             giveItemId: def.give,
             giveItemName: giveDef?.name ?? def.give,
             giveItemDesc: giveDef?.desc ?? '',
             giveItemValue: giveDef?.value ?? 10,
-            stock: ts.stock,
-            maxStock: def.max,
-            refreshRemainingHours: Math.ceil(ts.refreshRemainingHours),
+            stock,
+            maxStock,
+            refreshRemainingHours: Math.ceil(entry.remainingHours),
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);

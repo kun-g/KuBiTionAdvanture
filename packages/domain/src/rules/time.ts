@@ -530,6 +530,34 @@ export function advanceTime(
     places: regen.nextPlaces,
     facilities: prog.facilities,
     trades: prog.trades,
+    ...(state.activeMarketMerchants !== undefined
+      ? {
+          activeMarketMerchants: (() => {
+            const survived = state.activeMarketMerchants
+              .map((m) => ({ ...m, remainingHours: Math.round((m.remainingHours - hours) * 100) / 100 }))
+              .filter((m) => m.remainingHours > 0);
+            if (addedDays <= 0 || survived.length >= 4) return survived;
+            const eligible = (catalog.listTradeIds?.() ?? []).filter((tid) => {
+              const def = catalog.getTrade?.(tid);
+              if (!def) return false;
+              if (def.day && nextDay < def.day) return false;
+              if (def.season && nextSeason !== def.season) return false;
+              return !survived.some((s) => s.tradeId === tid);
+            });
+            const nextList = [...survived];
+            const arrivals = Math.min(eligible.length, Math.min(2, 4 - nextList.length));
+            const offset = eligible.length > 0 ? Math.abs((state.seed + nextDay * 13) % eligible.length) : 0;
+            for (let i = 0; i < arrivals; i++) {
+              const tid = eligible[(offset + i * 5) % eligible.length]!;
+              const def = catalog.getTrade?.(tid);
+              if (def && !nextList.some((m) => m.tradeId === tid)) {
+                nextList.push({ tradeId: tid, remainingHours: def.time || 24 });
+              }
+            }
+            return nextList;
+          })(),
+        }
+      : {}),
     player: {
       ...state.player,
       cooldowns: prog.cooldowns,
