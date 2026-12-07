@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { BagItemView, DomainEvent, GameCommand, GameViewModel, PluginContext } from '@kubition/application';
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
+import { formatEventLog, type LogEntry } from './log-formatter.js';
 
 interface Props {
   readonly ctx: PluginContext;
@@ -12,10 +13,7 @@ type SideTab = 'actions' | 'studio' | 'camp' | 'events' | 'bag' | 'log';
 type StudioSubTab = 'make' | 'alchemy' | 'science' | 'magic' | 'cook';
 type CampSubTab = 'build' | 'upgrade' | 'farm' | 'trap' | 'alco' | 'utility';
 
-interface LogEntry {
-  readonly text: string;
-  readonly tone: 'info' | 'gain' | 'warn' | 'danger' | 'system';
-}
+
 
 const SEASON_LABELS: Record<GameViewModel['clock']['season'], string> = {
   spring: '春',
@@ -47,135 +45,6 @@ function bagItemColor(item: BagItemView): string {
   if (item.equipType || item.type === 'weapon' || item.type === 'tool') return '#F59E0B';
   if (item.canUse || item.type === 'food' || item.type === 'cooked') return '#93C5FD';
   return '#F2EDE4';
-}
-
-function formatEventLog(ev: DomainEvent): LogEntry | null {
-  switch (ev.type) {
-    case 'TIME_ADVANCED':
-      return { text: `时间流逝 ${ev.hours} 小时（第 ${ev.day} 日 ${String(Math.floor(ev.hour)).padStart(2, '0')}:00）`, tone: 'info' };
-    case 'WEATHER_CHANGED':
-      return {
-        text: `天气转变为「${ev.label}」（环境温差 ${ev.tempDelta >= 0 ? '+' : ''}${ev.tempDelta}°C）。`,
-        tone: ev.tempDelta <= -4 || ev.tempDelta >= 5 ? 'warn' : 'info',
-      };
-    case 'FACTION_CHOSEN':
-      return {
-        text: `已宣誓加入「${ev.name}」，习得专属能力并获得战争给养（敌对阵营路线已锁定）。`,
-        tone: 'gain',
-      };
-    case 'THEFT_RESOLVED':
-      return ev.success
-        ? { text: `银溪镇暗影得手！顺手牵羊获取了战利品。`, tone: 'gain' }
-        : { text: `潜行偷窃失手被卫兵察觉！损失 ${ev.penaltyHp ?? 15} 点生命并遭遇反击！`, tone: 'danger' };
-    case 'SECURITY_BOX_UPDATED':
-      return {
-        text: `保险箱防盗格已更新（已保护 ${ev.protectedItems.length}/${ev.capacity} 种物资）。`,
-        tone: 'info',
-      };
-    case 'QUICK_WEAPONS_UPDATED':
-      return {
-        text: `战斗快捷武器栏已更新（${ev.weaponIds.length}/3 槽）。`,
-        tone: 'info',
-      };
-    case 'SEASON_CHANGED':
-      return { text: `季节更替：${SEASON_LABELS[ev.from]} → ${SEASON_LABELS[ev.to]}`, tone: 'system' };
-    case 'ITEM_GAINED':
-      return { text: `获得物资：${ev.itemId} ×${ev.count}`, tone: 'gain' };
-    case 'ITEM_CONSUMED':
-      return { text: `消耗物资：${ev.itemId} ×${ev.count}`, tone: 'info' };
-    case 'ITEMS_TRANSFERRED':
-      return { text: `转移物资：${ev.itemId} ×${ev.count}（${ev.fromBox === 'bag' ? '背包 → 大箱子' : '大箱子 → 背包'}）`, tone: 'system' };
-    case 'ITEM_BROKEN':
-      return {
-        text: `你的 ${ev.name} 损坏了！${ev.replacedWithSpare ? '（已自动切换备用件）' : '（已自动卸下）'}`,
-        tone: 'danger',
-      };
-    case 'BUILDING_CHANGED':
-      return { text: `营地建筑已建成/升级至 Lv.${ev.newLevel}`, tone: 'gain' };
-    case 'BUILDING_UPGRADED':
-      return { text: `设施升级完成：Lv.${ev.level}`, tone: 'gain' };
-    case 'FARM_PLANTED':
-      return { text: `农田已播种，静待作物成熟`, tone: 'system' };
-    case 'FARM_HARVESTED':
-      return { text: `农田丰收：收获 ${ev.itemId} ×${ev.amount}`, tone: 'gain' };
-    case 'TRAP_SET':
-      return { text: `已在营地外围布设陷阱`, tone: 'system' };
-    case 'TRAP_HARVESTED':
-      return { text: `收获陷阱猎物`, tone: 'gain' };
-    case 'ALCO_STARTED':
-      return { text: `酿酒桶开始发酵`, tone: 'system' };
-    case 'ALCO_HARVESTED':
-      return { text: `酿酒完成：取出 ${ev.itemId} ×${ev.amount}`, tone: 'gain' };
-    case 'WELL_DRAWN':
-      return { text: `从水井打水 ×${ev.amount}（井中余水 ${Math.floor(ev.remaining)}）`, tone: 'gain' };
-    case 'TOILET_USED':
-      return { text: ev.action === 'shower' ? '痛快地洗了个澡，精神恢复了许多' : '完成了生理需求，收集到肥料原料', tone: 'gain' };
-    case 'TRADE_EXECUTED':
-      return { text: `商队交易成交：换得 ${ev.giveItemId} ×${ev.giveCount}`, tone: 'gain' };
-    case 'SCAVENGE_COMPLETED':
-      return { text: `拾荒搜刮有所收获，物资已暂存至临时拾取区。`, tone: 'gain' };
-    case 'TRAMP_FED':
-      return { text: ev.unlockedTown ? '流浪汉感激地指明了银溪镇的方向！' : `向流浪汉分享了食物（${ev.totalFed}/2）`, tone: 'system' };
-    case 'TOWN_EVENT_TRIGGERED':
-      return { text: `参与银溪镇事务，城镇声望提升至 Lv.${ev.level}`, tone: 'system' };
-    case 'RESOURCES_REGENERATED':
-      return { text: `经过 ${ev.daysPassed} 天，${ev.placesUpdated} 处野外地点的资源自然再生`, tone: 'system' };
-    case 'ROBBER_RAIDED': {
-      const stolenCount = Object.values(ev.stolen).reduce((s, n) => s + n, 0);
-      return {
-        text: `⚠️ 第 ${ev.day} 日强盗潜入营地！失窃 ${stolenCount} 件物资（防御 Lv.${ev.defenseLevel}）${ev.clueCount > 0 ? '，现场留下了蛛丝马迹！' : ''}`,
-        tone: 'danger',
-      };
-    }
-    case 'ELITE_ENCOUNTERED':
-      return { text: `⚠️ 精英怪物「${ev.monsterName}」突然乱入！击败将获得丰厚战利品！`, tone: 'danger' };
-    case 'COMBAT_STARTED':
-      return { text: `⚔️ 遭遇敌人：${ev.monsterName}`, tone: 'warn' };
-    case 'COMBAT_HIT':
-      return {
-        text: ev.actor === 'player' ? `你击中了敌人，造成 ${ev.damage} 点伤害` : `敌人反击，你受到 ${ev.damage} 点伤害`,
-        tone: ev.actor === 'player' ? 'gain' : 'danger',
-      };
-    case 'COMBAT_ENDED':
-      return { text: `战斗结束：${ev.outcome === 'victory' ? '获得胜利' : ev.outcome === 'fled' ? '成功脱身' : '重伤落败'}`, tone: ev.outcome === 'victory' ? 'gain' : 'warn' };
-    case 'SKILL_LEARNED':
-      return { text: `🎓 习得技能「${ev.name}」Lv.${ev.level}`, tone: 'gain' };
-    case 'COMBAT_MOVED':
-      return { text: `${ev.actor === 'player' ? '你向前拉近了距离' : '敌人逼近了'}（当前距离 ${ev.distance}）`, tone: 'info' };
-    case 'COMBAT_STATUS_TICK':
-      return { text: `☠️ 毒素发作：造成 ${ev.damage} 点持续伤害（剩余 ${ev.turnsLeft} 回合）`, tone: 'gain' };
-    case 'COMBAT_FLEE_FAILED':
-      return { text: `⚠️ 逃跑失败！${ev.monsterName} 追击造成 ${ev.chaseDamage} 点伤害`, tone: 'danger' };
-    case 'BOSS_DEFEATED':
-      return { text: `👑 击败深渊魔王「${ev.monsterName}」！魔王难度提升至 Lv.${ev.maouLevel + 1}`, tone: 'gain' };
-    case 'EVENT_BLOCKED_DIALOG':
-      return { text: `💬 ${ev.name}：「${ev.dialog.join(' ')}」`, tone: 'warn' };
-    case 'EVENT_RESOLVED':
-      return {
-        text: `📜 完成奇遇「${ev.name}」${ev.unlockedPlaces?.length ? `（解锁：${ev.unlockedPlaces.join('、')}）` : ''}${ev.dialog.length ? ` — ${ev.dialog.join(' ')}` : ''}`,
-        tone: 'system',
-      };
-    case 'PLAYER_DIED':
-      return { text: `💀 第 ${ev.day} 日冒险者倒下了（死因：${ev.cause}）`, tone: 'danger' };
-    case 'REINCARNATED':
-      return { text: `✨ 开启第 ${ev.generation} 周目转生之旅`, tone: 'system' };
-    case 'ACTION_REJECTED':
-      return { text: `无法执行该操作（${ev.reasonCode}）`, tone: 'warn' };
-    case 'GROUND_LOOT_ADDED':
-      return { text: `搜刮发现物资，已暂存至临时拾取区（离开地点将丢弃未拿取物品）。`, tone: 'gain' };
-    case 'GROUND_LOOT_TAKEN':
-      return { text: `从临时拾取区收入背包 ×${ev.count}。`, tone: 'info' };
-    case 'GROUND_LOOT_CLEARED':
-      return { text: `离开地点，未拾取的临时物资已留在原地。`, tone: 'warn' };
-    case 'ITEM_DROPPED':
-      return { text: `已丢弃背包物品 ×${ev.count}。`, tone: 'warn' };
-    case 'VITALS_CHANGED':
-    case 'SCENE_CHANGED':
-    case 'DURABILITY_CHANGED':
-      return null;
-    default:
-      return { text: ev.type, tone: 'info' };
-  }
 }
 
 export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): React.ReactElement {
@@ -514,7 +383,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             );
           }
         }
-        const formatted = events.map(formatEventLog).filter((x): x is LogEntry => x !== null);
+        const formatted = events.map((ev) => formatEventLog(ev, nextVm.nameLookup)).filter((x): x is LogEntry => x !== null);
         if (formatted.length > 0) {
           setLogs((prev) => [...formatted, ...prev].slice(0, 50));
         }
@@ -1234,7 +1103,10 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                                   {icon && <img src={icon} alt={it.name} style={{ width: 24, height: 24, objectFit: 'contain' }} />}
                                   <span style={{ fontSize: 12, color: bagItemColor(it), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.name} ×{it.count}</span>
                                 </div>
-                                <button type="button" className="kr2d-btn" style={{ padding: '2px 6px', fontSize: 10.5 }} onClick={() => dispatchWithFeedback({ type: 'TRANSFER_ITEM', fromBox: 'bigBox', toBox: 'bag', itemId: it.itemId, count: 1 })}>取1</button>
+                                <div style={{ display: 'flex', gap: 3, flexShrink: 0 }}>
+                                  <button type="button" className="kr2d-btn primary" style={{ padding: '2px 6px', fontSize: 10.5 }} onClick={() => dispatchWithFeedback({ type: 'TRANSFER_ITEM', fromBox: 'bigBox', toBox: 'bag', itemId: it.itemId, count: 'all' }, `取出全部 ${it.name}`)}>全取</button>
+                                  <button type="button" className="kr2d-btn" style={{ padding: '2px 5px', fontSize: 10.5 }} onClick={() => dispatchWithFeedback({ type: 'TRANSFER_ITEM', fromBox: 'bigBox', toBox: 'bag', itemId: it.itemId, count: 1 })}>取1</button>
+                                </div>
                               </div>
                             );
                           })
@@ -1606,6 +1478,16 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   <span style={{ fontSize: 12, color: '#FDE68A', fontWeight: 600 }}>
                     {w.playerDamage} vs {w.monsterDamage}
                   </span>
+                  {w.ammoLabel && (
+                    <span style={{ fontSize: 11, fontWeight: 600, color: (w.ammoHave ?? 0) >= (w.ammoNeed ?? 1) ? '#93C5FD' : '#F87171' }}>
+                      {w.ammoLabel} {w.ammoNeed ?? 1}/{w.ammoHave ?? 0}
+                    </span>
+                  )}
+                  {w.sanCost !== undefined && (
+                    <span style={{ fontSize: 11, fontWeight: 600, color: (w.sanHave ?? 0) >= w.sanCost ? '#C084FC' : '#F87171' }}>
+                      精神 {w.sanCost}
+                    </span>
+                  )}
                   {w.disabledReason && <span style={{ fontSize: 11, color: '#F87171' }}>({w.disabledReason})</span>}
                 </div>
                 <button

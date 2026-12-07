@@ -1,10 +1,21 @@
 import type { DomainCatalogView, DomainEvent, EquipSlot, PassiveBonuses, WorldState } from '../state/world-state.js';
 import { clampVital } from './time.js';
 
+export function getAccessibleBoxIds(state: WorldState): readonly string[] {
+  const atHome =
+    state.scene.current === 'home' ||
+    (state.battle.active && state.battle.returnScene?.current === 'home');
+  if (atHome) {
+    return Object.keys(state.containers);
+  }
+  return state.containers.bag ? ['bag'] : [];
+}
+
 export function getTotalItemCount(state: WorldState, itemId: string): number {
   let total = 0;
-  for (const box of Object.values(state.containers)) {
-    total += box.items[itemId] ?? 0;
+  for (const boxId of getAccessibleBoxIds(state)) {
+    const box = state.containers[boxId];
+    if (box) total += box.items[itemId] ?? 0;
   }
   return total;
 }
@@ -272,9 +283,12 @@ export function consumeRequiredItems(
   }
   const events: DomainEvent[] = [];
 
+  const allowedBoxes = getAccessibleBoxIds(state);
   for (const [itemId, need] of Object.entries(require)) {
     let remaining = need;
-    for (const [boxId, box] of Object.entries(containers)) {
+    for (const boxId of allowedBoxes) {
+      const box = containers[boxId];
+      if (!box) continue;
       if (remaining <= 0) break;
       const avail = box.items[itemId] ?? 0;
       if (avail <= 0) continue;

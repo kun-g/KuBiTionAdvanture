@@ -395,6 +395,7 @@ export interface GameViewModel {
   };
   readonly combatPreview: CombatPreview | null;
   readonly battle: BattleState | null;
+  readonly nameLookup: Readonly<Record<string, string>>;
 }
 
 function mapReqList(state: WorldState, req: Readonly<Record<string, number>>, catalog: ContentCatalogPort): readonly RequirementView[] {
@@ -1270,5 +1271,29 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     securityBox,
     combatPreview: state.battle.active ? getCombatActionPreview(state, catalog) : null,
     battle: state.battle.active ? state.battle : null,
+    nameLookup: (() => {
+      const map: Record<string, string> = {};
+      for (const id of catalog.listItemIds()) {
+        const d = catalog.getItem(id);
+        if (d?.name) map[id] = d.name;
+      }
+      for (const id of catalog.listBuildingIds()) {
+        const d = catalog.getBuilding(id);
+        if (d?.name) map[id] = d.name;
+      }
+      for (const id of catalog.listPlaceIds()) {
+        const d = catalog.getPlace(id);
+        if (d?.name) map[id] = d.name;
+      }
+      for (const id of catalog.listScienceIds()) {
+        const d = catalog.getScience(id);
+        if (d?.name) map[id] = d.name;
+      }
+      for (const id of catalog.listSkillIds?.() ?? []) {
+        const d = catalog.getSkill?.(id);
+        if (d?.name) map[id] = d.name;
+      }
+      return map;
+    })(),
   };
 }

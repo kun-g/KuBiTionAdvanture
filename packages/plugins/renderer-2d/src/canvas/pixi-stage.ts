@@ -276,6 +276,14 @@ export function createPixiStage(
     const unlockedPlaces = vm.places.filter((p) => p.unlocked);
     const homePos = manifest.resolvePlace('home', 0);
 
+    const activePos =
+      vm.scene.current === 'home'
+        ? { x: homePos.x, y: homePos.y }
+        : (() => {
+            const idx = unlockedPlaces.findIndex((p) => p.placeId === vm.scene.placeId);
+            return idx >= 0 ? manifest.resolvePlace(unlockedPlaces[idx]!.placeId, idx + 1) : { x: homePos.x, y: homePos.y };
+          })();
+
     // Draw parchment ink routes from camp to each unlocked place
     const lines = new pixi.Graphics();
     unlockedPlaces.forEach((p, i) => {
@@ -287,6 +295,10 @@ export function createPixiStage(
         .stroke({ color: isActive ? 0xf59e0b : 0x7c6f5b, width: isActive ? 2.6 : 1.6, alpha: isActive ? 0.9 : 0.55 });
     });
     rootLayer.addChild(lines);
+
+    const hoverRoute = new pixi.Graphics();
+    hoverRoute.label = 'map_hover_route';
+    rootLayer.addChild(hoverRoute);
 
     const drawNode = (
       id: string,
@@ -304,10 +316,34 @@ export function createPixiStage(
       c.eventMode = 'static';
       c.cursor = 'pointer';
 
-      const g = new pixi!.Graphics();
       if (active) {
-        g.circle(0, 0, 26).fill({ color, alpha: 0.22 });
+        const pulseOuter = new pixi!.Graphics();
+        pulseOuter.label = 'map_pulse_outer';
+        pulseOuter.circle(0, 0, 22).stroke({ color, width: 2.2, alpha: 0.85 });
+        c.addChild(pulseOuter);
+
+        const pulseInner = new pixi!.Graphics();
+        pulseInner.label = 'map_pulse_inner';
+        pulseInner.circle(0, 0, 24).fill({ color, alpha: 0.24 });
+        c.addChild(pulseInner);
+
+        const compass = new pixi!.Graphics();
+        compass.label = 'map_compass_ring';
+        for (let seg = 0; seg < 12; seg++) {
+          const a0 = (seg / 12) * Math.PI * 2;
+          const a1 = a0 + (Math.PI * 2) / 24;
+          compass.moveTo(Math.cos(a0) * 26, Math.sin(a0) * 26).arc(0, 0, 26, a0, a1).stroke({ color: 0xd4a359, width: 1.4, alpha: 0.85 });
+        }
+        c.addChild(compass);
+
+        const pin = new pixi!.Graphics();
+        pin.label = 'map_loc_pin';
+        pin.poly([0, -2, -5, -11, 5, -11]).fill(0xfde68a).stroke({ color: 0x1c1917, width: 1 });
+        pin.y = -24;
+        c.addChild(pin);
       }
+
+      const g = new pixi!.Graphics();
       g.circle(0, 0, active ? 18 : 14)
         .fill({ color: 0x1b1814, alpha: 0.94 })
         .stroke({ color, width: active ? 3 : 2 });
@@ -367,6 +403,18 @@ export function createPixiStage(
         c.addChild(st);
       }
 
+      if (!active) {
+        c.on('pointerover', () => {
+          hoverRoute.clear();
+          hoverRoute
+            .moveTo(activePos.x, activePos.y)
+            .lineTo(x, y)
+            .stroke({ color: 0xfde68a, width: 3, alpha: 0.92 });
+        });
+        c.on('pointerout', () => {
+          hoverRoute.clear();
+        });
+      }
       c.on('pointertap', () => {
         if (id === 'home') onDispatch({ type: 'RETURN_HOME' });
         else onDispatch({ type: 'TRAVEL_TO', placeId: id });
@@ -771,6 +819,27 @@ export function createPixiStage(
           const glow = rootLayer?.getChildByLabel('campfire_glow');
           if (glow) {
             glow.alpha = 0.80 + Math.sin(firePhase) * 0.14 + Math.sin(firePhase * 2.3) * 0.06;
+          }
+          const pulseOuter = rootLayer?.getChildByLabel('map_pulse_outer', true);
+          if (pulseOuter) {
+            const p = (firePhase * 0.35) % 1;
+            const sc = 0.95 + p * 0.95;
+            pulseOuter.scale.set(sc, sc);
+            pulseOuter.alpha = (1 - p) * 0.72;
+          }
+          const pulseInner = rootLayer?.getChildByLabel('map_pulse_inner', true);
+          if (pulseInner) {
+            const b = 0.94 + Math.sin(firePhase * 1.1) * 0.1;
+            pulseInner.scale.set(b, b);
+            pulseInner.alpha = 0.22 + Math.sin(firePhase * 1.1) * 0.1;
+          }
+          const compass = rootLayer?.getChildByLabel('map_compass_ring', true);
+          if (compass) {
+            compass.rotation += 0.012;
+          }
+          const pin = rootLayer?.getChildByLabel('map_loc_pin', true);
+          if (pin) {
+            pin.y = -24 + Math.sin(firePhase * 1.4) * 2.6;
           }
 
           for (const e of embers) {

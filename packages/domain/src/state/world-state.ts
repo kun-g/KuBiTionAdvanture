@@ -58,6 +58,11 @@ export interface CombatWeaponPreview {
   readonly rangeAdvantagePct: number;
   readonly playerDamage: number;
   readonly monsterDamage: number;
+  readonly ammoLabel?: string;
+  readonly ammoNeed?: number;
+  readonly ammoHave?: number;
+  readonly sanCost?: number;
+  readonly sanHave?: number;
   readonly canAttack: boolean;
   readonly disabledReason?: string;
 }

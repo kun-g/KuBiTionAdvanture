@@ -75,7 +75,7 @@ describe('M12 Bag Slot Counting, 21 Story Events & Wilderness UX Acceptance', ()
     const minerEv = minerRes.events.find((e) => e.type === 'EVENT_RESOLVED');
     expect(minerEv && minerEv.type === 'EVENT_RESOLVED' ? minerEv.dialog.join('') : '').toContain('矿洞');
     expect(minerEv && minerEv.type === 'EVENT_RESOLVED' ? minerEv.giftItems?.pickaxe : 0).toBe(1);
-    expect(engine.getState().groundLoot?.pickaxe).toBe(1);
+    expect(engine.getState().containers.bag?.items.pickaxe).toBe(1);
     expect(engine.getViewModel().places.find((p) => p.placeId === 'mine')?.unlocked).toBe(true);
 
     // 2. trade: grants security:2 into groundLoot, emits authentic Chinese dialog
@@ -83,7 +83,7 @@ describe('M12 Bag Slot Counting, 21 Story Events & Wilderness UX Acceptance', ()
     expect(tradeRes.ok).toBe(true);
     const tradeEv = tradeRes.events.find((e) => e.type === 'EVENT_RESOLVED');
     expect(tradeEv && tradeEv.type === 'EVENT_RESOLVED' ? tradeEv.dialog.join('') : '').toContain('集市');
-    expect(engine.getState().groundLoot?.security).toBe(2);
+    expect(engine.getState().containers.bag?.items.security).toBe(2);
   });
 
   it('Scenario AV: Wilderness resource ViewModel projects yields preview, tool requirements, original action verbs, and soft cyan-to-gold regen colors', () => {

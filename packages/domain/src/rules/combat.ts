@@ -594,6 +594,11 @@ export function getCombatActionPreview(
     const def = wid ? catalog.getItem(wid) : undefined;
     const calc = computeSingleWeaponDamage(state, wid, catalog);
     const rangeAdvantagePct = Math.round(((calc.range - monsterRange) / monsterRange) * 100);
+    const bulletId = def?.bullet;
+    const ammoLabel = bulletId ? (catalog.getItem(bulletId)?.name ?? bulletId) : undefined;
+    const ammoHave = bulletId ? (state.containers.bag?.items[bulletId] ?? 0) : undefined;
+    const sanCost = def?.weaponType === 'magic' && def.require?.san ? def.require.san : undefined;
+    const sanHave = sanCost !== undefined ? Math.floor(state.player.vitals.san) : undefined;
     return {
       weaponId: wid,
       name: def?.name ?? '赤手空拳',
@@ -601,6 +606,8 @@ export function getCombatActionPreview(
       rangeAdvantagePct,
       playerDamage: calc.damage,
       monsterDamage: monsterDmg,
+      ...(ammoLabel !== undefined ? { ammoLabel, ammoNeed: 1, ammoHave } : {}),
+      ...(sanCost !== undefined ? { sanCost, sanHave } : {}),
       canAttack: calc.canAttack,
       ...(calc.disabledReason ? { disabledReason: calc.disabledReason } : {}),
     };
