@@ -36,6 +36,8 @@ export type GameCommand =
   | { readonly type: 'TOGGLE_SECURITY_ITEM'; readonly itemId: string }
   | { readonly type: 'TAKE_GROUND_LOOT'; readonly itemId: string | 'all'; readonly count?: number | 'all' }
   | { readonly type: 'DROP_BAG_ITEM'; readonly itemId: string; readonly count?: number | 'all' }
+  | { readonly type: 'SCAVENGE'; readonly placeId: string }
+  | { readonly type: 'HUNT'; readonly placeId: string }
   | { readonly type: 'DUNGEON_STEP'; readonly action: 'enter' | 'next_room' | 'next_stair' | 'leave' | 'boss' }
   | { readonly type: 'RESOLVE_EVENT'; readonly eventId: string }
   | { readonly type: 'REINCARNATE'; readonly keepItemIds?: readonly string[]; readonly keepSkillIds?: readonly string[] };

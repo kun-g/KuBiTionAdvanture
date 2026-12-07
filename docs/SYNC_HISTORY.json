@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.6",
+      "release": "kubition-m11-wilderness-ux.zip",
+      "syncedAt": "2026-12-07T07:41:23.896Z",
+      "prUrl": "",
+      "notes": "自动同步上线"
+    },
+    {
       "version": "v0.1.5",
       "release": "kubition-m10-final-parity.zip",
       "syncedAt": "2026-12-07T07:31:00Z",

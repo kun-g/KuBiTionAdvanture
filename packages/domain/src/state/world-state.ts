@@ -92,6 +92,7 @@ export interface BattleState {
   readonly monsterPoisonDmg?: number;
   readonly isBoss?: boolean;
   readonly isElite?: boolean;
+  readonly returnScene?: { readonly current: SceneId; readonly placeId: string | null };
 }
 
 export interface FarmPlotState {
@@ -175,6 +176,7 @@ export interface WorldState {
   readonly trades?: Readonly<Record<string, TradeState>>;
   readonly townProgress?: {
     readonly trampFoodCount: number;
+    readonly trampFoodValue?: number;
     readonly townEventLevel: number;
   };
   readonly places: Readonly<Record<string, PlaceState>>;
@@ -216,7 +218,8 @@ export type DomainEvent =
   | { readonly type: 'WELL_DRAWN'; readonly amount: number; readonly remaining: number }
   | { readonly type: 'TOILET_USED'; readonly action: 'excrete' | 'shower' }
   | { readonly type: 'TRADE_EXECUTED'; readonly tradeId: string; readonly giveItemId: string; readonly giveCount: number; readonly payItemId: string; readonly payCount: number }
-  | { readonly type: 'TRAMP_FED'; readonly totalFed: number; readonly unlockedTown: boolean }
+  | { readonly type: 'TRAMP_FED'; readonly totalFed: number; readonly valueAdded: number; readonly totalValue: number; readonly sanGained: number; readonly dialog: string; readonly unlockedTown: boolean }
+  | { readonly type: 'SCAVENGE_COMPLETED'; readonly placeId: string; readonly items: Readonly<Record<string, number>> }
   | { readonly type: 'TOWN_EVENT_TRIGGERED'; readonly level: number }
   | { readonly type: 'SKILL_LEARNED'; readonly skillId: string; readonly name: string; readonly level: number; readonly costItemId: string; readonly costCount: number }
   | { readonly type: 'SCIENCE_UNLOCKED'; readonly scienceId: string }
@@ -396,6 +399,7 @@ export interface DomainCatalogView {
     readonly type: string;
     readonly desc?: string;
     readonly canUse?: boolean;
+    readonly isDrink?: boolean;
     readonly damage?: number;
     readonly durable?: number;
     readonly equipType?: string;
@@ -560,6 +564,7 @@ export function createInitialWorldState(
     trades,
     townProgress: {
       trampFoodCount: 0,
+      trampFoodValue: 0,
       townEventLevel: 0,
     },
     places,

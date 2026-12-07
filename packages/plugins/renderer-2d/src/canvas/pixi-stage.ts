@@ -2,7 +2,7 @@ import type { Application, Container, Graphics, TextStyle } from 'pixi.js';
 import type { DomainEvent, GameCommand, GameViewModel } from '@kubition/application';
 import type { AssetManifestPort } from '../assets/manifest.js';
 
-export type VisualTab = 'camp' | 'map' | 'dungeon' | 'battle';
+export type VisualTab = 'camp' | 'map' | 'place' | 'dungeon' | 'battle';
 
 export interface PixiStageController {
   mount(hostEl: HTMLElement): Promise<void>;
@@ -616,16 +616,38 @@ export function createPixiStage(
     nightOverlayLayer.addChild(warnText);
   }
 
+  function drawPlace(vm: GameViewModel): void {
+    if (!rootLayer || !pixi) return;
+    const night = vm.clock.isNight;
+    const bg = new pixi.Graphics();
+    bg.rect(0, 0, W, H).fill(night ? 0x0d111d : 0x1e221b);
+    rootLayer.addChild(bg);
+
+    const url = manifest.resolvePlaceBackdrop(vm.scene.placeId);
+    const tex = url ? textureCache.get(url) : undefined;
+    if (tex) {
+      const sp = new pixi.Sprite(tex);
+      sp.width = W;
+      sp.height = H;
+      sp.alpha = night ? 0.72 : 0.94;
+      rootLayer.addChild(sp);
+    }
+    const scrim = new pixi.Graphics();
+    scrim.rect(0, 0, W, H).fill({ color: 0x0b0a08, alpha: night ? 0.36 : 0.24 });
+    rootLayer.addChild(scrim);
+  }
+
   function redraw(): void {
     if (!mounted || !rootLayer || !currentVm) return;
     clearContainer(rootLayer);
     const activeTab: VisualTab = currentVm.battle ? 'battle' : currentVm.dungeon.active ? 'dungeon' : currentTab;
     if (activeTab === 'battle') drawBattle(currentVm);
     else if (activeTab === 'dungeon') drawDungeon(currentVm);
+    else if (activeTab === 'place') drawPlace(currentVm);
     else if (activeTab === 'map') drawMap(currentVm);
     else drawCamp(currentVm);
     syncEmbers(activeTab === 'camp');
-    syncWeatherParticles(activeTab === 'camp', currentVm.clock.weather.type, currentVm.clock.season === 'winter');
+    syncWeatherParticles(activeTab === 'camp' || activeTab === 'place', currentVm.clock.weather.type, currentVm.clock.season === 'winter');
     syncNightOverlay(currentVm);
   }
 

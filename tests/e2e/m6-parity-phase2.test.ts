@@ -153,8 +153,15 @@ describe('M6 Parity Phase 2 Black-Box Acceptance (Camp Facilities, Upgrades & Si
     const engine = createGameEngine({ catalog, seed: 20261216 });
 
     // Feed tramp twice using starter bread -> unlocks Silverbrook Town ('town')
+    const st0 = engine.getState();
+    engine.loadState({
+      ...st0,
+      containers: { ...st0.containers, bag: { ...st0.containers.bag!, items: { ...st0.containers.bag!.items, bread: 4 } } },
+    });
+    expect(engine.dispatch({ type: 'FEED_TRAMP', foodItemId: 'bread' }).ok).toBe(true);
     expect(engine.dispatch({ type: 'FEED_TRAMP', foodItemId: 'bread' }).ok).toBe(true);
     expect(engine.getViewModel().places.find((p) => p.placeId === 'town')?.unlocked).toBe(false);
+    expect(engine.dispatch({ type: 'FEED_TRAMP', foodItemId: 'bread' }).ok).toBe(true);
     expect(engine.dispatch({ type: 'FEED_TRAMP', foodItemId: 'bread' }).ok).toBe(true);
     expect(engine.getViewModel().places.find((p) => p.placeId === 'town')?.unlocked).toBe(true);
 

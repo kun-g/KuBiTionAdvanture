@@ -262,3 +262,126 @@ export function sleepAtCamp(
     ],
   };
 }
+
+export function scavengeAtPlace(
+  state: WorldState,
+  placeId: string,
+  catalog: DomainCatalogView,
+  rng: RandomPort
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'place' || state.scene.placeId !== placeId) {
+    return { ok: false, errorCode: 'NOT_AT_PLACE', nextState: state, events: [] };
+  }
+  const placeDef = catalog.getPlace(placeId);
+  const poolEntries = Object.entries(placeDef?.things ?? {}).filter(([, w]) => w > 0);
+  if (!placeDef || poolEntries.length === 0) {
+    return { ok: false, errorCode: 'NOTHING_TO_SCAVENGE', nextState: state, events: [] };
+  }
+
+  const passives = computePassiveBonuses(state, catalog);
+  const psCost = Math.max(2, Math.round(10 * passives.collectCostMul));
+  if (state.player.vitals.ps < psCost) {
+    return { ok: false, errorCode: 'INSUFFICIENT_STAMINA', nextState: state, events: [] };
+  }
+
+  const totalWeight = poolEntries.reduce((acc, [, w]) => acc + w, 0);
+  const picks = 1 + (rng.next() < 0.65 ? 1 : 0);
+  const gained: Record<string, number> = {};
+  for (let p = 0; p < picks; p++) {
+    let roll = rng.next() * totalWeight;
+    let chosenId = poolEntries[0]![0];
+    for (const [itemId, weight] of poolEntries) {
+      roll -= weight;
+      if (roll <= 0) {
+        chosenId = itemId;
+        break;
+      }
+    }
+    const qty = 1 + (rng.next() < 0.45 ? 1 : 0);
+    gained[chosenId] = (gained[chosenId] ?? 0) + qty;
+  }
+
+  const nextGroundLoot: Record<string, number> = { ...(state.groundLoot ?? {}) };
+  for (const [itemId, amt] of Object.entries(gained)) {
+    nextGroundLoot[itemId] = (nextGroundLoot[itemId] ?? 0) + amt;
+  }
+
+  const cur: WorldState = {
+    ...state,
+    rngState: rng.getState(),
+    groundLoot: nextGroundLoot,
+    player: {
+      ...state.player,
+      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, catalog.balance.MAX_STATE) },
+    },
+  };
+  const timeSpent = Math.max(0.5, Math.round(1.5 * passives.collectCostMul * 100) / 100);
+  const timed = advanceTime(cur, timeSpent, catalog);
+  let nextState = timed.nextState;
+  const events: DomainEvent[] = [
+    { type: 'SCAVENGE_COMPLETED', placeId, items: gained },
+    { type: 'GROUND_LOOT_ADDED', items: gained },
+    ...timed.events,
+  ];
+
+  // Organic 20% wild encounter roll while scavenging
+  if (!nextState.dead && !nextState.battle.active && placeDef.mst) {
+    const validMonsters = Object.keys(placeDef.mst).filter((id) => Boolean(catalog.getMonster(id)));
+    if (validMonsters.length > 0 && rng.next() < 0.2) {
+      const pickedMst = validMonsters[Math.floor(rng.next() * validMonsters.length)]!;
+      const combat = startCombat(nextState, pickedMst, catalog, rng);
+      if (combat.ok) {
+        nextState = combat.nextState;
+        events.push(...combat.events);
+      }
+    } else {
+      nextState = { ...nextState, rngState: rng.getState() };
+    }
+  }
+
+  return { ok: true, nextState, events };
+}
+
+export function huntAtPlace(
+  state: WorldState,
+  placeId: string,
+  catalog: DomainCatalogView,
+  rng: RandomPort
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'place' || state.scene.placeId !== placeId) {
+    return { ok: false, errorCode: 'NOT_AT_PLACE', nextState: state, events: [] };
+  }
+  const placeDef = catalog.getPlace(placeId);
+  const validMonsters = Object.keys(placeDef?.mst ?? {}).filter((id) => Boolean(catalog.getMonster(id)));
+  if (!placeDef || validMonsters.length === 0) {
+    return { ok: false, errorCode: 'NO_MONSTERS_HERE', nextState: state, events: [] };
+  }
+
+  const psCost = 8;
+  if (state.player.vitals.ps < psCost) {
+    return { ok: false, errorCode: 'INSUFFICIENT_STAMINA', nextState: state, events: [] };
+  }
+
+  const picked = validMonsters[Math.floor(rng.next() * validMonsters.length)]!;
+  const cur: WorldState = {
+    ...state,
+    rngState: rng.getState(),
+    player: {
+      ...state.player,
+      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, catalog.balance.MAX_STATE) },
+    },
+  };
+  const timed = advanceTime(cur, 0.5, catalog);
+  if (timed.nextState.dead) {
+    return { ok: true, nextState: timed.nextState, events: timed.events };
+  }
+  const combat = startCombat(timed.nextState, picked, catalog, rng);
+  if (!combat.ok) {
+    return { ok: false, errorCode: combat.errorCode ?? 'HUNT_FAILED', nextState: state, events: [] };
+  }
+  return {
+    ok: true,
+    nextState: combat.nextState,
+    events: [...timed.events, ...combat.events],
+  };
+}

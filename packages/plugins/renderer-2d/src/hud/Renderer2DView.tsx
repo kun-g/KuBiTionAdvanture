@@ -107,6 +107,8 @@ function formatEventLog(ev: DomainEvent): LogEntry | null {
       return { text: ev.action === 'shower' ? '痛快地洗了个澡，精神恢复了许多' : '完成了生理需求，收集到肥料原料', tone: 'gain' };
     case 'TRADE_EXECUTED':
       return { text: `商队交易成交：换得 ${ev.giveItemId} ×${ev.giveCount}`, tone: 'gain' };
+    case 'SCAVENGE_COMPLETED':
+      return { text: `拾荒搜刮有所收获，物资已暂存至临时拾取区。`, tone: 'gain' };
     case 'TRAMP_FED':
       return { text: ev.unlockedTown ? '流浪汉感激地指明了银溪镇的方向！' : `向流浪汉分享了食物（${ev.totalFed}/2）`, tone: 'system' };
     case 'TOWN_EVENT_TRIGGERED':
@@ -185,6 +187,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [animLabel, setAnimLabel] = useState<string | null>(null);
   const [dialogBanner, setDialogBanner] = useState<{ title: string; lines: readonly string[] } | null>(null);
+  const [trampModalOpen, setTrampModalOpen] = useState(false);
+  const [trampFeedback, setTrampFeedback] = useState<string | null>(null);
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<PixiStageController | null>(null);
@@ -192,7 +196,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const deriveVisualTab = (nextVm: GameViewModel, showMap: boolean): VisualTab => {
     if (nextVm.battle) return 'battle';
     if (nextVm.dungeon.active) return 'dungeon';
-    if (nextVm.scene.current === 'place') return 'map';
+    if (nextVm.scene.current === 'place') return 'place';
     return showMap ? 'map' : 'camp';
   };
   const outboundMapRef = useRef(outboundMap);
@@ -220,10 +224,16 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
     const unsub = ctx.subscribe((nextVm: GameViewModel, events: readonly DomainEvent[]) => {
       setVm(nextVm);
-      if (nextVm.scene.current !== 'home') {
+      if (nextVm.scene.current === 'place' && !nextVm.battle) {
+        setOutboundMap(false);
+        setSideTab((prev) => (prev === 'bag' || prev === 'log' ? prev : 'bag'));
+        setBagContainerTab('bag');
+      } else if (nextVm.scene.current !== 'home') {
         setOutboundMap(false);
         setSideTab((prev) => (prev === 'studio' || prev === 'camp' ? 'actions' : prev));
         setBagContainerTab('bag');
+      } else {
+        setTrampModalOpen(false);
       }
       const nextShowMap = nextVm.scene.current === 'home' ? outboundMapRef.current : false;
       stage.update(nextVm, deriveVisualTab(nextVm, nextShowMap), events);
@@ -356,6 +366,205 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         <div className="kr2d-stage-wrap">
           <div className="kr2d-canvas-frame">
             <div ref={canvasHostRef} style={{ width: '100%', height: '100%' }} />
+            {vm.scene.current === 'place' && !vm.battle && !vm.dungeon.active && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 10,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  pointerEvents: 'none',
+                  zIndex: 4,
+                  gap: 8,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    pointerEvents: 'auto',
+                    maxHeight: '62%',
+                    overflowY: 'auto',
+                  }}
+                >
+                  <div
+                    style={{
+                      flex: '1 1 260px',
+                      background: 'rgba(20, 18, 15, 0.86)',
+                      border: '1px solid #4A4238',
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      backdropFilter: 'blur(3px)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#FDE68A' }}>🧭 {vm.scene.placeName} · 实景探索</span>
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        <button
+                          type="button"
+                          className={`kr2d-btn ${vm.placeExploration.canScavenge ? 'primary' : ''}`}
+                          style={{ padding: '3px 9px', fontSize: 11 }}
+                          disabled={!vm.placeExploration.canScavenge}
+                          title={`${vm.placeExploration.scavengeSummary} · 耗时 ${vm.placeExploration.scavengeHours}h · 体力 -${vm.placeExploration.scavengePsCost}`}
+                          onClick={() => dispatchWithFeedback({ type: 'SCAVENGE', placeId: vm.scene.placeId! }, '野外拾荒')}
+                        >
+                          拾荒 ({vm.placeExploration.scavengeSummary})
+                        </button>
+                        {vm.placeExploration.huntSummary !== '暂无野兽出没' && (
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '3px 9px', fontSize: 11, borderColor: '#B91C1C', color: '#FCA5A5' }}
+                            disabled={!vm.placeExploration.canHunt}
+                            title={`可能遭遇：${vm.placeExploration.huntSummary} · 体力 -${vm.placeExploration.huntPsCost}`}
+                            onClick={() => dispatchWithFeedback({ type: 'HUNT', placeId: vm.scene.placeId! }, '主动狩猎')}
+                          >
+                            狩猎 ({vm.placeExploration.huntSummary})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 6 }}>
+                      {vm.placeResources.map((r) => (
+                        <div
+                          key={r.resourceId}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '5px 8px',
+                            borderRadius: 6,
+                            background: 'rgba(34, 30, 26, 0.9)',
+                            border: '1px solid #36312B',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: '#F2EDE4' }}>
+                              {r.name} <span style={{ fontSize: 10.5, color: '#A69C8E' }}>{r.remaining}/{r.cap}</span>
+                            </div>
+                            <div style={{ fontSize: 10.5, color: r.regen.color }}>
+                              再生：{r.regen.label} · {r.timeNeed}h
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className={`kr2d-btn ${r.canCollect ? 'primary' : ''}`}
+                            style={{ padding: '3px 8px', fontSize: 11 }}
+                            disabled={!r.canCollect}
+                            onClick={() =>
+                              dispatchWithFeedback(
+                                { type: 'COLLECT_RESOURCE', placeId: vm.scene.placeId!, resourceId: r.resourceId, times: 1 },
+                                `采集 ${r.name}`
+                              )
+                            }
+                          >
+                            采集
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    {(vm.placeExploration.hasTramp || vm.events.length > 0 || vm.thief.canAttempt) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7, paddingTop: 6, borderTop: '1px dashed #36312B' }}>
+                        {vm.placeExploration.hasTramp && (
+                          <button
+                            type="button"
+                            className="kr2d-btn primary"
+                            style={{ padding: '4px 10px', fontSize: 11.5 }}
+                            onClick={() => {
+                              setTrampFeedback(null);
+                              setTrampModalOpen(true);
+                            }}
+                          >
+                            🥖 饥饿的流浪汉 ({vm.placeExploration.tramp.foodValue}/{vm.placeExploration.tramp.targetValue})
+                          </button>
+                        )}
+                        {vm.thief.atTheftPlace && vm.thief.unlocked && (
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '4px 10px', fontSize: 11.5, borderColor: '#D97706', color: '#FDE68A' }}
+                            disabled={!vm.thief.canAttempt}
+                            onClick={() => dispatchWithFeedback({ type: 'ATTEMPT_THEFT' }, '暗影潜行')}
+                          >
+                            🗡️ 银溪镇偷窃 ({vm.thief.successChancePct}%)
+                          </button>
+                        )}
+                        {vm.events
+                          .filter((e) => !e.experienced)
+                          .slice(0, 4)
+                          .map((ev) => (
+                            <button
+                              key={ev.eventId}
+                              type="button"
+                              className="kr2d-btn"
+                              style={{ padding: '4px 9px', fontSize: 11 }}
+                              onClick={() => dispatchWithFeedback({ type: 'RESOLVE_EVENT', eventId: ev.eventId }, ev.name)}
+                            >
+                              💬 {ev.name}
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {vm.groundLoot.length > 0 && (
+                  <div
+                    style={{
+                      pointerEvents: 'auto',
+                      background: 'rgba(28, 22, 16, 0.92)',
+                      border: '1px solid #D97706',
+                      borderRadius: 8,
+                      padding: '7px 10px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#FDE68A' }}>
+                        🎒 临时拾取箱（背包 {vm.bag.used}/{vm.bag.capacity} · 离开将丢弃）
+                      </span>
+                      <button
+                        type="button"
+                        className="kr2d-btn primary"
+                        style={{ padding: '3px 9px', fontSize: 11 }}
+                        onClick={() => dispatchWithFeedback({ type: 'TAKE_GROUND_LOOT', itemId: 'all', count: 'all' }, '全部拾取')}
+                      >
+                        全部拾取
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {vm.groundLoot.map((g) => (
+                        <div
+                          key={g.itemId}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '3px 7px',
+                            borderRadius: 6,
+                            background: '#1C1917',
+                            border: '1px solid #4A4238',
+                            fontSize: 11.5,
+                          }}
+                        >
+                          <span>{g.name} <strong style={{ color: '#4ADE80' }}>×{g.count}</strong></span>
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '1px 6px', fontSize: 10.5 }}
+                            onClick={() => dispatchWithFeedback({ type: 'TAKE_GROUND_LOOT', itemId: g.itemId, count: 'all' })}
+                          >
+                            拾取
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {animLabel && (
               <div className="kr2d-anim">
                 <span>{animLabel}</span>
@@ -372,13 +581,22 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
       <aside className="kr2d-side">
         <div className="kr2d-tabs" style={{ overflowX: 'auto' }}>
-          {([
-            ['actions', '行动'],
-            ...(vm.scene.current === 'home' ? ([['studio', '工坊'], ['camp', '建造']] as const) : ([] as const)),
-            ['events', vm.events.length > 0 ? `奇遇(${vm.events.length})` : '奇遇'],
-            ['bag', vm.scene.current === 'home' && vm.bigBox.owned ? '背包/箱' : '背包'],
-            ['log', '日志'],
-          ] as const).map(([id, label]) => (
+          {(vm.scene.current === 'place' && !vm.battle
+            ? ([
+                ['bag', '背包'],
+                ['log', '日志'],
+                ...(vm.trades.length > 0 || vm.atAcademy || vm.faction.options.some((f) => f.placeId === vm.scene.placeId)
+                  ? ([['actions', '设施/交易']] as const)
+                  : ([] as const)),
+              ] as const)
+            : ([
+                ['actions', '行动'],
+                ...(vm.scene.current === 'home' ? ([['studio', '工坊'], ['camp', '建造']] as const) : ([] as const)),
+                ['events', vm.events.length > 0 ? `奇遇(${vm.events.length})` : '奇遇'],
+                ['bag', vm.scene.current === 'home' && vm.bigBox.owned ? '背包/箱' : '背包'],
+                ['log', '日志'],
+              ] as const)
+          ).map(([id, label]) => (
             <button key={id} type="button" className={`kr2d-tab ${sideTab === id ? 'active' : ''}`} onClick={() => setSideTab(id)}>
               {label}
             </button>
@@ -1350,6 +1568,81 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           )}
         </div>
       </aside>
+
+      {trampModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 55,
+            background: 'rgba(8, 7, 6, 0.78)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: 'min(460px, 100%)',
+              background: '#1C1917',
+              border: '1px solid #574636',
+              borderRadius: 12,
+              padding: 18,
+              color: '#F2EDE4',
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.65)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <strong style={{ fontSize: 15, color: '#FDE68A' }}>🥖 饥饿的流浪汉</strong>
+              <button type="button" className="kr2d-btn" style={{ padding: '3px 9px', fontSize: 11 }} onClick={() => setTrampModalOpen(false)}>
+                离开
+              </button>
+            </div>
+            <div style={{ fontSize: 13, color: '#E7E0D4', padding: '8px 10px', borderRadius: 6, background: '#141210', border: '1px solid #36312B', marginBottom: 10 }}>
+              「{vm.placeExploration.tramp.dialog}」
+            </div>
+            <div style={{ fontSize: 11.5, color: '#A69C8E', marginBottom: 8 }}>
+              施舍进度：<strong style={{ color: '#4ADE80' }}>{vm.placeExploration.tramp.foodValue} / {vm.placeExploration.tramp.targetValue}</strong>
+              （每次施舍回复理智；饮品按 0.5 折算；满 50 解锁银溪镇）
+            </div>
+            {trampFeedback && (
+              <div style={{ fontSize: 12, color: '#FCA5A5', marginBottom: 8 }}>
+                {trampFeedback}
+              </div>
+            )}
+            <div style={{ fontSize: 11.5, color: '#D6CFC2', marginBottom: 6 }}>从背包选择物品施舍：</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
+              {vm.bag.items.length === 0 ? (
+                <div style={{ fontSize: 12, color: '#A69C8E' }}>背包里空空如也。</div>
+              ) : (
+                vm.bag.items.map((item) => (
+                  <button
+                    key={item.itemId}
+                    type="button"
+                    className={`kr2d-btn ${item.type === 'food' || item.type === 'cooked' ? 'primary' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: 11.5 }}
+                    onClick={() => {
+                      const res = ctx.dispatch({ type: 'FEED_TRAMP', foodItemId: item.itemId });
+                      if (!res.ok) {
+                        setTrampFeedback(
+                          res.errorCode === 'TRAMP_WANTS_FOOD'
+                            ? '流浪汉摇了摇头：「拜托..我要食物啊...」'
+                            : '无法施舍该物品。'
+                        );
+                      } else {
+                        setTrampFeedback(null);
+                      }
+                    }}
+                  >
+                    {item.name} ×{item.count}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {vm.dead && (
         <div

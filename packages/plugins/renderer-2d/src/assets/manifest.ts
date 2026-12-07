@@ -22,11 +22,14 @@ export interface AssetManifestPort {
     readonly campBackdrop?: string;
     readonly dungeonCorridor?: string;
     readonly worldMapBackdrop?: string;
+    readonly defaultPlaceBackdrop?: string;
+    readonly placeBackdrops?: Readonly<Record<string, string>>;
   }>;
   hasBuildingSlot(buildingId: string): boolean;
   resolveBuilding(buildingId: string, index: number): BuildingVisual;
   resolvePlace(placeId: string, index: number): PlaceVisual;
   resolveMonster(monsterId: string): MonsterVisual;
+  resolvePlaceBackdrop(placeId: string | null): string | undefined;
   listReferencedSpriteUrls(): readonly string[];
 }
 
@@ -69,11 +72,17 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
     resolveMonster(monsterId: string): MonsterVisual {
       return monsters[monsterId] ?? {};
     },
+    resolvePlaceBackdrop(placeId: string | null): string | undefined {
+      if (placeId && scenes.placeBackdrops?.[placeId]) return scenes.placeBackdrops[placeId];
+      return scenes.defaultPlaceBackdrop;
+    },
     listReferencedSpriteUrls(): readonly string[] {
       const urls = new Set<string>();
       if (scenes.campBackdrop) urls.add(scenes.campBackdrop);
       if (scenes.dungeonCorridor) urls.add(scenes.dungeonCorridor);
       if (scenes.worldMapBackdrop) urls.add(scenes.worldMapBackdrop);
+      if (scenes.defaultPlaceBackdrop) urls.add(scenes.defaultPlaceBackdrop);
+      for (const u of Object.values(scenes.placeBackdrops ?? {})) if (u) urls.add(u);
       for (const b of Object.values(buildings)) if (b.spriteUrl) urls.add(b.spriteUrl);
       for (const m of Object.values(monsters)) if (m.spriteUrl) urls.add(m.spriteUrl);
       return [...urls];
