@@ -32,6 +32,7 @@ export interface AssetManifestPort {
   resolveBuildingSprite(buildingId: string, upgradeLevel?: number): string | undefined;
   resolvePlace(placeId: string, index: number): PlaceVisual;
   resolveMonster(monsterId: string): MonsterVisual;
+  resolveMonsterPortrait(monsterId: string): string | undefined;
   resolvePlaceBackdrop(placeId: string | null): string | undefined;
   resolveItemIcon(itemId: string): string | undefined;
   resolvePlayerPortrait(): string | undefined;
@@ -46,6 +47,7 @@ export interface AssetManifestConfig {
   readonly buildings?: Readonly<Record<string, BuildingVisual>>;
   readonly places?: Readonly<Record<string, PlaceVisual>>;
   readonly monsters?: Readonly<Record<string, MonsterVisual>>;
+  readonly defaultMonsterSpriteUrl?: string;
   readonly itemIcons?: Readonly<Record<string, string>>;
   readonly npcPortraits?: Readonly<Record<string, string>>;
 }
@@ -55,6 +57,7 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
   const buildings = config.buildings ?? {};
   const places = config.places ?? {};
   const monsters = config.monsters ?? {};
+  const defaultMonsterSpriteUrl = config.defaultMonsterSpriteUrl;
   const itemIcons = config.itemIcons ?? {};
   const npcPortraits = config.npcPortraits ?? {};
 
@@ -97,7 +100,10 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
       };
     },
     resolveMonster(monsterId: string): MonsterVisual {
-      return monsters[monsterId] ?? {};
+      return monsters[monsterId] ?? (defaultMonsterSpriteUrl ? { spriteUrl: defaultMonsterSpriteUrl } : {});
+    },
+    resolveMonsterPortrait(monsterId: string): string | undefined {
+      return monsters[monsterId]?.spriteUrl ?? defaultMonsterSpriteUrl;
     },
     resolvePlaceBackdrop(placeId: string | null): string | undefined {
       if (placeId && scenes.placeBackdrops?.[placeId]) return scenes.placeBackdrops[placeId];
@@ -132,6 +138,7 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
         for (const u of Object.values(b.tierSprites ?? {})) if (u) urls.add(u);
       }
       for (const m of Object.values(monsters)) if (m.spriteUrl) urls.add(m.spriteUrl);
+      if (defaultMonsterSpriteUrl) urls.add(defaultMonsterSpriteUrl);
       return [...urls];
     },
   };

@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.25",
+      "release": "kubition-m32-monster-portraits-coverage.zip",
+      "syncedAt": "2026-12-07T12:20:46.335Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/30",
+      "notes": "M32: 16 Core Monster & Boss Dark-Woodblock Portraits + 99/99 Full Monster Coverage"
+    },
+    {
       "version": "v0.1.24",
       "release": "kubition-m31-batch-store-and-magic-alchemy-icons.zip",
       "syncedAt": "2026-12-07T12:16:45.487Z",
