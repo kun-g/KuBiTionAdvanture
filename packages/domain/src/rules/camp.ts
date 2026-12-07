@@ -192,10 +192,15 @@ export function cookRecipe(
   state: WorldState,
   outputItemId: string,
   catalog: DomainCatalogView,
-  count = 1
+  count = 1,
+  recipeIndex?: number
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
-  const recipe = catalog.getCookRecipes().find((r) => r.name === outputItemId);
+  const allCook = catalog.getCookRecipes();
+  const recipe =
+    recipeIndex !== undefined && allCook[recipeIndex]?.name === outputItemId
+      ? allCook[recipeIndex]
+      : allCook.find((r) => r.name === outputItemId);
   if (!recipe) return { ok: false, errorCode: 'UNKNOWN_COOK_RECIPE', nextState: state, events: [] };
   if (!Number.isFinite(count) || Math.floor(count) < 1) {
     return { ok: false, errorCode: 'INVALID_COUNT', nextState: state, events: [] };

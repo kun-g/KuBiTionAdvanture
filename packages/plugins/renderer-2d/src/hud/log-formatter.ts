@@ -60,7 +60,7 @@ export function formatEventLog(
       };
     case 'WEATHER_CHANGED':
       return {
-        text: `天气转变为「${ev.label}」（环境温差 ${ev.tempDelta >= 0 ? '+' : ''}${ev.tempDelta}°C）。`,
+        text: `天气转变为「${ev.label}」（环境温差 ${ev.tempDelta >= 0 ? '+' : ''}${ev.tempDelta}）。`,
         tone: ev.tempDelta <= -4 || ev.tempDelta >= 5 ? 'warn' : 'info',
       };
     case 'FACTION_CHOSEN':

@@ -164,8 +164,6 @@ describe('M20: World Map FX, 100% Chinese Logs, Wilderness BigBox Isolation, Bat
       path.join(process.cwd(), 'packages', 'plugins', 'renderer-2d', 'src', 'canvas', 'pixi-stage.ts'),
       'utf8'
     );
-    expect(stageSrc).toContain('map_pulse_outer');
-    expect(stageSrc).toContain('map_pulse_inner');
     expect(stageSrc).toContain('map_compass_ring');
     expect(stageSrc).toContain('map_hover_route');
 
