@@ -8,6 +8,18 @@ export type GameCommand =
   | { readonly type: 'COOK_RECIPE'; readonly outputItemId: string }
   | { readonly type: 'RESEARCH_SCIENCE'; readonly scienceId: string }
   | { readonly type: 'BUILD_OR_UPGRADE'; readonly buildingId: string }
+  | { readonly type: 'UPGRADE_BUILDING_CHAIN'; readonly chainId: string; readonly upgradeId: string }
+  | { readonly type: 'PLANT_CROP'; readonly cropId: string }
+  | { readonly type: 'HARVEST_CROP'; readonly slotId: string }
+  | { readonly type: 'SET_TRAP'; readonly trapId: string }
+  | { readonly type: 'HARVEST_TRAP'; readonly slotId: string }
+  | { readonly type: 'START_BREWING'; readonly recipeId: string }
+  | { readonly type: 'HARVEST_BREWING'; readonly slotId: string }
+  | { readonly type: 'DRAW_WELL_WATER'; readonly amount?: number }
+  | { readonly type: 'USE_TOILET'; readonly action: 'excrete' | 'shower' }
+  | { readonly type: 'TRADE'; readonly tradeId: string; readonly count?: number; readonly payItemId?: string }
+  | { readonly type: 'FEED_TRAMP'; readonly foodItemId: string }
+  | { readonly type: 'TRIGGER_TOWN_EVENT' }
   | { readonly type: 'USE_ITEM'; readonly itemId: string }
   | { readonly type: 'EQUIP_ITEM'; readonly itemId: string }
   | { readonly type: 'UNEQUIP_SLOT'; readonly slot: EquipSlot }

@@ -1,4 +1,4 @@
-import type { DomainCatalogView, DomainEvent, PlaceState, Season, TempStatus, WorldState } from '../state/world-state.js';
+import type { DomainCatalogView, DomainEvent, PlaceState, Season, TempStatus, TradeState, WorldState } from '../state/world-state.js';
 import { computePassiveBonuses } from './inventory.js';
 
 const SEASON_ORDER: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
@@ -109,6 +109,70 @@ function regeneratePlaceResources(
   return { nextPlaces, placesUpdated };
 }
 
+function advanceFacilitiesAndTrades(
+  state: WorldState,
+  hours: number,
+  season: Season,
+  catalog: DomainCatalogView
+): {
+  readonly facilities: NonNullable<WorldState['facilities']>;
+  readonly cooldowns: Readonly<Record<string, number>>;
+  readonly trades: Readonly<Record<string, TradeState>>;
+} {
+  const passives = computePassiveBonuses(state, catalog);
+  const fac = state.facilities ?? { farm: [], traps: [], alco: [], wellWater: 10 };
+
+  const farm = fac.farm.map((p) => {
+    if (p.ready || season === 'winter') return p;
+    const elapsedHours = Math.round((p.elapsedHours + hours) * 100) / 100;
+    return { ...p, elapsedHours, ready: elapsedHours >= p.timeMax };
+  });
+
+  const alco = fac.alco.map((a) => {
+    if (a.ready || season === 'winter') return a;
+    const elapsedHours = Math.round((a.elapsedHours + hours) * 100) / 100;
+    return { ...a, elapsedHours, ready: elapsedHours >= a.timeMax };
+  });
+
+  const traps = fac.traps.map((t) => {
+    if (t.triggered) return t;
+    const def = catalog.getTrap?.(t.trapId);
+    const effChance = Math.max(0.1, (def?.chance ?? 0.2) + passives.trapChanceBonus);
+    const triggerHours = Math.max(6, Math.round(6 / effChance));
+    const elapsedHours = Math.round((t.elapsedHours + hours) * 100) / 100;
+    return { ...t, elapsedHours, triggered: elapsedHours >= triggerHours };
+  });
+
+  const wellCap = 10 + passives.wellBonus * 5;
+  const wellRate = 0.5 + passives.wellBonus * 0.25;
+  const wellWater = Math.min(wellCap, Math.round((fac.wellWater + hours * wellRate) * 100) / 100);
+
+  const cooldowns: Record<string, number> = {};
+  for (const [k, v] of Object.entries(state.player.cooldowns)) {
+    cooldowns[k] = Math.max(0, Math.round((v - hours) * 100) / 100);
+  }
+
+  const trades: Record<string, TradeState> = { ...(state.trades ?? {}) };
+  for (const tid of catalog.listTradeIds?.() ?? []) {
+    const def = catalog.getTrade?.(tid);
+    if (!def) continue;
+    const maxStock = Math.max(1, Math.round(def.max * passives.tradeMaxMul));
+    const cur = trades[tid] ?? { stock: maxStock, refreshRemainingHours: def.time };
+    const nextTimer = cur.refreshRemainingHours - hours;
+    if (nextTimer <= 0) {
+      trades[tid] = { stock: maxStock, refreshRemainingHours: def.time };
+    } else {
+      trades[tid] = { ...cur, refreshRemainingHours: Math.round(nextTimer * 100) / 100 };
+    }
+  }
+
+  return {
+    facilities: { farm, traps, alco, wellWater },
+    cooldowns,
+    trades,
+  };
+}
+
 function resolveDailyRobberCheck(
   state: WorldState,
   addedDays: number,
@@ -120,7 +184,7 @@ function resolveDailyRobberCheck(
   }
   const passives = computePassiveBonuses(state, catalog);
   const baseInterval = catalog.balance.ROBBER_DAY ?? 10;
-  let cooldown = state.robber.cooldownDays - addedDays;
+  const cooldown = state.robber.cooldownDays - addedDays;
   if (cooldown > 0) {
     return {
       nextState: { ...state, robber: { ...state.robber, cooldownDays: cooldown } },
@@ -128,7 +192,6 @@ function resolveDailyRobberCheck(
     };
   }
 
-  // Trigger robber raid
   const trapId = catalog.initialLoadout.campTrapBuildingId;
   const hasTrap = Boolean(trapId && state.buildings[trapId]?.owned);
   const defenseLevel = passives.lockBonusDays + (hasTrap ? 1 : 0);
@@ -163,7 +226,6 @@ function resolveDailyRobberCheck(
     if (Object.keys(stolen).length > 0) break;
   }
 
-  // Drop clue item ('traces') into bag to progress the robber/bounty-hunter mainline
   let clueCount = 0;
   if (clueId && containers.bag) {
     clueCount = 1;
@@ -280,6 +342,8 @@ export function advanceTime(
     events.push({ type: 'RESOURCES_REGENERATED', daysPassed: addedDays, placesUpdated: regen.placesUpdated });
   }
 
+  const prog = advanceFacilitiesAndTrades(state, hours, nextSeason, catalog);
+
   let nextState: WorldState = {
     ...state,
     dead,
@@ -287,8 +351,11 @@ export function advanceTime(
     time: { day: nextDay, hour: nextHour },
     season: nextSeason,
     places: regen.nextPlaces,
+    facilities: prog.facilities,
+    trades: prog.trades,
     player: {
       ...state.player,
+      cooldowns: prog.cooldowns,
       vitals: {
         ...state.player.vitals,
         hp: nextHp,

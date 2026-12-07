@@ -1,6 +1,6 @@
 {
   "name": "kubition-remake",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -14,10 +14,10 @@
     "dep-check": "node scripts/dep-check.mjs",
     "test": "vitest run",
     "build:web": "vite build apps/web",
-    "build:pages": "node scripts/build-pages.mjs",
     "dev:web": "vite apps/web",
     "check": "npm run dep-check && npm run check-assets && npm run typecheck && npm run test && npm run build:web",
-    "check-assets": "node scripts/check-assets.mjs"
+    "check-assets": "node scripts/check-assets.mjs",
+    "build:pages": "node scripts/build-pages.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
