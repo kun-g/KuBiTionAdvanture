@@ -5,120 +5,113 @@
       "version": "v0.1.15",
       "release": "kubition-m22-i18n-and-wilderness-guards.zip",
       "syncedAt": "2026-12-07T10:14:01.920Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/18",
+      "notes": "M22：强类型中文 i18n 词典（6 项生存指标对齐 v0.32、消除原始英文报错码）、野外采集工具/体力前置红字校验、拾荒/狩猎动作卡片化"
     },
     {
       "version": "v0.1.14",
       "release": "kubition-m21-market-barter-and-resource-gates.zip",
       "syncedAt": "2026-12-07T10:04:18.516Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/17",
+      "notes": "M21：资源事件解锁门控与满额「停止」显示、移除冗余右侧城镇标签、新增集市以物易物子视图、NPC 弹窗赠礼中文名修复"
     },
     {
       "version": "v0.1.13",
       "release": "kubition-m20-wilderness-isolation-and-qol.zip",
       "syncedAt": "2026-12-07T09:56:18.101Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/16",
+      "notes": "M20：野外严格隔离大箱子（战斗弹药/工具/任务仅用背包）、日志 100% 中文化、赠礼优先入包、双向批量存取与大地图动效"
     },
     {
       "version": "v0.1.12",
       "release": "kubition-m19-core-formula-parity.zip",
       "syncedAt": "2026-12-07T09:41:06.210Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/15",
+      "notes": "M19：1:1 校准核心生存与战斗公式（0 度居中渐进温度、精确夜间重叠扣 SAN、饱食健康回 SAN、特殊战斗词缀与制造/烹饪加速）"
     },
     {
       "version": "v0.1.11",
       "release": "kubition-m18-durability-build-sleep-parity.zip",
       "syncedAt": "2026-12-07T09:33:54.621Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/14",
+      "notes": "M18（含 M17）：装备耐久损坏与自动换备用、营地建造子视图、大箱子被动防盗、1:1 睡眠与冬日火炕规则、工坊批量制作与右键快捷操作"
     },
     {
       "version": "v0.1.10",
       "release": "kubition-m16-bag-craft-science-fixes.zip",
       "syncedAt": "2026-12-07T09:06:55.737Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
-    },
-    {
-      "version": "v0.1.9",
-      "release": "kubition-m15-event-quest-parity.zip",
-      "syncedAt": "2026-12-07T09:02:53.268Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/13",
+      "notes": "M16（含 M14+M15）：野外隐藏大箱子、RPG 背包网格、精确制作耗时、科技/设施缺料拦截、8 张新立绘与全部 68 个事件/任务 1:1 交互"
     },
     {
       "version": "v0.1.8",
       "release": "kubition-m13-icons-and-facilities.zip",
       "syncedAt": "2026-12-07T08:07:17.459Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/11",
+      "notes": "M13：新增 12 张透明 PNG 物品图标、自定义睡眠时长（1-12h）恢复预览、5 大营地设施升级链子视图"
     },
     {
       "version": "v0.1.7",
       "release": "kubition-m12-ux-story-parity.zip",
       "syncedAt": "2026-12-07T07:53:22.840Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/10",
+      "notes": "M12：修复背包/大箱子按物品格数计数、接入 21 个原版剧情对话事件（矿工/商人/卷轴等）、野外采集产出预览与工具提示"
     },
     {
       "version": "v0.1.6",
       "release": "kubition-m11-wilderness-ux.zip",
       "syncedAt": "2026-12-07T07:41:23.896Z",
-      "prUrl": "",
-      "notes": "自动同步上线"
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/9",
+      "notes": "M11：新增 4 张野外场景背景、拾荒/狩猎玩法、流浪汉救济 3 段剧情解锁银溪镇、修复战后错误传回家的问题"
     },
     {
       "version": "v0.1.5",
       "release": "kubition-m10-final-parity.zip",
       "syncedAt": "2026-12-07T07:31:00Z",
       "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/8",
-      "notes": "M10 最终复刻抛光：接入 13 个原版 .ogg 音效资源与音频清单，新增 sync-log.html 与 Google Drive 实时同步日志"
+      "notes": "M10：接入 13 个原版 .ogg 音效与音频清单，新增网页版 sync-log.html 与 Google Drive 实时同步日志"
     },
     {
       "version": "v0.1.4",
       "release": "kubition-m9-expedition-feel.zip",
       "syncedAt": "2026-12-07T06:20:47Z",
       "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/7",
-      "notes": "M9 探索手感与体验优化（自动守护进程同步）"
+      "notes": "M9：探索手感与背包/营地交互细节优化"
     },
     {
       "version": "v0.1.3",
       "release": "kubition-m8-full-parity.zip",
       "syncedAt": "2026-12-07T06:14:15Z",
       "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/6",
-      "notes": "M7+M8 完整复刻：自动存档/多槽位菜单、新增 5 张透明 PNG 建筑精灵（共 18 张）、原版 legacy 存档增强"
+      "notes": "M7+M8：自动存档与多槽位设置菜单、新增 5 张透明 PNG 建筑精灵（共 18 张）、原版 legacy 本地存档增强"
     },
     {
       "version": "v0.1.2",
       "release": "kubition-m6-parity-phase2.zip",
       "syncedAt": "2026-12-07T05:08:17Z",
       "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/5",
-      "notes": "M6 玩法复刻第二阶段（自动守护进程同步）"
+      "notes": "M6：玩法复刻第二阶段（设施系统、交易与状态规则扩展）"
     },
     {
       "version": "v0.1.1",
       "release": "kubition-m5-parity-phase1.zip",
       "syncedAt": "2026-12-07T04:57:46Z",
       "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/4",
-      "notes": "M5 玩法复刻第一阶段，起用补丁版本号递增规范"
+      "notes": "M5：玩法复刻第一阶段（时间/背包/营地核心逻辑扩展），启用补丁版本号递增"
     },
     {
       "version": "v0.1.0",
       "release": "kubition-m4-ux-progression.zip",
       "syncedAt": "2026-12-07T04:43:11Z",
       "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/3",
-      "notes": "M4 进度与 UX 更新：透明 PNG 建筑精灵与羊皮纸大地图背景"
+      "notes": "M4：7 张建筑精灵升级为透明 PNG、新增大地图羊皮纸背景与 21 节点坐标"
     },
     {
       "version": "v0.1.0",
       "release": "kubition-m3-art-kit.zip",
       "syncedAt": "2026-12-07T03:36:32Z",
       "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/2",
-      "notes": "M3 美术资源包（12 张压缩优化版画精灵）"
+      "notes": "M3 美术包：新增 8 张建筑/怪物版画精灵并压缩优化原有 4 张（共 12 张）"
     },
     {
       "version": "v0.1.0",
