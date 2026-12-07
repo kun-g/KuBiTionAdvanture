@@ -53,6 +53,30 @@ function formatEventLog(ev: DomainEvent): LogEntry | null {
   switch (ev.type) {
     case 'TIME_ADVANCED':
       return { text: `时间流逝 ${ev.hours} 小时（第 ${ev.day} 日 ${String(Math.floor(ev.hour)).padStart(2, '0')}:00）`, tone: 'info' };
+    case 'WEATHER_CHANGED':
+      return {
+        text: `天气转变为「${ev.label}」（环境温差 ${ev.tempDelta >= 0 ? '+' : ''}${ev.tempDelta}°C）。`,
+        tone: ev.tempDelta <= -4 || ev.tempDelta >= 5 ? 'warn' : 'info',
+      };
+    case 'FACTION_CHOSEN':
+      return {
+        text: `已宣誓加入「${ev.name}」，习得专属能力并获得战争给养（敌对阵营路线已锁定）。`,
+        tone: 'gain',
+      };
+    case 'THEFT_RESOLVED':
+      return ev.success
+        ? { text: `银溪镇暗影得手！顺手牵羊获取了战利品。`, tone: 'gain' }
+        : { text: `潜行偷窃失手被卫兵察觉！损失 ${ev.penaltyHp ?? 15} 点生命并遭遇反击！`, tone: 'danger' };
+    case 'SECURITY_BOX_UPDATED':
+      return {
+        text: `保险箱防盗格已更新（已保护 ${ev.protectedItems.length}/${ev.capacity} 种物资）。`,
+        tone: 'info',
+      };
+    case 'QUICK_WEAPONS_UPDATED':
+      return {
+        text: `战斗快捷武器栏已更新（${ev.weaponIds.length}/3 槽）。`,
+        tone: 'info',
+      };
     case 'SEASON_CHANGED':
       return { text: `季节更替：${SEASON_LABELS[ev.from]} → ${SEASON_LABELS[ev.to]}`, tone: 'system' };
     case 'ITEM_GAINED':
@@ -105,8 +129,23 @@ function formatEventLog(ev: DomainEvent): LogEntry | null {
       };
     case 'COMBAT_ENDED':
       return { text: `战斗结束：${ev.outcome === 'victory' ? '获得胜利' : ev.outcome === 'fled' ? '成功脱身' : '重伤落败'}`, tone: ev.outcome === 'victory' ? 'gain' : 'warn' };
+    case 'SKILL_LEARNED':
+      return { text: `🎓 习得技能「${ev.name}」Lv.${ev.level}`, tone: 'gain' };
+    case 'COMBAT_MOVED':
+      return { text: `${ev.actor === 'player' ? '你向前拉近了距离' : '敌人逼近了'}（当前距离 ${ev.distance}）`, tone: 'info' };
+    case 'COMBAT_STATUS_TICK':
+      return { text: `☠️ 毒素发作：造成 ${ev.damage} 点持续伤害（剩余 ${ev.turnsLeft} 回合）`, tone: 'gain' };
+    case 'COMBAT_FLEE_FAILED':
+      return { text: `⚠️ 逃跑失败！${ev.monsterName} 追击造成 ${ev.chaseDamage} 点伤害`, tone: 'danger' };
+    case 'BOSS_DEFEATED':
+      return { text: `👑 击败深渊魔王「${ev.monsterName}」！魔王难度提升至 Lv.${ev.maouLevel + 1}`, tone: 'gain' };
+    case 'EVENT_BLOCKED_DIALOG':
+      return { text: `💬 ${ev.name}：「${ev.dialog.join(' ')}」`, tone: 'warn' };
     case 'EVENT_RESOLVED':
-      return { text: `完成奇遇：${ev.name}`, tone: 'system' };
+      return {
+        text: `📜 完成奇遇「${ev.name}」${ev.unlockedPlaces?.length ? `（解锁：${ev.unlockedPlaces.join('、')}）` : ''}${ev.dialog.length ? ` — ${ev.dialog.join(' ')}` : ''}`,
+        tone: 'system',
+      };
     case 'PLAYER_DIED':
       return { text: `💀 第 ${ev.day} 日冒险者倒下了（死因：${ev.cause}）`, tone: 'danger' };
     case 'REINCARNATED':
@@ -135,6 +174,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [filterText, setFilterText] = useState('');
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [animLabel, setAnimLabel] = useState<string | null>(null);
+  const [dialogBanner, setDialogBanner] = useState<{ title: string; lines: readonly string[] } | null>(null);
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<PixiStageController | null>(null);
@@ -170,6 +210,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       else if (nextVm.scene.current === 'home' && sceneTabRef.current === 'dungeon') setSceneTab('camp');
       stage.update(nextVm, nextVm.battle ? 'battle' : nextVm.dungeon.active ? 'dungeon' : sceneTabRef.current, events);
       if (events.length > 0) {
+        for (const ev of events) {
+          if ((ev.type === 'EVENT_RESOLVED' || ev.type === 'EVENT_BLOCKED_DIALOG') && ev.dialog.length > 0) {
+            setDialogBanner({ title: ev.name, lines: ev.dialog });
+          }
+        }
         const formatted = events.map(formatEventLog).filter((x): x is LogEntry => x !== null);
         if (formatted.length > 0) {
           setLogs((prev) => [...formatted, ...prev].slice(0, 50));
@@ -227,8 +272,13 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           <div className="kr2d-clock">
             <span>第 {vm.clock.day} 日 · {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00</span>
             <span className="kr2d-pill">
-              {vm.clock.isNight ? '🌙 夜晚' : '☀️ 白天'} · {SEASON_LABELS[vm.clock.season]} · {vm.clock.envTemp}°C · {vm.scene.placeName}
+              {vm.clock.isNight ? '🌙 夜晚' : '☀️ 白天'} · {SEASON_LABELS[vm.clock.season]} · {vm.clock.weather.label} · {vm.clock.envTemp}°C · {vm.scene.placeName}
             </span>
+            {vm.faction.choiceName && (
+              <span className="kr2d-pill" style={{ borderColor: '#A78BFA', color: '#C4B5FD' }}>
+                阵营：{vm.faction.choiceName}
+              </span>
+            )}
             <span
               className="kr2d-pill"
               title={vm.clock.tempStatus.desc}
@@ -323,6 +373,134 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                 </div>
               ))}
 
+              {vm.atAcademy && (
+                <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #36312B' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#A78BFA', marginBottom: 6 }}>
+                    🎓 学院技能进修（{vm.skills.length} 项）
+                  </div>
+                  {vm.skills.map((sk) => (
+                    <div className="kr2d-row" key={sk.skillId}>
+                      <div>
+                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          {sk.name} <span style={{ fontSize: 11, color: '#2DD4BF' }}>Lv.{sk.level}</span>
+                        </div>
+                        <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>{sk.desc}</div>
+                        {!sk.maxed && (
+                          <div style={{ fontSize: 10.5, color: '#FDE68A', marginTop: 2 }}>
+                            学费：{sk.costItemName} ×{sk.costCount}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className={`kr2d-btn ${sk.canLearn ? 'primary' : ''}`}
+                        style={{ padding: '4px 9px', fontSize: 11 }}
+                        disabled={!sk.canLearn}
+                        onClick={() => dispatchWithFeedback({ type: 'LEARN_SKILL', skillId: sk.skillId }, `习得 ${sk.name}`)}
+                      >
+                        {sk.maxed ? '已满级' : '进修'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {vm.battle && vm.quickWeapons.length > 0 && (
+                <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #36312B' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#FCA5A5', marginBottom: 6 }}>
+                    战斗快捷武器栏（点击直接出手，无需换装）
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {vm.quickWeapons.map((w) => (
+                      <div key={w.itemId} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                        <button
+                          type="button"
+                          className={`kr2d-btn ${w.pinned ? 'primary' : ''}`}
+                          style={{ padding: '4px 8px', fontSize: 11 }}
+                          disabled={!w.hasAmmo}
+                          title={`伤害 ${w.damage} · 射程 ${w.range}m${w.bulletName ? ` · 消耗 ${w.bulletName}` : ''}`}
+                          onClick={() =>
+                            dispatchWithFeedback(
+                              { type: 'COMBAT_ACTION', action: 'attack', weaponId: w.itemId },
+                              `${w.name} 攻击`
+                            )
+                          }
+                        >
+                          {w.name} ({w.damage}/{w.range}m)
+                        </button>
+                        <button
+                          type="button"
+                          className="kr2d-btn"
+                          style={{ padding: '4px 5px', fontSize: 10 }}
+                          title={w.pinned ? '取消快捷置顶' : '设为快捷武器'}
+                          onClick={() => {
+                            const curPinned = vm.quickWeapons.filter((x) => x.pinned).map((x) => x.itemId);
+                            const next = w.pinned
+                              ? curPinned.filter((id) => id !== w.itemId)
+                              : [...curPinned, w.itemId].slice(-3);
+                            dispatchWithFeedback({ type: 'SET_QUICK_WEAPONS', weaponIds: next });
+                          }}
+                        >
+                          {w.pinned ? '★' : '☆'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {vm.thief.atTheftPlace && vm.thief.unlocked && (
+                <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #36312B' }}>
+                  <div className="kr2d-row">
+                    <div>
+                      <div style={{ fontSize: 12.5, fontWeight: 700, color: '#F59E0B' }}>
+                        银溪镇暗影偷窃（持 {vm.thief.requiredItemName} 解锁）
+                      </div>
+                      <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>
+                        成功率 {vm.thief.successChancePct}% · 失手将遭卫兵反击
+                        {vm.thief.cooldownHours > 0 ? ` · 冷却剩余 ${vm.thief.cooldownHours}h` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="kr2d-btn primary"
+                      style={{ padding: '4px 10px', fontSize: 11 }}
+                      disabled={!vm.thief.canAttempt}
+                      onClick={() => dispatchWithFeedback({ type: 'ATTEMPT_THEFT' }, '暗影潜行')}
+                    >
+                      潜行偷窃
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {vm.faction.options.some((f) => f.placeId === vm.scene.placeId) && (
+                <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #36312B' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#C4B5FD', marginBottom: 6 }}>
+                    阵营抉择（二选一互斥）
+                  </div>
+                  {vm.faction.options.map((f) => (
+                    <div className="kr2d-row" key={f.id}>
+                      <div>
+                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          {f.name} · 专属技能「{f.skillName}」
+                        </div>
+                        <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>{f.desc}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`kr2d-btn ${!vm.faction.choice ? 'primary' : ''}`}
+                        style={{ padding: '4px 10px', fontSize: 11 }}
+                        disabled={Boolean(vm.faction.choice)}
+                        onClick={() => dispatchWithFeedback({ type: 'CHOOSE_FACTION', factionId: f.id }, `加入 ${f.name}`)}
+                      >
+                        {f.chosen ? '已加入' : f.locked ? '已敌对' : '宣誓加入'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {vm.trades.length > 0 && (
                 <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #36312B' }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: '#FDE68A', marginBottom: 6 }}>
@@ -348,10 +526,25 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           className={`kr2d-btn ${t.canBuyWithCurrency ? 'primary' : ''}`}
                           style={{ padding: '4px 8px', fontSize: 11 }}
                           disabled={!t.canBuyWithCurrency}
-                          onClick={() => dispatchWithFeedback({ type: 'TRADE', tradeId: t.tradeId, count: 1, payItemId: t.currencyItemId }, `购买 ${t.giveItemName}`)}
+                          title="点击买1 · Shift买5 · Ctrl全买"
+                          onClick={(e) => {
+                            const qty = e.ctrlKey || e.metaKey ? Math.max(1, t.stock) : e.shiftKey ? Math.min(5, Math.max(1, t.stock)) : 1;
+                            dispatchWithFeedback({ type: 'TRADE', tradeId: t.tradeId, count: qty, payItemId: t.currencyItemId }, `购买 ${t.giveItemName} ×${qty}`);
+                          }}
                         >
                           购买
                         </button>
+                        {t.stock >= 5 && (
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '4px 6px', fontSize: 11 }}
+                            disabled={!t.canBuyWithCurrency}
+                            onClick={() => dispatchWithFeedback({ type: 'TRADE', tradeId: t.tradeId, count: 5, payItemId: t.currencyItemId }, `购买 ${t.giveItemName} ×5`)}
+                          >
+                            ×5
+                          </button>
+                        )}
                         {t.couponItemId && (
                           <button
                             type="button"
@@ -762,6 +955,17 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
           {sideTab === 'events' && (
             <>
+              {dialogBanner && (
+                <div style={{ background: '#26201B', border: '1px solid #D95D24', borderRadius: 8, padding: '8px 10px', marginBottom: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <strong style={{ fontSize: 12.5, color: '#FDE68A' }}>💬 {dialogBanner.title}</strong>
+                    <button type="button" className="kr2d-btn" style={{ padding: '2px 6px', fontSize: 10 }} onClick={() => setDialogBanner(null)}>关闭</button>
+                  </div>
+                  {dialogBanner.lines.map((ln, idx) => (
+                    <div key={idx} style={{ fontSize: 12, color: '#F2EDE4', lineHeight: 1.5 }}>{ln}</div>
+                  ))}
+                </div>
+              )}
               <div style={{ fontSize: 11.5, color: '#A69C8E', marginBottom: 8 }}>
                 {vm.scene.placeName}奇遇（全局已完成 {vm.eventStats.completed} / {vm.eventStats.total}）
               </div>
@@ -906,17 +1110,45 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                               type="button"
                               className="kr2d-btn"
                               style={{ padding: '4px 8px', fontSize: 11 }}
+                              title="点击×1 · Shift×5 · Ctrl全部"
+                              onClick={(e) =>
+                                dispatchWithFeedback({
+                                  type: 'TRANSFER_ITEM',
+                                  fromBox: activeBoxId,
+                                  toBox: activeBoxId === 'bag' ? 'bigBox' : 'bag',
+                                  itemId: selectedBagItem.itemId,
+                                  count: e.ctrlKey || e.metaKey ? 'all' : e.shiftKey ? 5 : 1,
+                                })
+                              }
+                            >
+                              {activeBoxId === 'bag' ? '存1' : '取1'}
+                            </button>
+                            <button
+                              type="button"
+                              className="kr2d-btn"
+                              style={{ padding: '4px 7px', fontSize: 11 }}
                               onClick={() =>
                                 dispatchWithFeedback({
                                   type: 'TRANSFER_ITEM',
                                   fromBox: activeBoxId,
                                   toBox: activeBoxId === 'bag' ? 'bigBox' : 'bag',
                                   itemId: selectedBagItem.itemId,
-                                  count: 1,
+                                  count: 5,
                                 })
                               }
                             >
-                              {activeBoxId === 'bag' ? '存1' : '取1'}
+                              {activeBoxId === 'bag' ? '存5' : '取5'}
+                            </button>
+                            <button
+                              type="button"
+                              className={`kr2d-btn ${vm.securityBox.protectedItems.includes(selectedBagItem.itemId) ? 'primary' : ''}`}
+                              style={{ padding: '4px 7px', fontSize: 11 }}
+                              title={`保险箱防盗格（已用 ${vm.securityBox.protectedItems.length}/${vm.securityBox.capacity}），标记后免疫强盗失窃`}
+                              onClick={() =>
+                                dispatchWithFeedback({ type: 'TOGGLE_SECURITY_ITEM', itemId: selectedBagItem.itemId })
+                              }
+                            >
+                              {vm.securityBox.protectedItems.includes(selectedBagItem.itemId) ? '🔒防盗中' : '🔓保险箱'}
                             </button>
                             <button
                               type="button"

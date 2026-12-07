@@ -14,6 +14,11 @@ import {
   harvestCrop,
   harvestTrap,
   isPlaceUnlocked,
+  learnSkill,
+  chooseFaction,
+  setQuickWeapons,
+  attemptTheft,
+  toggleSecurityItem,
   plantCrop,
   reincarnateWorld,
   researchScience,
@@ -65,8 +70,8 @@ export function createGameEngine(options: {
     }
   }
 
-  function reject(commandType: GameCommand['type'], errorCode: string): CommandResult {
-    const events: DomainEvent[] = [{ type: 'ACTION_REJECTED', commandType, reasonCode: errorCode }];
+  function reject(commandType: GameCommand['type'], errorCode: string, extraEvents: readonly DomainEvent[] = []): CommandResult {
+    const events: DomainEvent[] = [...extraEvents, { type: 'ACTION_REJECTED', commandType, reasonCode: errorCode }];
     emit(events);
     return { ok: false, events, errorCode };
   }
@@ -98,7 +103,10 @@ export function createGameEngine(options: {
 
       switch (command.type) {
         case 'REINCARNATE': {
-          const res = reincarnateWorld(state, catalog);
+          const res = reincarnateWorld(state, catalog, {
+            ...(command.keepItemIds ? { keepItemIds: command.keepItemIds } : {}),
+            ...(command.keepSkillIds ? { keepSkillIds: command.keepSkillIds } : {}),
+          });
           nextState = res.nextState;
           events = res.events;
           break;
@@ -228,6 +236,13 @@ export function createGameEngine(options: {
           events = res.events;
           break;
         }
+        case 'LEARN_SKILL': {
+          const res = learnSkill(state, command.skillId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'LEARN_SKILL_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
         case 'CRAFT_ITEM': {
           const res = craftItem(state, command.station, command.recipeId, command.count ?? 1, catalog);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'CRAFT_FAILED');
@@ -298,8 +313,36 @@ export function createGameEngine(options: {
           break;
         }
         case 'COMBAT_ACTION': {
-          const res = resolveCombatAction(state, command.action, catalog, rng);
+          const res = resolveCombatAction(state, command.action, catalog, rng, command.itemId, command.weaponId);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'COMBAT_ACTION_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'CHOOSE_FACTION': {
+          const res = chooseFaction(state, command.factionId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'FACTION_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'SET_QUICK_WEAPONS': {
+          const res = setQuickWeapons(state, command.weaponIds, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'QUICK_WEAPONS_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'ATTEMPT_THEFT': {
+          const res = attemptTheft(state, catalog, rng);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'THEFT_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'TOGGLE_SECURITY_ITEM': {
+          const res = toggleSecurityItem(state, command.itemId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'SECURITY_BOX_FAILED');
           nextState = res.nextState;
           events = res.events;
           break;
@@ -313,7 +356,7 @@ export function createGameEngine(options: {
         }
         case 'RESOLVE_EVENT': {
           const res = resolveWorldEvent(state, command.eventId, catalog);
-          if (!res.ok) return reject(command.type, res.errorCode ?? 'EVENT_FAILED');
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'EVENT_FAILED', res.events);
           nextState = res.nextState;
           events = res.events;
           break;

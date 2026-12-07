@@ -15,9 +15,11 @@ import {
   type FarmPlotState,
   type PassiveBonuses,
   type PlayerVitals,
+  type ReincarnationRecord,
   type SceneId,
   type Season,
   type TempStatus,
+  type WeatherState,
   type TrapSlotState,
   type WorldState,
 } from '@kubition/domain';
@@ -137,6 +139,18 @@ export interface BagItemView {
   readonly restoreTags: readonly ('nutrition' | 'hydration' | 'hp' | 'san')[];
 }
 
+export interface SkillView {
+  readonly skillId: string;
+  readonly name: string;
+  readonly desc: string;
+  readonly level: number;
+  readonly isTalent: boolean;
+  readonly maxed: boolean;
+  readonly costItemName: string;
+  readonly costCount: number;
+  readonly canLearn: boolean;
+}
+
 export interface GameViewModel {
   readonly dead: boolean;
   readonly deathCause: string | null;
@@ -149,6 +163,7 @@ export interface GameViewModel {
     readonly envTemp: number;
     readonly bodyTemp: number;
     readonly tempStatus: TempStatus;
+    readonly weather: WeatherState;
   };
   readonly player: {
     readonly vitals: PlayerVitals;
@@ -254,6 +269,49 @@ export interface GameViewModel {
     readonly total: number;
   };
   readonly availableActions: readonly ActionView[];
+  readonly skills: readonly SkillView[];
+  readonly atAcademy: boolean;
+  readonly reincarnation: {
+    readonly canReincarnate: boolean;
+    readonly maouLevel: number;
+    readonly keepLimit: number;
+    readonly history: readonly ReincarnationRecord[];
+  };
+  readonly faction: {
+    readonly choice: string | null;
+    readonly choiceName: string | null;
+    readonly options: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+      readonly placeId: string;
+      readonly skillName: string;
+      readonly desc: string;
+      readonly locked: boolean;
+      readonly chosen: boolean;
+    }>;
+  };
+  readonly quickWeapons: ReadonlyArray<{
+    readonly itemId: string;
+    readonly name: string;
+    readonly weaponType: string;
+    readonly damage: number;
+    readonly range: number;
+    readonly bulletName: string | null;
+    readonly hasAmmo: boolean;
+    readonly pinned: boolean;
+  }>;
+  readonly thief: {
+    readonly atTheftPlace: boolean;
+    readonly unlocked: boolean;
+    readonly requiredItemName: string;
+    readonly successChancePct: number;
+    readonly cooldownHours: number;
+    readonly canAttempt: boolean;
+  };
+  readonly securityBox: {
+    readonly protectedItems: readonly string[];
+    readonly capacity: number;
+  };
   readonly battle: BattleState | null;
 }
 
@@ -333,7 +391,8 @@ function projectContainerItems(
 
 export function projectViewModel(state: WorldState, catalog: ContentCatalogPort): GameViewModel {
   const night = isNightHour(state.time.hour, catalog);
-  const envTemp = computeEnvTemperature(state.season, night);
+  const weather: WeatherState = state.weather ?? { type: 'clear', label: '晴朗', tempDelta: 0, sanDeltaPerHour: 0, remainingHours: 8 };
+  const envTemp = computeEnvTemperature(state.season, night, weather.tempDelta);
   const bodyTemp = computeBodyTemperature(state, catalog, envTemp);
   const tempStatus = describeBodyTemperature(bodyTemp);
   const passives = computePassiveBonuses(state, catalog);
@@ -648,14 +707,35 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   if (state.dead) {
     availableActions.push({ id: 'reincarnate', label: '转生开启下一周目', command: { type: 'REINCARNATE' }, enabled: true });
   } else if (state.battle.active) {
+    const dist = state.battle.distance ?? state.battle.monsterRange ?? 0;
+    const poisonInfo = (state.battle.monsterPoisonTurns ?? 0) > 0 ? ` · 中毒剩余 ${state.battle.monsterPoisonTurns} 回合` : '';
     availableActions.push(
-      { id: 'combat-attack', label: '武器攻击', command: { type: 'COMBAT_ACTION', action: 'attack' }, enabled: true },
-      { id: 'combat-flee', label: '逃跑 (1h)', command: { type: 'COMBAT_ACTION', action: 'flee' }, enabled: true, timeCostHours: 1 }
+      { id: 'combat-attack', label: '武器攻击', subLabel: `当前距离 ${dist}${poisonInfo}`, command: { type: 'COMBAT_ACTION', action: 'attack' }, enabled: true },
+      { id: 'combat-flee', label: '逃跑 (1h)', subLabel: `怪物追击率 ${Math.round(Math.min(0.75, state.battle.chaseChance ?? 0) * 100)}%`, command: { type: 'COMBAT_ACTION', action: 'flee' }, enabled: true, timeCostHours: 1 }
     );
+    // In-combat quick items: healing potions, throwables (durable===1), and poisons
+    for (const item of bagItems) {
+      const idef = catalog.getItem(item.itemId);
+      const isPoison = idef?.type === 'poizon' && (idef.effect?.hp ?? 0) < 0;
+      const isHeal = idef?.type === 'poizon' && (idef.effect?.hp ?? 0) > 0;
+      const isThrowable = idef?.type === 'weapon' && idef.durable === 1;
+      if (isPoison || isHeal || isThrowable) {
+        availableActions.push({
+          id: `combat-item-${item.itemId}`,
+          label: `${isPoison ? '投毒' : isThrowable ? '投掷' : '使用'} · ${item.name} (×${item.count})`,
+          subLabel: idef?.desc ?? '',
+          command: { type: 'COMBAT_ACTION', action: 'use_item', itemId: item.itemId },
+          enabled: true,
+        });
+      }
+    }
   } else if (inDungeon) {
     availableActions.push(
       { id: 'dng-room', label: `探索第 ${state.dungeon.stairCount} 层下一房间`, command: { type: 'DUNGEON_STEP', action: 'next_room' }, enabled: true, timeCostHours: 0.5 },
       { id: 'dng-stair', label: `下潜至第 ${state.dungeon.stairCount + 1} 层`, command: { type: 'DUNGEON_STEP', action: 'next_stair' }, enabled: state.dungeon.stairCount < maxFloor, timeCostHours: 1 },
+      ...(state.dungeon.stairCount >= maxFloor
+        ? [{ id: 'dng-boss', label: `挑战深渊魔王 (难度 Lv.${state.maouLevel + 1})`, command: { type: 'DUNGEON_STEP' as const, action: 'boss' as const }, enabled: true }]
+        : []),
       { id: 'dng-leave', label: '撤离地牢返回营地 (1h)', command: { type: 'DUNGEON_STEP', action: 'leave' }, enabled: true, timeCostHours: 1 }
     );
   } else if (state.scene.current === 'place' && state.scene.placeId && currentPlaceDef) {
@@ -730,11 +810,107 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       ? (catalog.getPlace(state.scene.placeId)?.name ?? state.scene.placeId)
       : '营地';
 
+  const atAcademy = Boolean(
+    catalog.initialLoadout.academyPlaceId &&
+    state.scene.current === 'place' &&
+    state.scene.placeId === catalog.initialLoadout.academyPlaceId
+  );
+  const skillCurrencyId = catalog.initialLoadout.skillCurrencyItemId ?? '';
+  const skillCurrencyName = catalog.getItem(skillCurrencyId)?.name ?? skillCurrencyId;
+  const skills: SkillView[] = (catalog.listSkillIds?.() ?? []).map((skillId) => {
+    const def = catalog.getSkill!(skillId)!;
+    const level = state.player.skills[skillId] ?? 0;
+    const maxed = Boolean(def.one && level >= 1);
+    const costCount = (def.cost ?? 2) + level * (def.costInc ?? 2);
+    return {
+      skillId,
+      name: def.name,
+      desc: def.desc ?? '',
+      level,
+      isTalent: Boolean(def.isTalent),
+      maxed,
+      costItemName: skillCurrencyName,
+      costCount,
+      canLearn: !maxed && (!skillCurrencyId || getTotalItemCount(state, skillCurrencyId) >= costCount),
+    };
+  });
+
+  const factionChoice = state.faction?.choice ?? null;
+  const factionDefs = catalog.initialLoadout.factions ?? [];
+  const factionOptions = factionDefs.map((f) => ({
+    id: f.id,
+    name: f.name,
+    placeId: f.placeId,
+    skillName: f.skillName,
+    desc: f.desc,
+    locked: Boolean(factionChoice && factionChoice !== f.id),
+    chosen: factionChoice === f.id,
+  }));
+  const factionChoiceName = factionDefs.find((f) => f.id === factionChoice)?.name ?? null;
+
+  const pinnedSet = new Set(state.player.quickWeapons ?? []);
+  const ownedWeaponIds = new Set<string>();
+  if (state.player.equip.hand) ownedWeaponIds.add(state.player.equip.hand);
+  for (const [id, c] of Object.entries(state.containers.bag?.items ?? {})) {
+    if (c > 0 && catalog.getItem(id)?.type === 'weapon') ownedWeaponIds.add(id);
+  }
+  for (const wid of pinnedSet) {
+    if (getTotalItemCount(state, wid) > 0 || state.player.equip.hand === wid) ownedWeaponIds.add(wid);
+  }
+  const quickWeapons = [...ownedWeaponIds]
+    .map((itemId) => {
+      const def = catalog.getItem(itemId);
+      if (!def || def.type !== 'weapon') return null;
+      const bulletName = def.bullet ? (catalog.getItem(def.bullet)?.name ?? def.bullet) : null;
+      const hasAmmo = !def.bullet || getTotalItemCount(state, def.bullet) > 0;
+      return {
+        itemId,
+        name: def.name,
+        weaponType: def.weaponType ?? 'melee',
+        damage: def.damage ?? 12,
+        range: (def.range ?? 5) + (state.player.skills.agile ?? 0),
+        bulletName,
+        hasAmmo,
+        pinned: pinnedSet.has(itemId),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+
+  const thiefCfg = catalog.initialLoadout.thiefConfig;
+  const atTheftPlace = Boolean(thiefCfg && state.scene.current === 'place' && state.scene.placeId === thiefCfg.placeId);
+  const thiefUnlocked = Boolean(thiefCfg && getTotalItemCount(state, thiefCfg.requiredItemId) > 0);
+  const thiefCd = state.player.cooldowns.thief ?? 0;
+  const thiefChance = thiefCfg
+    ? Math.min(0.95, Math.max(0.15, thiefCfg.baseSuccessChance + ((state.player.skills.agile ?? 0) + (state.player.skills.lucky ?? 0)) * 0.04))
+    : 0;
+  const thief = {
+    atTheftPlace,
+    unlocked: thiefUnlocked,
+    requiredItemName: thiefCfg ? (catalog.getItem(thiefCfg.requiredItemId)?.name ?? thiefCfg.requiredItemId) : '',
+    successChancePct: Math.round(thiefChance * 100),
+    cooldownHours: thiefCd,
+    canAttempt: atTheftPlace && thiefUnlocked && thiefCd <= 0,
+  };
+
+  const secSciId = catalog.initialLoadout.securityBoxScienceId;
+  const secLevel = secSciId ? (state.player.skills[secSciId] ?? 0) : 0;
+  const securityBox = {
+    protectedItems: state.protectedItems ?? [],
+    capacity: 2 + secLevel * 2,
+  };
+
+  const canReincarnate = Boolean(
+    state.dead ||
+    state.maouLevel > 0 ||
+    state.dungeon.deepest >= maxFloor
+  );
+
   return {
     dead: state.dead,
     deathCause: state.deathCause,
     generation: state.generation,
-    clock: { day: state.time.day, hour: state.time.hour, season: state.season, isNight: night, envTemp, bodyTemp, tempStatus },
+    clock: { day: state.time.day, hour: state.time.hour, season: state.season, isNight: night, envTemp, bodyTemp, tempStatus, weather },
     player: { vitals: state.player.vitals, maxVital: catalog.balance.MAX_STATE, equip: state.player.equip, durable: state.player.durable },
     scene: { current: state.scene.current, placeId: state.scene.placeId, placeName },
     camp,
@@ -772,6 +948,18 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       total: allEventIds.length,
     },
     availableActions,
+    skills,
+    atAcademy,
+    reincarnation: {
+      canReincarnate,
+      maouLevel: state.maouLevel,
+      keepLimit: catalog.initialLoadout.reincarnationKeepLimit ?? 3,
+      history: state.reincarnationHistory ?? [],
+    },
+    faction: { choice: factionChoice, choiceName: factionChoiceName, options: factionOptions },
+    quickWeapons,
+    thief,
+    securityBox,
     battle: state.battle.active ? state.battle : null,
   };
 }

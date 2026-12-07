@@ -1,3 +1,5 @@
+import type { RandomPort } from '../prng.js';
+import { startCombat } from './combat.js';
 import type {
   AlcoSlotState,
   DomainCatalogView,
@@ -6,7 +8,7 @@ import type {
   TrapSlotState,
   WorldState,
 } from '../state/world-state.js';
-import { addItemsToBox, computePassiveBonuses, consumeRequiredItems } from './inventory.js';
+import { addItemsToBox, computePassiveBonuses, consumeRequiredItems, getTotalItemCount } from './inventory.js';
 import { advanceTime, clampVital } from './time.js';
 
 function getFacilities(state: WorldState) {
@@ -497,4 +499,195 @@ export function triggerTownEvent(
   }
   const timed = advanceTime(cur, 1, catalog);
   return { ok: true, nextState: timed.nextState, events: [...events, ...timed.events] };
+}
+
+export function learnSkill(
+  state: WorldState,
+  skillId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const def = catalog.getSkill?.(skillId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_SKILL', nextState: state, events: [] };
+
+  const curLevel = state.player.skills[skillId] ?? 0;
+  if (def.one && curLevel >= 1) {
+    return { ok: false, errorCode: 'SKILL_MAX_LEVEL', nextState: state, events: [] };
+  }
+
+  const costItemId = catalog.initialLoadout.skillCurrencyItemId ?? '';
+  const costCount = (def.cost ?? 2) + curLevel * (def.costInc ?? 2);
+  if (costItemId && costCount > 0) {
+    const consumed = consumeRequiredItems(state, { [costItemId]: costCount });
+    if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+    const nextLevel = curLevel + 1;
+    const nextState: WorldState = {
+      ...consumed.nextState,
+      player: {
+        ...consumed.nextState.player,
+        skills: { ...consumed.nextState.player.skills, [skillId]: nextLevel },
+      },
+    };
+    return {
+      ok: true,
+      nextState,
+      events: [
+        ...consumed.events,
+        { type: 'SKILL_LEARNED', skillId, name: def.name, level: nextLevel, costItemId, costCount },
+      ],
+    };
+  }
+
+  const nextLevel = curLevel + 1;
+  return {
+    ok: true,
+    nextState: {
+      ...state,
+      player: { ...state.player, skills: { ...state.player.skills, [skillId]: nextLevel } },
+    },
+    events: [{ type: 'SKILL_LEARNED', skillId, name: def.name, level: nextLevel, costItemId, costCount: 0 }],
+  };
+}
+
+export function chooseFaction(
+  state: WorldState,
+  factionId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const factions = catalog.initialLoadout.factions ?? [];
+  const def = factions.find((f) => f.id === factionId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_FACTION', nextState: state, events: [] };
+  if (state.faction?.choice) {
+    return { ok: false, errorCode: 'FACTION_ALREADY_CHOSEN', nextState: state, events: [] };
+  }
+
+  const nextSkills = {
+    ...state.player.skills,
+    [def.skillId]: Math.max(1, state.player.skills[def.skillId] ?? 0),
+  };
+  const nextEvents = def.oppositeEventId
+    ? { ...state.events, [def.oppositeEventId]: { experienced: true } }
+    : state.events;
+
+  const base: WorldState = {
+    ...state,
+    faction: { choice: def.id, suppliesClaimed: true },
+    events: nextEvents,
+    player: { ...state.player, skills: nextSkills },
+  };
+  const added = addItemsToBox(base, 'bag', def.supplyItems);
+  const timed = advanceTime(added.nextState, 4, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [
+      ...added.events,
+      {
+        type: 'FACTION_CHOSEN',
+        factionId: def.id,
+        name: def.name,
+        lockedFactionId: def.oppositeId,
+        skillId: def.skillId,
+        supplyItems: def.supplyItems,
+      },
+      ...timed.events,
+    ],
+  };
+}
+
+export function attemptTheft(
+  state: WorldState,
+  catalog: DomainCatalogView,
+  rng: RandomPort
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const cfg = catalog.initialLoadout.thiefConfig;
+  if (!cfg) return { ok: false, errorCode: 'THEFT_UNAVAILABLE', nextState: state, events: [] };
+  if (state.scene.current !== 'place' || state.scene.placeId !== cfg.placeId) {
+    return { ok: false, errorCode: 'NOT_AT_THEFT_PLACE', nextState: state, events: [] };
+  }
+  if (getTotalItemCount(state, cfg.requiredItemId) < 1) {
+    return { ok: false, errorCode: 'THEFT_ITEM_REQUIRED', nextState: state, events: [] };
+  }
+  if ((state.player.cooldowns.thief ?? 0) > 0) {
+    return { ok: false, errorCode: 'THEFT_ON_COOLDOWN', nextState: state, events: [] };
+  }
+
+  const bonus = ((state.player.skills.agile ?? 0) + (state.player.skills.lucky ?? 0)) * 0.04;
+  const chance = Math.min(0.95, Math.max(0.15, cfg.baseSuccessChance + bonus));
+  const roll = rng.next();
+  const baseWithCd: WorldState = {
+    ...state,
+    rngState: rng.getState(),
+    player: {
+      ...state.player,
+      cooldowns: { ...state.player.cooldowns, thief: cfg.cooldownHours },
+    },
+  };
+
+  if (roll < chance) {
+    const pick = cfg.lootPool[Math.floor(rng.next() * cfg.lootPool.length)] ?? cfg.lootPool[0]!;
+    const loot: Record<string, number> = { [pick.itemId]: pick.count };
+    const added = addItemsToBox({ ...baseWithCd, rngState: rng.getState() }, 'bag', loot);
+    const timed = advanceTime(added.nextState, 1, catalog);
+    return {
+      ok: true,
+      nextState: timed.nextState,
+      events: [
+        ...added.events,
+        { type: 'THEFT_RESOLVED', success: true, loot },
+        ...timed.events,
+      ],
+    };
+  }
+
+  const penaltyHp = 15;
+  const max = catalog.balance.MAX_STATE;
+  const nextHp = clampVital(baseWithCd.player.vitals.hp - penaltyHp, max);
+  const nextSan = clampVital(baseWithCd.player.vitals.san - 10, max);
+  const injured: WorldState = {
+    ...baseWithCd,
+    player: {
+      ...baseWithCd.player,
+      vitals: { ...baseWithCd.player.vitals, hp: nextHp, san: nextSan },
+    },
+  };
+  const timed = advanceTime(injured, 1, catalog);
+  const events: DomainEvent[] = [
+    { type: 'THEFT_RESOLVED', success: false, penaltyHp, guardMonsterId: cfg.guardMonsterId },
+    ...timed.events,
+  ];
+  if (!timed.nextState.dead && cfg.guardMonsterId && catalog.getMonster(cfg.guardMonsterId)) {
+    const ambush = startCombat(timed.nextState, cfg.guardMonsterId, catalog, rng);
+    if (ambush.ok) {
+      return { ok: true, nextState: ambush.nextState, events: [...events, ...ambush.events] };
+    }
+  }
+  return { ok: true, nextState: timed.nextState, events };
+}
+
+export function toggleSecurityItem(
+  state: WorldState,
+  itemId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (!catalog.getItem(itemId)) {
+    return { ok: false, errorCode: 'UNKNOWN_ITEM', nextState: state, events: [] };
+  }
+  const secSciId = catalog.initialLoadout.securityBoxScienceId;
+  const secLevel = secSciId ? (state.player.skills[secSciId] ?? 0) : 0;
+  const capacity = 2 + secLevel * 2;
+  const current = [...(state.protectedItems ?? [])];
+  const idx = current.indexOf(itemId);
+  if (idx >= 0) {
+    current.splice(idx, 1);
+  } else {
+    if (current.length >= capacity) {
+      return { ok: false, errorCode: 'SECURITY_BOX_FULL', nextState: state, events: [] };
+    }
+    current.push(itemId);
+  }
+  return {
+    ok: true,
+    nextState: { ...state, protectedItems: current },
+    events: [{ type: 'SECURITY_BOX_UPDATED', protectedItems: current, capacity }],
+  };
 }

@@ -646,6 +646,10 @@ var NormalMenuComponent = React.createClass({
         settings            :React.PropTypes.object.isRequired,
         upload              :React.PropTypes.func.isRequired,
         download            :React.PropTypes.func.isRequired,
+        saveToLocal         :React.PropTypes.func.isRequired,
+        exportSaveCode      :React.PropTypes.func.isRequired,
+        importSaveCode      :React.PropTypes.func.isRequired,
+        clearLocalSave      :React.PropTypes.func.isRequired,
         setVolume           :React.PropTypes.func.isRequired,
         AudioEngine         :React.PropTypes.object.isRequired,
         currentScene        :React.PropTypes.string.isRequired,
@@ -663,6 +667,8 @@ var NormalMenuComponent = React.createClass({
         return{
             menuType:menuType,
             selectedSkill:null,
+            saveCodeText:'',
+            saveTip:'',
         }
     },
     componentWillMount:function(){
@@ -702,6 +708,45 @@ var NormalMenuComponent = React.createClass({
         if(confirm('确定保存吗？')){
             this.upload();
         }
+    },
+    handleLocalSave:function(){
+        var ok = this.context.saveToLocal(true);
+        this.setState({saveTip: ok ? '已保存到本地浏览器（自动存档同步更新）。' : '本地保存失败（浏览器可能禁用了 localStorage）。'});
+    },
+    handleExportCode:function(){
+        var code = this.context.exportSaveCode();
+        if(!code){
+            this.setState({saveTip:'导出失败，请稍后重试。'});
+            return;
+        }
+        this.setState({saveCodeText:code, saveTip:'存档码已生成，可全选复制或已尝试复制到剪贴板。'});
+        try{
+            if(navigator && navigator.clipboard && navigator.clipboard.writeText){
+                navigator.clipboard.writeText(code);
+            }
+        }catch(e){}
+    },
+    handleImportCode:function(){
+        var code = (this.state.saveCodeText || '').trim();
+        if(!code){
+            this.setState({saveTip:'请先在下方文本框粘贴存档码。'});
+            return;
+        }
+        var ok = this.context.importSaveCode(code);
+        if(ok){
+            this.setState({saveTip:'存档导入成功！'});
+        }else{
+            this.setState({saveTip:'存档码格式无效或已损坏，请检查后重试。'});
+        }
+    },
+    handleClearLocal:function(){
+        if(confirm('确定清空本地存档并重新开始新游戏吗？')){
+            this.context.clearLocalSave();
+        }
+    },
+    handleSaveCodeInput:function(sender){
+        var obj = sender.nativeEvent.srcElement ? sender.nativeEvent.srcElement : sender.nativeEvent.target;
+        this.setState({saveCodeText: obj.value});
     },
     setSort:function(){
         var settings = this.context.settings;
@@ -802,19 +847,21 @@ var NormalMenuComponent = React.createClass({
                 return (
                     <div className = 'skillMenu'>
                         <div style = {{marginTop:10}}>
-                            <div>
-                                <label htmlFor="account">账号</label>
-                                <input onChange = {this.handleChange.bind(this,'account')} type="text" className = "form-control" id="account" value = {settings.save_account}></input>
-                                <label htmlFor="pass">密码</label>
-                                <input onChange = {this.handleChange.bind(this,'pass')} type="password" className = "form-control" id="pass" value = {settings.save_pass}></input>
+                            <div style = {{marginBottom:6}}>
+                                <BtnComponent handleClick = {this.handleLocalSave}>本地保存</BtnComponent>
+                                <BtnComponent handleClick = {this.handleExportCode}>导出存档码</BtnComponent>
+                                <BtnComponent handleClick = {this.handleImportCode}>导入存档码</BtnComponent>
+                                <BtnComponent handleClick = {this.handleClearLocal}>清空本地存档</BtnComponent>
                             </div>
-                            <div>
-                                {this.context.currentScene != 'home'?<p style = {{color:'#ddd'}}>在家才能保存哦。。。</p>:null}
-                                {getLength(this.context.mstState) != 0?<p style = {{color:'#ddd'}}>战斗中不能保存哦。。。</p>:null}
-                                {this.context.robberSaveData.robber?<p style = {{color:'#ddd'}}>你正处于危险之中。。。</p>:null}
-                                <BtnComponent disabled = {this.context.currentScene != 'home' || (getLength(this.context.mstState) != 0)||(this.context.robberSaveData.robber)} handleClick = {this.willUpload}>保存</BtnComponent>
-                                <BtnComponent handleClick = {this.download}>读取</BtnComponent>
-                            </div>
+                            <textarea
+                                className = "form-control"
+                                rows = "3"
+                                placeholder = "点击“导出存档码”生成，或在此粘贴存档码后点击“导入存档码”"
+                                value = {this.state.saveCodeText}
+                                onChange = {this.handleSaveCodeInput}
+                                style = {{fontSize:12, marginBottom:6}}
+                            />
+                            {this.state.saveTip ? <p style = {{color:COLOR.GREEN, fontSize:12}}>{this.state.saveTip}</p> : null}
                         </div>
 
                         <label className = "checkbox" htmlFor="autoSave">
@@ -5175,6 +5222,10 @@ var MainComponent = React.createClass({
         useTime              : React.PropTypes.func.isRequired,
         upload               : React.PropTypes.func.isRequired,
         download             : React.PropTypes.func.isRequired,
+        saveToLocal          : React.PropTypes.func.isRequired,
+        exportSaveCode       : React.PropTypes.func.isRequired,
+        importSaveCode       : React.PropTypes.func.isRequired,
+        clearLocalSave       : React.PropTypes.func.isRequired,
         settings             : React.PropTypes.object.isRequired,
         setVolume            : React.PropTypes.func.isRequired,
         callWindow           : React.PropTypes.func.isRequired,
@@ -5253,6 +5304,10 @@ var MainComponent = React.createClass({
             useTime             : this.useTime,
             upload              : this.upload,
             download            : this.download,
+            saveToLocal         : this.saveToLocal,
+            exportSaveCode      : this.exportSaveCode,
+            importSaveCode      : this.importSaveCode,
+            clearLocalSave      : this.clearLocalSave,
             settings            : this.state.settings,
             setVolume           : this.setVolume,
             callWindow          : this.callWindow,
@@ -6208,6 +6263,7 @@ var MainComponent = React.createClass({
             callBack();
             this.clearMisk(miskChangeTime);
             this.addTime(timeNeed,props);
+            setTimeout(function(){ this.saveToLocal(true); }.bind(this), 0);
         }.bind(this);
         if(delay >= 500){
             this.setProgress(delay,doCallBack);
@@ -6410,7 +6466,107 @@ var MainComponent = React.createClass({
             this.loadState(data);
         }.bind(this),100)
     },
+    LEGACY_AUTOSAVE_KEY:'kubition_legacy_autosave_v1',
+    componentDidMount:function(){
+        try{
+            var raw = window.localStorage && window.localStorage.getItem(this.LEGACY_AUTOSAVE_KEY);
+            if(raw){
+                var parsed = JSON.parse(raw);
+                if(parsed && typeof parsed === 'object' && parsed.time && parsed.playerState){
+                    this.loadState(parsed);
+                }
+            }
+        }catch(e){}
+        this._legacySaveFlush = function(){
+            this.saveToLocal(true);
+        }.bind(this);
+        this._legacyVisFlush = function(){
+            if(document.visibilityState === 'hidden'){
+                this.saveToLocal(true);
+            }
+        }.bind(this);
+        try{
+            window.addEventListener('pagehide', this._legacySaveFlush);
+            document.addEventListener('visibilitychange', this._legacyVisFlush);
+        }catch(e){}
+    },
+    componentWillUnmount:function(){
+        try{
+            if(this._legacySaveFlush) window.removeEventListener('pagehide', this._legacySaveFlush);
+            if(this._legacyVisFlush) document.removeEventListener('visibilitychange', this._legacyVisFlush);
+        }catch(e){}
+    },
+    serializeStateForSave:function(){
+        try{
+            var saveData = clone(this.state);
+            delete saveData.saveData;
+            delete saveData.showMenu;
+            delete saveData.detailedItem;
+            delete saveData.detailedType;
+            delete saveData.detailedList;
+            delete saveData.misk;
+            delete saveData.progress;
+            delete saveData.wind;
+            delete saveData.currentBox;
+            return JSON.stringify(saveData);
+        }catch(e){
+            return null;
+        }
+    },
+    saveToLocal:function(doNotShow){
+        var raw = this.serializeStateForSave();
+        if(!raw) return false;
+        try{
+            if(window.localStorage){
+                window.localStorage.setItem(this.LEGACY_AUTOSAVE_KEY, raw);
+                if(!doNotShow) alert('本地保存成功！');
+                return true;
+            }
+        }catch(e){}
+        return false;
+    },
+    exportSaveCode:function(){
+        return this.serializeStateForSave();
+    },
+    importSaveCode:function(raw){
+        try{
+            var parsed = JSON.parse(raw);
+            if(!parsed || typeof parsed !== 'object' || !parsed.time || !parsed.playerState){
+                return false;
+            }
+            this.loadState(parsed);
+            setTimeout(function(){ this.saveToLocal(true); }.bind(this), 0);
+            return true;
+        }catch(e){
+            return false;
+        }
+    },
+    clearLocalSave:function(){
+        try{
+            if(window.localStorage){
+                window.localStorage.removeItem(this.LEGACY_AUTOSAVE_KEY);
+            }
+        }catch(e){}
+        var fresh = this.getInitialState();
+        this.setState(fresh);
+    },
     download:function(){
+        try{
+            var raw = window.localStorage && window.localStorage.getItem(this.LEGACY_AUTOSAVE_KEY);
+            if(!raw){
+                alert('本地暂无存档。');
+                return;
+            }
+            if(this.importSaveCode(raw)){
+                alert('读取本地存档成功！');
+            }else{
+                alert('本地存档已损坏。');
+            }
+        }catch(e){
+            alert('无法读取本地存档。');
+        }
+    },
+    _legacyCloudDownloadUnused:function(){
         var saveData = (this.state);
         var save_account = saveData.settings.save_account;
         var save_pass = saveData.settings.save_pass;
@@ -6442,6 +6598,9 @@ var MainComponent = React.createClass({
         }});
     },
     upload:function(doNotShow){
+        this.saveToLocal(doNotShow);
+    },
+    _legacyCloudUploadUnused:function(doNotShow){
         var saveData = clone(this.state);
         var save_account = saveData.settings.save_account;
         var save_pass = saveData.settings.save_pass;

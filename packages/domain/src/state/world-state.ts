@@ -1,6 +1,41 @@
 export const WORLD_SCHEMA_VERSION = 1;
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+export type WeatherType = 'clear' | 'wind' | 'rain' | 'cold_snap' | 'heatwave';
+
+export interface WeatherState {
+  readonly type: WeatherType;
+  readonly label: string;
+  readonly tempDelta: number;
+  readonly sanDeltaPerHour: number;
+  readonly remainingHours: number;
+}
+
+export interface FactionState {
+  readonly choice: string | null;
+  readonly suppliesClaimed: boolean;
+}
+
+export interface FactionCatalogDef {
+  readonly id: string;
+  readonly name: string;
+  readonly placeId: string;
+  readonly oppositeId: string;
+  readonly oppositeEventId?: string;
+  readonly skillId: string;
+  readonly skillName: string;
+  readonly desc: string;
+  readonly supplyItems: Readonly<Record<string, number>>;
+}
+
+export interface ThiefCatalogConfig {
+  readonly placeId: string;
+  readonly requiredItemId: string;
+  readonly guardMonsterId: string;
+  readonly baseSuccessChance: number;
+  readonly cooldownHours: number;
+  readonly lootPool: ReadonlyArray<{ readonly itemId: string; readonly count: number }>;
+}
 export type EquipSlot = 'head' | 'body' | 'hand' | 'foot';
 export type SceneId = 'home' | 'map' | 'place' | 'dungeon' | 'battle' | 'event';
 export type TempStatusId = 'veryCold' | 'cold' | 'cool' | 'nice' | 'warm' | 'hot' | 'veryHot';
@@ -44,6 +79,12 @@ export interface BattleState {
   readonly monsterHp: number;
   readonly monsterMaxHp: number;
   readonly monsterDamage: number;
+  readonly distance?: number;
+  readonly monsterRange?: number;
+  readonly chaseChance?: number;
+  readonly monsterPoisonTurns?: number;
+  readonly monsterPoisonDmg?: number;
+  readonly isBoss?: boolean;
 }
 
 export interface FarmPlotState {
@@ -75,18 +116,29 @@ export interface TradeState {
   readonly refreshRemainingHours: number;
 }
 
+export interface ReincarnationRecord {
+  readonly generation: number;
+  readonly daysSurvived: number;
+  readonly deepestDungeon: number;
+  readonly maouDefeated: number;
+}
+
 export interface WorldState {
   readonly schemaVersion: number;
   readonly seed: number;
   readonly rngState: number;
   readonly generation: number;
   readonly maouLevel: number;
+  readonly reincarnationHistory?: readonly ReincarnationRecord[];
   readonly dead: boolean;
   readonly deathCause: string | null;
 
   readonly time: { readonly day: number; readonly hour: number };
   readonly startSeason: 'spring' | 'autumn';
   readonly season: Season;
+  readonly weather?: WeatherState;
+  readonly faction?: FactionState;
+  readonly protectedItems?: readonly string[];
 
   readonly scene: {
     readonly current: SceneId;
@@ -100,6 +152,7 @@ export interface WorldState {
     readonly durable: Readonly<Record<string, number>>;
     readonly skills: Readonly<Record<string, number>>;
     readonly cooldowns: Readonly<Record<string, number>>;
+    readonly quickWeapons?: readonly string[];
   };
 
   readonly containers: Readonly<Record<string, ContainerState>>;
@@ -130,6 +183,11 @@ export interface WorldState {
 export type DomainEvent =
   | { readonly type: 'TIME_ADVANCED'; readonly hours: number; readonly day: number; readonly hour: number; readonly isNight: boolean }
   | { readonly type: 'SEASON_CHANGED'; readonly from: Season; readonly to: Season }
+  | { readonly type: 'WEATHER_CHANGED'; readonly from: WeatherType; readonly to: WeatherType; readonly label: string; readonly tempDelta: number }
+  | { readonly type: 'FACTION_CHOSEN'; readonly factionId: string; readonly name: string; readonly lockedFactionId: string; readonly skillId: string; readonly supplyItems: Readonly<Record<string, number>> }
+  | { readonly type: 'QUICK_WEAPONS_UPDATED'; readonly weaponIds: readonly string[] }
+  | { readonly type: 'THEFT_RESOLVED'; readonly success: boolean; readonly loot?: Readonly<Record<string, number>>; readonly penaltyHp?: number; readonly guardMonsterId?: string }
+  | { readonly type: 'SECURITY_BOX_UPDATED'; readonly protectedItems: readonly string[]; readonly capacity: number }
   | { readonly type: 'VITALS_CHANGED'; readonly delta: Partial<PlayerVitals>; readonly reason: string }
   | { readonly type: 'ITEM_GAINED'; readonly boxId: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'ITEM_CONSUMED'; readonly boxId: string; readonly itemId: string; readonly count: number }
@@ -148,18 +206,24 @@ export type DomainEvent =
   | { readonly type: 'TRADE_EXECUTED'; readonly tradeId: string; readonly giveItemId: string; readonly giveCount: number; readonly payItemId: string; readonly payCount: number }
   | { readonly type: 'TRAMP_FED'; readonly totalFed: number; readonly unlockedTown: boolean }
   | { readonly type: 'TOWN_EVENT_TRIGGERED'; readonly level: number }
+  | { readonly type: 'SKILL_LEARNED'; readonly skillId: string; readonly name: string; readonly level: number; readonly costItemId: string; readonly costCount: number }
   | { readonly type: 'SCIENCE_UNLOCKED'; readonly scienceId: string }
   | { readonly type: 'SCENE_CHANGED'; readonly from: SceneId; readonly to: SceneId; readonly placeId?: string | null }
   | { readonly type: 'RESOURCES_REGENERATED'; readonly daysPassed: number; readonly placesUpdated: number }
   | { readonly type: 'ROBBER_RAIDED'; readonly day: number; readonly stolen: Readonly<Record<string, number>>; readonly clueItemId: string | null; readonly clueCount: number; readonly defenseLevel: number }
   | { readonly type: 'COMBAT_STARTED'; readonly monsterId: string; readonly prefixId: string | null; readonly monsterName: string }
+  | { readonly type: 'COMBAT_MOVED'; readonly actor: 'player' | 'monster'; readonly distance: number }
   | { readonly type: 'COMBAT_HIT'; readonly actor: 'player' | 'monster'; readonly damage: number; readonly remainingHp: number }
+  | { readonly type: 'COMBAT_STATUS_TICK'; readonly target: 'monster'; readonly status: 'poison'; readonly damage: number; readonly remainingHp: number; readonly turnsLeft: number }
+  | { readonly type: 'COMBAT_FLEE_FAILED'; readonly monsterName: string; readonly chaseDamage: number }
   | { readonly type: 'COMBAT_ENDED'; readonly outcome: 'victory' | 'fled' | 'defeat'; readonly loot?: Readonly<Record<string, number>> }
+  | { readonly type: 'BOSS_DEFEATED'; readonly maouLevel: number; readonly monsterName: string }
   | { readonly type: 'PLAYER_DIED'; readonly cause: string; readonly day: number }
-  | { readonly type: 'REINCARNATED'; readonly generation: number }
-  | { readonly type: 'DUNGEON_STEPPED'; readonly action: 'enter' | 'next_room' | 'next_stair' | 'leave'; readonly stair: number; readonly room: number }
+  | { readonly type: 'REINCARNATED'; readonly generation: number; readonly keptItems?: readonly string[]; readonly keptSkills?: readonly string[] }
+  | { readonly type: 'DUNGEON_STEPPED'; readonly action: 'enter' | 'next_room' | 'next_stair' | 'leave' | 'boss'; readonly stair: number; readonly room: number }
   | { readonly type: 'DUNGEON_LOOT_FOUND'; readonly stair: number; readonly loot: Readonly<Record<string, number>> }
-  | { readonly type: 'EVENT_RESOLVED'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[] }
+  | { readonly type: 'EVENT_BLOCKED_DIALOG'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[] }
+  | { readonly type: 'EVENT_RESOLVED'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[]; readonly unlockedPlaces?: readonly string[] }
   | { readonly type: 'ACTION_REJECTED'; readonly commandType: string; readonly reasonCode: string };
 
 export interface CatalogPlaceDef {
@@ -232,6 +296,16 @@ export interface CatalogTradeDef {
   readonly season?: Season;
 }
 
+export interface CatalogSkillDef {
+  readonly name: string;
+  readonly desc?: string;
+  readonly buff?: number;
+  readonly isTalent?: boolean;
+  readonly cost?: number;
+  readonly costInc?: number;
+  readonly one?: boolean;
+}
+
 export interface PassiveBonuses {
   readonly bagCapacity: number;
   readonly bigBoxCapacity: number;
@@ -293,6 +367,13 @@ export interface DomainCatalogView {
     readonly tradeCurrencyItemId?: string | null;
     readonly tradeCouponItemId?: string | null;
     readonly trampEventId?: string | null;
+    readonly academyPlaceId?: string | null;
+    readonly skillCurrencyItemId?: string | null;
+    readonly bossMonsterId?: string | null;
+    readonly reincarnationKeepLimit?: number;
+    readonly factions?: readonly FactionCatalogDef[];
+    readonly thiefConfig?: ThiefCatalogConfig;
+    readonly securityBoxScienceId?: string;
   };
   getItem(id: string): {
     readonly name: string;
@@ -302,6 +383,10 @@ export interface DomainCatalogView {
     readonly damage?: number;
     readonly durable?: number;
     readonly equipType?: string;
+    readonly weaponType?: string;
+    readonly range?: number;
+    readonly bullet?: string;
+    readonly require?: Readonly<Record<string, number>>;
     readonly tempDownMul?: number;
     readonly tempUpMul?: number;
     readonly tempBuff?: number;
@@ -331,12 +416,15 @@ export interface DomainCatalogView {
   getEvent(id: string): {
     readonly name: string;
     readonly desc?: string;
+    readonly place?: string;
     readonly want?: Readonly<Record<string, number>>;
     readonly reward?: Readonly<Record<string, number>>;
     readonly event?: string;
     readonly d_1?: readonly string[];
     readonly d_2?: readonly string[];
   } | undefined;
+  getSkill?(id: string): CatalogSkillDef | undefined;
+  listSkillIds?(): readonly string[];
   getBuildingUpgradeChain?(chainId: string): Readonly<Record<string, CatalogUpgradeDef>> | undefined;
   listBuildingUpgradeChains?(): readonly string[];
   getCrop?(id: string): CatalogCropDef | undefined;
@@ -356,6 +444,9 @@ export interface DomainCatalogView {
     readonly name: string;
     readonly maxHp: number;
     readonly damage: number;
+    readonly range?: number;
+    readonly chaseChance?: number;
+    readonly hpMul?: number;
     readonly reward?: Readonly<Record<string, number>>;
     readonly chanceGet?: Readonly<Record<string, number>>;
   } | undefined;
@@ -418,18 +509,23 @@ export function createInitialWorldState(
     rngState: seed >>> 0,
     generation: options?.generation ?? 0,
     maouLevel: 0,
+    reincarnationHistory: [],
     dead: false,
     deathCause: null,
     time: { day: 1, hour: 6 },
     startSeason,
     season: startSeason,
+    weather: { type: 'clear', label: '晴朗', tempDelta: 0, sanDeltaPerHour: 0, remainingHours: 8 },
+    faction: { choice: null, suppliesClaimed: false },
+    protectedItems: [],
     scene: { current: 'home', placeId: null, activeEventId: null },
     player: {
       vitals: { hp: 100, full: 100, moist: 100, ps: 100, san: 100, temp: 20 },
       equip: { head: null, body: null, hand: loadout.starterHandEquip, foot: null },
       durable: { ...loadout.starterDurable },
       skills: {},
-      cooldowns: { excrete: 0, shower: 0 },
+      cooldowns: { excrete: 0, shower: 0, thief: 0 },
+      quickWeapons: loadout.starterHandEquip ? [loadout.starterHandEquip] : [],
     },
     containers: {
       bag: { items: { ...loadout.starterBagItems }, capacity: loadout.bagCapacity },
@@ -458,6 +554,12 @@ export function createInitialWorldState(
       monsterHp: 0,
       monsterMaxHp: 0,
       monsterDamage: 0,
+      distance: 0,
+      monsterRange: 0,
+      chaseChance: 0,
+      monsterPoisonTurns: 0,
+      monsterPoisonDmg: 0,
+      isBoss: false,
     },
     robber: { active: false, cooldownDays: catalog.balance.ROBBER_DAY ?? 10 },
     events: {},

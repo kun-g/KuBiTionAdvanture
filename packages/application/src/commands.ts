@@ -7,6 +7,7 @@ export type GameCommand =
   | { readonly type: 'CRAFT_ITEM'; readonly station: 'make' | 'alchemy' | 'magic'; readonly recipeId: string; readonly count?: number }
   | { readonly type: 'COOK_RECIPE'; readonly outputItemId: string }
   | { readonly type: 'RESEARCH_SCIENCE'; readonly scienceId: string }
+  | { readonly type: 'LEARN_SKILL'; readonly skillId: string }
   | { readonly type: 'BUILD_OR_UPGRADE'; readonly buildingId: string }
   | { readonly type: 'UPGRADE_BUILDING_CHAIN'; readonly chainId: string; readonly upgradeId: string }
   | { readonly type: 'PLANT_CROP'; readonly cropId: string }
@@ -28,10 +29,14 @@ export type GameCommand =
   | { readonly type: 'SORT_CONTAINER'; readonly boxId: 'bag' | 'bigBox' }
   | { readonly type: 'SLEEP'; readonly hours: number }
   | { readonly type: 'START_COMBAT'; readonly monsterId: string; readonly forcedPrefixId?: string | null }
-  | { readonly type: 'COMBAT_ACTION'; readonly action: 'attack' | 'flee' }
-  | { readonly type: 'DUNGEON_STEP'; readonly action: 'enter' | 'next_room' | 'next_stair' | 'leave' }
+  | { readonly type: 'COMBAT_ACTION'; readonly action: 'attack' | 'flee' | 'use_item'; readonly itemId?: string; readonly weaponId?: string }
+  | { readonly type: 'CHOOSE_FACTION'; readonly factionId: string }
+  | { readonly type: 'SET_QUICK_WEAPONS'; readonly weaponIds: readonly string[] }
+  | { readonly type: 'ATTEMPT_THEFT' }
+  | { readonly type: 'TOGGLE_SECURITY_ITEM'; readonly itemId: string }
+  | { readonly type: 'DUNGEON_STEP'; readonly action: 'enter' | 'next_room' | 'next_stair' | 'leave' | 'boss' }
   | { readonly type: 'RESOLVE_EVENT'; readonly eventId: string }
-  | { readonly type: 'REINCARNATE' };
+  | { readonly type: 'REINCARNATE'; readonly keepItemIds?: readonly string[]; readonly keepSkillIds?: readonly string[] };
 
 export interface CommandResult {
   readonly ok: boolean;
