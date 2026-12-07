@@ -11,7 +11,7 @@ import {
   type WorldState,
 } from '../state/world-state.js';
 import { addItemsToBox, computePassiveBonuses, consumeRequiredItems, hasRequiredItems, getTotalItemCount } from './inventory.js';
-import { advanceTime, clampVital, TRAP_CYCLE_HOURS } from './time.js';
+import { advanceTime, clampVital, getMaxState, TRAP_CYCLE_HOURS } from './time.js';
 
 function getFacilities(state: WorldState) {
   return state.facilities ?? { farm: [], traps: [], alco: [], wellWater: 10 };
@@ -138,15 +138,17 @@ export function harvestCrop(
   const def = catalog.getCrop?.(plot.cropId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_CROP', nextState: state, events: [] };
 
+  const farmMul = 1 + (state.player.skills.farm ?? 0) * (catalog.getSkill?.('farm')?.buff ?? 0.1);
+  const harvestAmount = Math.max(1, Math.round(def.itemAmount * farmMul));
   const nextFarm = fac.farm.filter((p) => p.id !== slotId);
   const base: WorldState = { ...state, facilities: { ...fac, farm: nextFarm } };
-  const added = addItemsToBox(base, 'bag', { [def.itemGet]: def.itemAmount });
+  const added = addItemsToBox(base, 'bag', { [def.itemGet]: harvestAmount });
   return {
     ok: true,
     nextState: added.nextState,
     events: [
       ...added.events,
-      { type: 'FARM_HARVESTED', slotId, cropId: plot.cropId, itemId: def.itemGet, amount: def.itemAmount },
+      { type: 'FARM_HARVESTED', slotId, cropId: plot.cropId, itemId: def.itemGet, amount: harvestAmount },
     ],
   };
 }
@@ -298,15 +300,17 @@ export function harvestBrewing(
   const def = catalog.getAlcoRecipe?.(slot.recipeId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_ALCO_RECIPE', nextState: state, events: [] };
 
+  const alcoMul = 1 + (state.player.skills.alco ?? 0) * (catalog.getSkill?.('alco')?.buff ?? 0.15);
+  const harvestAmount = Math.max(1, Math.round(def.itemAmount * alcoMul));
   const nextAlco = fac.alco.filter((a) => a.id !== slotId);
   const base: WorldState = { ...state, facilities: { ...fac, alco: nextAlco } };
-  const added = addItemsToBox(base, 'bag', { [def.itemGet]: def.itemAmount });
+  const added = addItemsToBox(base, 'bag', { [def.itemGet]: harvestAmount });
   return {
     ok: true,
     nextState: added.nextState,
     events: [
       ...added.events,
-      { type: 'ALCO_HARVESTED', slotId, recipeId: slot.recipeId, itemId: def.itemGet, amount: def.itemAmount },
+      { type: 'ALCO_HARVESTED', slotId, recipeId: slot.recipeId, itemId: def.itemGet, amount: harvestAmount },
     ],
   };
 }
@@ -340,7 +344,7 @@ export function drawWellWater(
     facilities: { ...fac, wellWater: remaining },
     player: {
       ...state.player,
-      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, catalog.balance.MAX_STATE) },
+      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, getMaxState(state, 'ps', catalog)) },
     },
   };
   const added = addItemsToBox(base, 'bag', { [waterItem]: want });
@@ -392,13 +396,12 @@ export function useToilet(
   }
 
   // shower restores sanity & stamina
-  const max = catalog.balance.MAX_STATE;
   const timed = advanceTime(cur, 1, catalog);
   const prev = timed.nextState.player.vitals;
   const nextVitals = {
     ...prev,
-    san: clampVital(prev.san + 25, max),
-    ps: clampVital(prev.ps + 15, max),
+    san: clampVital(prev.san + 25, getMaxState(timed.nextState, 'san', catalog)),
+    ps: clampVital(prev.ps + 15, getMaxState(timed.nextState, 'ps', catalog)),
   };
   return {
     ok: true,
@@ -510,7 +513,7 @@ export function feedTramp(
       ? { ...consumed.nextState.events, [trampEventId]: { experienced: true } }
       : consumed.nextState.events;
 
-  const nextSan = clampVital(consumed.nextState.player.vitals.san + sanGained, catalog.balance.MAX_STATE);
+  const nextSan = clampVital(consumed.nextState.player.vitals.san + sanGained, getMaxState(consumed.nextState, 'san', catalog));
   return {
     ok: true,
     nextState: {
@@ -694,9 +697,8 @@ export function attemptTheft(
   }
 
   const penaltyHp = 15;
-  const max = catalog.balance.MAX_STATE;
-  const nextHp = clampVital(baseWithCd.player.vitals.hp - penaltyHp, max);
-  const nextSan = clampVital(baseWithCd.player.vitals.san - 10, max);
+  const nextHp = clampVital(baseWithCd.player.vitals.hp - penaltyHp, getMaxState(baseWithCd, 'hp', catalog));
+  const nextSan = clampVital(baseWithCd.player.vitals.san - 10, getMaxState(baseWithCd, 'san', catalog));
   const injured: WorldState = {
     ...baseWithCd,
     player: {

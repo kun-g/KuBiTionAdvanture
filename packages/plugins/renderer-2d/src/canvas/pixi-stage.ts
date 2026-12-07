@@ -6,6 +6,7 @@ import { t } from '@kubition/application';
 import type { Application, Container, Graphics, TextStyle } from 'pixi.js';
 import type { DomainEvent, GameCommand, GameViewModel } from '@kubition/application';
 import type { AssetManifestPort } from '../assets/manifest.js';
+import { computeCookerAnchorPoint, resolveCookerVfxProfile, type CookerVfxMode, type CookerVfxProfile } from './cooker-vfx.js';
 
 export type VisualTab = 'camp' | 'map' | 'place' | 'dungeon' | 'battle';
 
@@ -69,6 +70,11 @@ export function createPixiStage(
   const embers: EmberParticle[] = [];
   let firePhase = 0;
   let emberSeed = 13;
+  let activeCookerVfx: CookerVfxProfile = resolveCookerVfxProfile(false, 0);
+  let activeEmberMode: CookerVfxMode | null = null;
+  let cookerAnchorX = CAMP_FIRE_REF_X;
+  let cookerAnchorY = CAMP_FIRE_REF_Y;
+  let cookerAnchorSize = 108;
   let shakeFrames = 0;
   let pixi: typeof import('pixi.js') | null = null;
   let labelStyle: TextStyle | null = null;
@@ -251,31 +257,46 @@ export function createPixiStage(
   }
 
   function resetEmber(e: EmberParticle, initialSpread = false): void {
-    const fire = getFirePos();
-    e.gfx.x = fire.x + (nextEmberRand() - 0.5) * 34;
-    e.gfx.y = fire.y - 4 - (initialSpread ? nextEmberRand() * 70 : nextEmberRand() * 10);
-    e.vx = (nextEmberRand() - 0.5) * 0.35;
-    e.vy = -(0.45 + nextEmberRand() * 0.75);
-    e.maxLife = 55 + Math.floor(nextEmberRand() * 55);
+    const p = activeCookerVfx;
+    const anchor = computeCookerAnchorPoint(cookerAnchorX, cookerAnchorY, cookerAnchorSize, p.emitterRelX, p.emitterRelY);
+    const spreadW = Math.max(8, cookerAnchorSize * p.spreadXRatio);
+    e.gfx.x = anchor.x + (nextEmberRand() - 0.5) * spreadW;
+    e.gfx.y = anchor.y - (initialSpread ? nextEmberRand() * p.initialScatterY : nextEmberRand() * 5);
+    e.gfx.scale.set(1);
+    e.vx = p.vxBase + (nextEmberRand() - 0.5) * p.vxJitter;
+    e.vy = -(p.vyMin + nextEmberRand() * p.vyJitter);
+    e.maxLife = p.lifeMin + Math.floor(nextEmberRand() * p.lifeJitter);
     e.life = initialSpread ? Math.floor(nextEmberRand() * e.maxLife) : e.maxLife;
   }
 
   function syncEmbers(enabled: boolean): void {
     if (!emberLayer || !pixi) return;
+    emberLayer.eventMode = 'none';
     if (!enabled) {
       clearContainer(emberLayer);
       embers.length = 0;
+      activeEmberMode = null;
       emberLayer.x = 0;
       return;
     }
-    if (embers.length === 0) {
-      for (let i = 0; i < 18; i++) {
+    const p = activeCookerVfx;
+    if (embers.length === 0 || activeEmberMode !== p.mode) {
+      clearContainer(emberLayer);
+      embers.length = 0;
+      activeEmberMode = p.mode;
+      for (let i = 0; i < p.particleCount; i++) {
         const gfx = new pixi.Graphics();
-        const r = 1.1 + (i % 3) * 0.65;
-        const col = i % 3 === 0 ? 0xfef08a : i % 3 === 1 ? 0xfb923c : 0xf97316;
-        gfx.circle(0, 0, r).fill({ color: col, alpha: 0.9 });
+        const r = p.radiusMin + (i % 3) * p.radiusStep;
+        const col = p.colors[i % p.colors.length]!;
+        if (p.mode === 'embers') {
+          gfx.circle(0, 0, r).fill({ color: col, alpha: p.peakAlpha });
+        } else {
+          // Soft multi-ring puff for gentle copper-pot steam / chimney smoke
+          gfx.circle(0, 0, r * 1.35).fill({ color: col, alpha: p.peakAlpha * 0.45 });
+          gfx.circle(0, 0, r * 0.85).fill({ color: col, alpha: p.peakAlpha });
+        }
         emberLayer.addChild(gfx);
-        const e: EmberParticle = { gfx, vx: 0, vy: -0.6, life: 40, maxLife: 80 };
+        const e: EmberParticle = { gfx, vx: 0, vy: -0.4, life: 40, maxLife: 80 };
         resetEmber(e, true);
         embers.push(e);
       }
@@ -408,9 +429,28 @@ export function createPixiStage(
     const vpScale = Math.max(0.82, Math.min(1.26, viewH / REF_H));
     const fire = projectPanoramicPoint(CAMP_FIRE_REF_X, CAMP_FIRE_REF_Y, worldW);
 
-    // Seamless feathered radial-gradient firelight + natural ground contact shadow strictly beneath the bonfire/cooker
-    const glow = new pixi.Container();
-    glow.label = 'campfire_glow';
+    // Resolve central cooker tier VFX profile (data-driven by role & upgrade level, zero hardcoded building IDs)
+    const cookerView = vm.camp.find((b) => b.role === 'cooker');
+    const cookerOwned = Boolean(cookerView?.owned);
+    const cookerUpgLevel = cookerView
+      ? (cookerView.upgradeLevel ?? (vm.upgrades.find((u) => u.baseBuildingId === cookerView.buildingId)?.currentLevel ?? 0))
+      : 0;
+    activeCookerVfx = resolveCookerVfxProfile(cookerOwned, cookerUpgLevel);
+
+    // Compute exact central cooker/bonfire anchor coordinates (used for both glow & particles across all resolutions)
+    if (cookerOwned && cookerView && manifest.hasBuildingSlot(cookerView.buildingId)) {
+      const cVis = manifest.resolveBuilding(cookerView.buildingId, 0);
+      const cPos = projectPanoramicPoint(cVis.x, cVis.y, worldW);
+      cookerAnchorX = cPos.x;
+      cookerAnchorY = cPos.y;
+      cookerAnchorSize = 108 * vpScale;
+    } else {
+      cookerAnchorX = fire.x;
+      cookerAnchorY = fire.y - 12 * vpScale;
+      cookerAnchorSize = 104 * vpScale;
+    }
+
+    // Natural ground contact shadow strictly beneath the central bonfire/cooker
     const groundShadowTex = getSoftRadialGlowTexture(
       'camp_ground_shadow',
       'rgba(9, 8, 6, 0.42)',
@@ -424,34 +464,39 @@ export function createPixiStage(
       shSp.y = fire.y + 12 * vpScale;
       shSp.width = 128 * vpScale;
       shSp.height = 46 * vpScale;
-      glow.addChild(shSp);
+      rootLayer.addChild(shSp);
     }
+
+    // Tier-aware feathered radial-gradient firelight (open bonfire vs tight hearth firebox glow)
+    const glowCfg = activeCookerVfx.glow;
+    const glowPos = computeCookerAnchorPoint(cookerAnchorX, cookerAnchorY, cookerAnchorSize, glowCfg.relX, glowCfg.relY);
+    const glow = new pixi.Container();
+    glow.label = 'campfire_glow';
+    glow.eventMode = 'none';
     const fireGlowTex = getSoftRadialGlowTexture(
-      night ? 'camp_fire_glow_night' : 'camp_fire_glow_day',
-      night ? 'rgba(255, 165, 60, 0.28)' : 'rgba(255, 165, 60, 0.22)',
-      night ? 'rgba(245, 130, 40, 0.11)' : 'rgba(245, 130, 40, 0.08)',
+      `camp_fire_glow_${activeCookerVfx.mode}_${night ? 'night' : 'day'}`,
+      night ? glowCfg.nightInner : glowCfg.dayInner,
+      night ? glowCfg.nightMid : glowCfg.dayMid,
       'rgba(234, 88, 12, 0)'
     );
     if (fireGlowTex) {
       const glowSp = new pixi.Sprite(fireGlowTex);
       glowSp.anchor.set(0.5, 0.5);
-      glowSp.x = fire.x;
-      glowSp.y = fire.y + 8 * vpScale;
-      glowSp.width = 216 * vpScale;
-      glowSp.height = 84 * vpScale;
+      glowSp.x = glowPos.x;
+      glowSp.y = glowPos.y;
+      glowSp.width = cookerAnchorSize * glowCfg.widthRatio;
+      glowSp.height = cookerAnchorSize * glowCfg.heightRatio;
       glow.addChild(glowSp);
     }
-    rootLayer.addChild(glow);
+    if (activeCookerVfx.renderLayer === 'behind') {
+      rootLayer.addChild(glow);
+    }
 
-    // Mount embers layer inside rootLayer BEFORE building sprites so sparks rise behind the cauldron/bonfire
-    if (emberLayer) {
+    // For open fire / Lv.0, mount embers behind the cauldron/bonfire
+    if (emberLayer && activeCookerVfx.renderLayer === 'behind') {
       emberLayer.x = 0;
       rootLayer.addChild(emberLayer);
     }
-
-    // When cooker is NOT built yet, render standalone central stone bonfire (replaced entirely once cooker is built)
-    const cookerView = vm.camp.find((b) => b.role === 'cooker');
-    const cookerOwned = Boolean(cookerView?.owned);
     if (!cookerOwned) {
       const bonfireTex = getCachedTexture(manifest.scenes.campBonfire);
       if (bonfireTex) {
@@ -712,6 +757,15 @@ export function createPixiStage(
       });
       rootLayer?.addChild(node);
     });
+
+    // For Lv.1+ enclosed hearths & chimney stoves, mount hearth-only glow and pot steam / chimney smoke above the sprite
+    if (activeCookerVfx.renderLayer === 'front') {
+      rootLayer.addChild(glow);
+      if (emberLayer) {
+        emberLayer.x = 0;
+        rootLayer.addChild(emberLayer);
+      }
+    }
 
     rootLayer.x = -Math.round(campScrollX);
   }
@@ -1012,7 +1066,7 @@ export function createPixiStage(
     const cardTop = Math.round(cy - 118);
 
     const pHpInt = Math.round(vm.player.vitals.hp);
-    const pMaxInt = Math.round(vm.player.maxVital);
+    const pMaxInt = Math.round(vm.player.maxVitals.hp);
     const pPct = Math.max(0, Math.min(1, pHpInt / Math.max(1, pMaxInt)));
     const pCard = new pixi.Graphics();
     pCard.roundRect(pCenterX - 95, cardTop, 190, 236, 14).fill({ color: 0x1c1917, alpha: 0.92 }).stroke({ color: 0x2dd4bf, width: 2 });
@@ -1168,7 +1222,7 @@ export function createPixiStage(
     clearContainer(nightOverlayLayer);
     if (!vm.clock.isNight || vm.scene.current === 'home') return;
 
-    const sanRatio = Math.max(0, Math.min(1, vm.player.vitals.san / Math.max(1, vm.player.maxVital)));
+    const sanRatio = Math.max(0, Math.min(1, vm.player.vitals.san / Math.max(1, vm.player.maxVitals.san)));
     const veilAlpha = Math.round((0.26 + (1 - sanRatio) * 0.34) * 100) / 100;
 
     const veil = new pixi.Graphics();
@@ -1240,20 +1294,6 @@ export function createPixiStage(
     async mount(hostEl: HTMLElement): Promise<void> {
       try {
         pixi = await import('pixi.js');
-        const allUrls = manifest.listReferencedSpriteUrls();
-        const isPriorityCampUrl = (u: string) => u.includes('camp_') || u.includes('building_');
-        const priorityUrls = allUrls.filter(isPriorityCampUrl);
-        const secondaryUrls = allUrls.filter((u) => !isPriorityCampUrl(u));
-        const loadOne = async (url: string) => {
-          const existing = textureCache.get(url);
-          if (existing && !existing.destroyed) return;
-          const tex = await pixi!.Assets.load<import('pixi.js').Texture>(url);
-          if (tex && !tex.destroyed) textureCache.set(url, tex);
-        };
-        await Promise.allSettled(priorityUrls.map(loadOne));
-        void Promise.allSettled(secondaryUrls.map(loadOne)).then(() => {
-          if (mounted) redraw();
-        });
         labelStyle = new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12, fill: 0xf2ede4, fontWeight: '600' });
         viewW = Math.max(320, Math.round(hostEl.clientWidth || REF_W));
         viewH = Math.max(240, Math.round(hostEl.clientHeight || REF_H));
@@ -1281,6 +1321,21 @@ export function createPixiStage(
         campNavLayer = new pixi.Container();
         fxLayer = new pixi.Container();
         nextApp.stage.addChild(rootLayer, particleLayer, nightOverlayLayer, campNavLayer, fxLayer);
+
+        // Immediate subtle dark loading indicator before first scene textures finish
+        const loadingText = new pixi.Text({
+          text: '正在加载场景…',
+          style: new pixi.TextStyle({
+            fontFamily: 'Inter, system-ui, sans-serif',
+            fontSize: 13,
+            fill: 0xa89f91,
+            fontWeight: '500',
+          }),
+        });
+        loadingText.anchor.set(0.5);
+        loadingText.x = viewW / 2;
+        loadingText.y = viewH / 2;
+        rootLayer.addChild(loadingText);
 
         // Bind drag-to-pan and touchpad/wheel horizontal scrolling for panoramic camp
         const onPointerDown = (e: PointerEvent) => {
@@ -1346,7 +1401,8 @@ export function createPixiStage(
           firePhase += 0.06;
           const glow = rootLayer?.getChildByLabel('campfire_glow');
           if (glow) {
-            glow.alpha = 0.80 + Math.sin(firePhase) * 0.14 + Math.sin(firePhase * 2.3) * 0.06;
+            const gCfg = activeCookerVfx.glow;
+            glow.alpha = gCfg.baseAlpha + Math.sin(firePhase) * gCfg.pulseAmp + Math.sin(firePhase * 2.3) * (gCfg.pulseAmp * 0.42);
           }
           if (rootLayer) {
             const beaconPulse = 0.58 + Math.sin(firePhase * 0.85) * 0.38;
@@ -1383,12 +1439,18 @@ export function createPixiStage(
             shakeFrames -= 1;
           }
 
+          const vfx = activeCookerVfx;
           for (const e of embers) {
-            e.gfx.x += e.vx + Math.sin(firePhase + e.maxLife) * 0.15;
+            e.gfx.x += e.vx + Math.sin(firePhase * 0.7 + e.maxLife) * vfx.swayAmp;
             e.gfx.y += e.vy;
             e.life -= 1;
-            const ratio = e.life / e.maxLife;
-            e.gfx.alpha = ratio > 0.8 ? (1 - ratio) * 4 : Math.max(0, ratio);
+            const ratio = Math.max(0, e.life / e.maxLife);
+            const age = 1 - ratio;
+            const fadeEnvelope = age < 0.2 ? age / 0.2 : ratio / 0.8;
+            e.gfx.alpha = Math.max(0, Math.min(1, fadeEnvelope));
+            if (vfx.scaleGrowth > 0) {
+              e.gfx.scale.set(1 + age * vfx.scaleGrowth);
+            }
             if (e.life <= 0) resetEmber(e, false);
           }
 
@@ -1404,7 +1466,55 @@ export function createPixiStage(
 
         app = nextApp;
         mounted = true;
-        redraw();
+
+        // Staged fast boot: load ONLY current scene essentials first, then silently preload remaining textures in chunks of 4
+        const loadOne = async (url: string) => {
+          const existing = textureCache.get(url);
+          if (existing && !existing.destroyed) return;
+          const tex = await pixi!.Assets.load<import('pixi.js').Texture>(url);
+          if (tex && !tex.destroyed) textureCache.set(url, tex);
+        };
+
+        const allUrls = manifest.listReferencedSpriteUrls();
+        const criticalSet = new Set<string>();
+        const vmSnap = currentVm;
+        if (vmSnap?.scene.current === 'place' && vmSnap.scene.placeId) {
+          const placeUrl = manifest.resolvePlaceBackdrop(vmSnap.scene.placeId);
+          if (placeUrl) criticalSet.add(placeUrl);
+        } else {
+          if (manifest.scenes.campBackdrop) criticalSet.add(manifest.scenes.campBackdrop);
+          if (manifest.scenes.campBonfire) criticalSet.add(manifest.scenes.campBonfire);
+          if (vmSnap) {
+            for (const b of vmSnap.camp) {
+              if (!b.owned) continue;
+              const u = manifest.resolveBuildingSprite(b.buildingId, b.upgradeLevel);
+              if (u) criticalSet.add(u);
+            }
+          }
+        }
+        const criticalUrls = [...criticalSet];
+        const backgroundUrls = allUrls.filter((u) => !criticalSet.has(u));
+
+        // Render immediately if we already have cached textures or after critical set resolves
+        if (criticalUrls.length > 0) {
+          void Promise.allSettled(criticalUrls.map(loadOne)).then(() => {
+            if (mounted) redraw();
+          });
+        } else {
+          redraw();
+        }
+
+        // Background batch preloader (concurrency = 4)
+        const preloadBackground = async () => {
+          const BATCH_SIZE = 4;
+          for (let i = 0; i < backgroundUrls.length; i += BATCH_SIZE) {
+            if (!mounted) return;
+            const batch = backgroundUrls.slice(i, i + BATCH_SIZE);
+            await Promise.allSettled(batch.map(loadOne));
+            if (mounted) redraw();
+          }
+        };
+        void preloadBackground();
       } catch {
         mounted = false;
       }

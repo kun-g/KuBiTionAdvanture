@@ -2,7 +2,7 @@ import type { RandomPort } from '../prng.js';
 import type { CombatPreview, CombatWeaponPreview, DomainCatalogView, DomainEvent, ReincarnationRecord, WorldState } from '../state/world-state.js';
 import { createInitialWorldState } from '../state/world-state.js';
 import { addItemsToBox, consumeItemDurability, consumeRequiredItems, getTotalItemCount, useConsumableItem } from './inventory.js';
-import { advanceTime, clampVital } from './time.js';
+import { advanceTime, clampVital, getMaxState } from './time.js';
 
 export function startCombat(
   state: WorldState,
@@ -124,12 +124,15 @@ function finalizeVictory(
   }
 
   let nextVitals = postLootState.player.vitals;
-  const max = catalog.balance.MAX_STATE;
+  const maxHp = getMaxState(cur, 'hp', catalog);
+  const maxSan = getMaxState(cur, 'san', catalog);
   if (cur.player.skills.blood) {
-    nextVitals = { ...nextVitals, hp: clampVital(nextVitals.hp + max * 0.2, max) };
+    const bloodBuff = catalog.getSkill?.('blood')?.buff ?? 0.2;
+    nextVitals = { ...nextVitals, hp: clampVital(nextVitals.hp + maxHp * bloodBuff, maxHp) };
   }
   if (cur.player.skills.absorb) {
-    nextVitals = { ...nextVitals, san: clampVital(nextVitals.san + max * 0.2, max) };
+    const absorbBuff = catalog.getSkill?.('absorb')?.buff ?? 0.2;
+    nextVitals = { ...nextVitals, san: clampVital(nextVitals.san + maxSan * absorbBuff, maxSan) };
   }
 
   const bossVictory = Boolean(cur.battle.isBoss);
@@ -198,7 +201,8 @@ export function resolveCombatAction(
   }
 
   const defLvl = state.player.skills.def ?? 0;
-  const dmgTakenMul = Math.pow(0.9, defLvl);
+  const defBuff = catalog.getSkill?.('def')?.buff ?? 0.9;
+  const dmgTakenMul = Math.pow(defBuff, defLvl);
 
   if (action === 'flee') {
     const chase = state.battle.chaseChance ?? 0;
@@ -206,7 +210,7 @@ export function resolveCombatAction(
     const fleeBlocked = chase > 0 && rng.next() < Math.min(fleeChaseCap, chase);
     if (fleeBlocked) {
       const chaseDmg = Math.max(1, Math.round(state.battle.monsterDamage * dmgTakenMul));
-      const nextHp = clampVital(state.player.vitals.hp - chaseDmg, catalog.balance.MAX_STATE);
+      const nextHp = clampVital(state.player.vitals.hp - chaseDmg, getMaxState(state, 'hp', catalog));
       const dead = nextHp <= 0;
       const failEvents: DomainEvent[] = [
         { type: 'COMBAT_FLEE_FAILED', monsterName: state.battle.monsterName ?? state.battle.monsterId, chaseDamage: chaseDmg },
@@ -348,7 +352,7 @@ export function resolveCombatAction(
         ...cur,
         player: {
           ...cur.player,
-          vitals: { ...cur.player.vitals, san: clampVital(cur.player.vitals.san - sanCost, catalog.balance.MAX_STATE) },
+          vitals: { ...cur.player.vitals, san: clampVital(cur.player.vitals.san - sanCost, getMaxState(cur, 'san', catalog)) },
         },
       };
     }
@@ -414,7 +418,7 @@ export function resolveCombatAction(
   }
 
   const mstDmg = Math.max(1, Math.round(cur.battle.monsterDamage * dmgTakenMul));
-  const nextPlayerHp = clampVital(cur.player.vitals.hp - mstDmg, catalog.balance.MAX_STATE);
+  const nextPlayerHp = clampVital(cur.player.vitals.hp - mstDmg, getMaxState(cur, 'hp', catalog));
   events.push({ type: 'COMBAT_HIT', actor: 'monster', damage: mstDmg, remainingHp: nextPlayerHp });
 
   for (const armorSlot of ['head', 'body', 'foot'] as const) {
@@ -529,7 +533,7 @@ export function computeSingleWeaponDamage(
   if (wType === 'magic' && weaponDef?.require?.san && state.player.vitals.san < weaponDef.require.san) {
     return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '精神不足' };
   }
-  const maxHp = catalog.balance.MAX_STATE;
+  const maxHp = getMaxState(state, 'hp', catalog);
   const generation = state.generation ?? 0;
   let equipBuff = 0;
   for (const eqId of Object.values(state.player.equip)) {

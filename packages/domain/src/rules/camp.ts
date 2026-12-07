@@ -7,7 +7,7 @@ import {
 } from '../state/world-state.js';
 import { startCombat } from './combat.js';
 import { addItemsToBox, computePassiveBonuses, consumeItemDurability, consumeRequiredItems, getTotalItemCount } from './inventory.js';
-import { advanceTime, clampVital } from './time.js';
+import { advanceTime, clampVital, getMaxState } from './time.js';
 
 export function collectResource(
   state: WorldState,
@@ -54,16 +54,17 @@ export function collectResource(
     }
   }
 
+  const greedyMul = 1 + (state.player.skills.greedy ?? 0) * (catalog.getSkill?.('greedy')?.buff ?? 1);
   const gained: Record<string, number> = {};
   for (const [itemId, amt] of Object.entries(resDef.things)) {
-    gained[itemId] = amt * count;
+    gained[itemId] = Math.max(1, Math.round(amt * count * greedyMul));
   }
 
   let cur: WorldState = {
     ...state,
     player: {
       ...state.player,
-      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, catalog.balance.MAX_STATE) },
+      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, getMaxState(state, 'ps', catalog)) },
     },
     places: {
       ...state.places,
@@ -349,7 +350,6 @@ export function sleepAtCamp(
     fuelEvents.push(...consumed.events);
   }
 
-  const max = catalog.balance.MAX_STATE;
   const timed = advanceTime(cur, h, catalog);
   if (timed.nextState.dead) {
     return { ok: true, nextState: timed.nextState, events: [...fuelEvents, ...timed.events] };
@@ -358,9 +358,9 @@ export function sleepAtCamp(
   const tempGain = preview.isWinter && preview.hasHeatedBed ? 10 : 0;
   const nextVitals = {
     ...prev,
-    ps: clampVital(prev.ps + preview.ps, max),
-    hp: clampVital(prev.hp + preview.hp, max),
-    san: clampVital(prev.san + preview.san, max),
+    ps: clampVital(prev.ps + preview.ps, getMaxState(timed.nextState, 'ps', catalog)),
+    hp: clampVital(prev.hp + preview.hp, getMaxState(timed.nextState, 'hp', catalog)),
+    san: clampVital(prev.san + preview.san, getMaxState(timed.nextState, 'san', catalog)),
     temp: tempGain > 0 ? Math.min(40, prev.temp + tempGain) : prev.temp,
   };
   return {
@@ -420,7 +420,8 @@ export function scavengeAtPlace(
         break;
       }
     }
-    const qty = 1 + (rng.next() < 0.45 ? 1 : 0);
+    const greedyMul = 1 + (state.player.skills.greedy ?? 0) * (catalog.getSkill?.('greedy')?.buff ?? 1);
+    const qty = Math.max(1, Math.round((1 + (rng.next() < 0.45 ? 1 : 0)) * greedyMul));
     gained[chosenId] = (gained[chosenId] ?? 0) + qty;
   }
 
@@ -435,7 +436,7 @@ export function scavengeAtPlace(
     groundLoot: nextGroundLoot,
     player: {
       ...state.player,
-      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, catalog.balance.MAX_STATE) },
+      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, getMaxState(state, 'ps', catalog)) },
     },
   };
   const timeSpent = Math.max(0.5, Math.round(1.5 * passives.collectCostMul * 100) / 100);
@@ -491,7 +492,7 @@ export function huntAtPlace(
     rngState: rng.getState(),
     player: {
       ...state.player,
-      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, catalog.balance.MAX_STATE) },
+      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, getMaxState(state, 'ps', catalog)) },
     },
   };
   const timed = advanceTime(cur, 0.5, catalog);

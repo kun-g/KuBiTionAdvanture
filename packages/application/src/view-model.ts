@@ -2,6 +2,7 @@ import { t, getResourceTierLabel } from './i18n.js';
 import {
   computeBodyTemperature,
   computeEnvTemperature,
+  getMaxState,
   computePassiveBonuses,
   computeTradeMaxStock,
   TRAP_CYCLE_HOURS,
@@ -218,6 +219,13 @@ export interface GameViewModel {
   readonly player: {
     readonly vitals: PlayerVitals;
     readonly maxVital: number;
+    readonly maxVitals: {
+      readonly hp: number;
+      readonly full: number;
+      readonly moist: number;
+      readonly ps: number;
+      readonly san: number;
+    };
     readonly equip: Readonly<Record<EquipSlot, string | null>>;
     readonly durable: Readonly<Record<string, number>>;
   };
@@ -1538,7 +1546,19 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     deathCause: state.deathCause,
     generation: state.generation,
     clock: { day: state.time.day, hour: state.time.hour, season: state.season, isNight: night, envTemp, bodyTemp, tempStatus, weather, timeOfDayLabel },
-    player: { vitals: { ...state.player.vitals, hp: Math.round(state.player.vitals.hp) }, maxVital: catalog.balance.MAX_STATE, equip: state.player.equip, durable: state.player.durable },
+    player: {
+      vitals: { ...state.player.vitals, hp: Math.round(state.player.vitals.hp) },
+      maxVital: getMaxState(state, 'hp', catalog),
+      maxVitals: {
+        hp: getMaxState(state, 'hp', catalog),
+        full: getMaxState(state, 'full', catalog),
+        moist: getMaxState(state, 'moist', catalog),
+        ps: getMaxState(state, 'ps', catalog),
+        san: getMaxState(state, 'san', catalog),
+      },
+      equip: state.player.equip,
+      durable: state.player.durable,
+    },
     scene: { current: state.scene.current, placeId: state.scene.placeId, placeName, returnHomeHours },
     camp,
     upgrades,

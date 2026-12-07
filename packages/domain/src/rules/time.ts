@@ -152,6 +152,25 @@ export function describeBodyTemperature(bodyTemp: number): TempStatus {
   return { id: 'veryCold', label: '极寒', desc: '迅速流失体力值，之后便会侵蚀生命。' };
 }
 
+export type VitalAttr = 'hp' | 'full' | 'moist' | 'ps' | 'san';
+
+export function getMaxState(
+  state: WorldState,
+  attr: VitalAttr,
+  catalog: DomainCatalogView
+): number {
+  const baseMax = catalog.balance.MAX_STATE;
+  const skills = state.player.skills;
+  if (attr === 'ps' || attr === 'san') {
+    const lvl = skills.durable ?? 0;
+    const buff = catalog.getSkill?.('durable')?.buff ?? 1;
+    return Math.round(baseMax * (1 + lvl * buff) * 100) / 100;
+  }
+  const lvl = skills.physique ?? 0;
+  const buff = catalog.getSkill?.('physique')?.buff ?? 1;
+  return Math.round(baseMax * (1 + lvl * buff) * 100) / 100;
+}
+
 export function clampVital(value: number, max: number): number {
   return Math.max(0, Math.min(max, Math.round(value * 100) / 100));
 }
@@ -218,16 +237,18 @@ function advanceFacilitiesAndTrades(
 } {
   const passives = computePassiveBonuses(state, catalog);
   const fac = state.facilities ?? { farm: [], traps: [], alco: [], wellWater: 10 };
+  const manageMul = 1 + (state.player.skills.manage ?? 0) * (catalog.getSkill?.('manage')?.buff ?? 1);
+  const prodHours = hours * manageMul;
 
   const farm = fac.farm.map((p) => {
     if (p.ready || season === 'winter') return p;
-    const elapsedHours = Math.round((p.elapsedHours + hours) * 100) / 100;
+    const elapsedHours = Math.round((p.elapsedHours + prodHours) * 100) / 100;
     return { ...p, elapsedHours, ready: elapsedHours >= p.timeMax };
   });
 
   const alco = fac.alco.map((a) => {
     if (a.ready || season === 'winter') return a;
-    const elapsedHours = Math.round((a.elapsedHours + hours) * 100) / 100;
+    const elapsedHours = Math.round((a.elapsedHours + prodHours) * 100) / 100;
     return { ...a, elapsedHours, ready: elapsedHours >= a.timeMax };
   });
 
@@ -237,12 +258,12 @@ function advanceFacilitiesAndTrades(
     const baseChance = def?.chance ?? catalog.balance.DEFAULT_TRAP_CHANCE ?? 0.2;
     if (baseChance <= 0) {
       // Sentry / anti-robber trap: stays armed in sentry mode, never triggers a hunting catch
-      const elapsedHours = Math.round((t.elapsedHours + hours) * 100) / 100;
+      const elapsedHours = Math.round((t.elapsedHours + prodHours) * 100) / 100;
       return { ...t, elapsedHours, triggered: false };
     }
     const effChance = Math.min(1, Math.max(0.05, baseChance + passives.trapChanceBonus));
     const maxCycles = Math.max(1, Math.ceil(1 / effChance));
-    let elapsed = Math.round((t.elapsedHours + hours) * 100) / 100;
+    let elapsed = Math.round((t.elapsedHours + prodHours) * 100) / 100;
     let cycleCount = t.cycleCount ?? 0;
     while (elapsed >= TRAP_CYCLE_HOURS) {
       elapsed = Math.round((elapsed - TRAP_CYCLE_HOURS) * 100) / 100;
@@ -257,7 +278,7 @@ function advanceFacilitiesAndTrades(
 
   const wellCap = 10 + passives.wellBonus * 5;
   const wellRate = 0.5 + passives.wellBonus * 0.25;
-  const wellWater = Math.min(wellCap, Math.round((fac.wellWater + hours * wellRate) * 100) / 100);
+  const wellWater = Math.min(wellCap, Math.round((fac.wellWater + prodHours * wellRate) * 100) / 100);
 
   const cooldowns: Record<string, number> = {};
   for (const [k, v] of Object.entries(state.player.cooldowns)) {
@@ -416,7 +437,12 @@ export function advanceTime(
     }
   }
 
-  const max = catalog.balance.MAX_STATE;
+  const baseMax = catalog.balance.MAX_STATE;
+  const maxHp = getMaxState(state, 'hp', catalog);
+  const maxFull = getMaxState(state, 'full', catalog);
+  const maxMoist = getMaxState(state, 'moist', catalog);
+  const maxPs = getMaxState(state, 'ps', catalog);
+  const maxSan = getMaxState(state, 'san', catalog);
   let nextHp = state.player.vitals.hp;
   let nextFull = state.player.vitals.full;
   let nextMoist = state.player.vitals.moist;
@@ -438,11 +464,11 @@ export function advanceTime(
     if (def.rec) {
       for (const [attr, perHour] of Object.entries(def.rec)) {
         const delta = hours * perHour;
-        if (attr === 'hp') nextHp = Math.min(max, nextHp + delta);
-        else if (attr === 'full') nextFull = Math.min(max, nextFull + delta);
-        else if (attr === 'moist') nextMoist = Math.min(max, nextMoist + delta);
-        else if (attr === 'ps') nextPs = Math.min(max, nextPs + delta);
-        else if (attr === 'san') nextSan = Math.min(max, nextSan + delta);
+        if (attr === 'hp') nextHp = Math.min(maxHp, nextHp + delta);
+        else if (attr === 'full') nextFull = Math.min(maxFull, nextFull + delta);
+        else if (attr === 'moist') nextMoist = Math.min(maxMoist, nextMoist + delta);
+        else if (attr === 'ps') nextPs = Math.min(maxPs, nextPs + delta);
+        else if (attr === 'san') nextSan = Math.min(maxSan, nextSan + delta);
       }
     }
   }
@@ -488,36 +514,35 @@ export function advanceTime(
 
   // 5. Holistic state average dynamic sanity adjustment (legacy/src/main.js:6125-6139)
   const stateCurrentSum =
-    nextHp +
-    nextFull +
-    nextMoist +
-    nextPs +
-    nextSan +
-    (max - 2 * Math.abs(bodyTemp));
-  const stateSum = max * 6;
-  const totalState = stateCurrentSum / stateSum;
-  nextSan += ((totalState - 0.7) * max) / catalog.balance.MAX_STATE;
+    nextHp / maxHp +
+    nextFull / maxFull +
+    nextMoist / maxMoist +
+    nextPs / maxPs +
+    nextSan / maxSan +
+    (baseMax - 2 * Math.abs(bodyTemp)) / baseMax;
+  const totalState = stateCurrentSum / 6;
+  nextSan += (totalState - 0.7) * (maxSan / baseMax);
 
-  nextFull = clampVital(nextFull, max);
-  nextMoist = clampVital(nextMoist, max);
-  nextPs = clampVital(nextPs, max);
-  nextSan = clampVital(nextSan, max);
-  nextHp = clampVital(nextHp, max);
+  nextFull = clampVital(nextFull, maxFull);
+  nextMoist = clampVital(nextMoist, maxMoist);
+  nextPs = clampVital(nextPs, maxPs);
+  nextSan = clampVital(nextSan, maxSan);
+  nextHp = clampVital(nextHp, maxHp);
 
   let deathCause: string | null = null;
   if (nextHp <= 0 && frozeOverflow) {
     deathCause = 'frozen';
   }
   if (nextFull <= 0) {
-    nextHp = clampVital(nextHp - hours * 6, max);
+    nextHp = clampVital(nextHp - hours * 6, maxHp);
     if (nextHp <= 0 && !deathCause) deathCause = 'starvation';
   }
   if (nextMoist <= 0) {
-    nextHp = clampVital(nextHp - hours * 8, max);
+    nextHp = clampVital(nextHp - hours * 8, maxHp);
     if (nextHp <= 0 && !deathCause) deathCause = 'dehydration';
   }
   if (nextSan <= 0) {
-    nextHp = clampVital(nextHp - hours * 4, max);
+    nextHp = clampVital(nextHp - hours * 4, maxHp);
     if (nextHp <= 0 && !deathCause) deathCause = 'insanity';
   }
 
