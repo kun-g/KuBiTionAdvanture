@@ -74,16 +74,18 @@ fs.writeFileSync(
   'utf8'
 );
 
-// Verify staged Pages bundle integrity
+// Verify staged Pages bundle integrity (including every sprite declared in classic-manifest.ts)
+const manifestSrc = fs.readFileSync(path.join(WEB_DIR, 'src', 'assets', 'classic-manifest.ts'), 'utf8');
+const manifestSprites = [
+  ...new Set([...manifestSrc.matchAll(/['"](\/assets\/sprites\/[^'"]+)['"]/g)].map((m) => m[1].replace(/^\//, ''))),
+];
+
 const requiredFiles = [
   'index.html',
   '.nojekyll',
   'version.json',
   'legacy/index.html',
-  'assets/sprites/camp_backdrop.jpg',
-  'assets/sprites/building_makeTable.jpg',
-  'assets/sprites/monster_robber_1.jpg',
-  'assets/sprites/dungeon_corridor.jpg',
+  ...manifestSprites,
 ];
 
 const missing = requiredFiles.filter((rel) => !fs.existsSync(path.join(OUT_DIR, rel)));
