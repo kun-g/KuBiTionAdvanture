@@ -274,6 +274,7 @@ export type DomainEvent =
 export interface CatalogPlaceDef {
   readonly name: string;
   readonly timeNeed?: number;
+  readonly temp?: number;
   readonly requireEvent?: string;
   readonly science?: string;
   readonly season?: Season;
@@ -443,6 +444,16 @@ export interface DomainCatalogView {
     readonly tempDownMul?: number;
     readonly tempUpMul?: number;
     readonly tempBuff?: number;
+    readonly rec?: Readonly<Record<string, number>>;
+    readonly meleeMul?: number;
+    readonly shootMul?: number;
+    readonly magicMul?: number;
+    readonly hpTo_melee?: number;
+    readonly hpTo_shoot?: number;
+    readonly hpTo_magic?: number;
+    readonly reiToAtk?: number;
+    readonly reiToDmg?: number;
+    readonly curse?: number;
     readonly travelTimeMul?: number;
     readonly value?: number;
     readonly effect?: Readonly<Record<string, number>>;
@@ -583,7 +594,7 @@ export function createInitialWorldState(
     protectedItems: [],
     scene: { current: 'home', placeId: null, activeEventId: null },
     player: {
-      vitals: { hp: 100, full: 100, moist: 100, ps: 100, san: 100, temp: 20 },
+      vitals: { hp: 100, full: 100, moist: 100, ps: 100, san: 100, temp: 0 },
       equip: { head: null, body: null, hand: loadout.starterHandEquip, foot: null },
       durable: { ...loadout.starterDurable },
       skills: {},

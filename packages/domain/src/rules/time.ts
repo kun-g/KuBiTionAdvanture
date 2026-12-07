@@ -46,7 +46,28 @@ export function computeTravelTime(state: WorldState, baseHours: number, catalog:
 }
 
 export function isNightHour(hour: number, catalog: DomainCatalogView): boolean {
-  return hour >= catalog.balance.NIGHT_BEGIN || hour < catalog.balance.NIGHT_END;
+  const h = ((hour % 24) + 24) % 24;
+  return h >= catalog.balance.NIGHT_BEGIN || h < catalog.balance.NIGHT_END;
+}
+
+export function getTimeInNight(from: number, to: number, catalog: DomainCatalogView): number {
+  if (to <= from) return 0;
+  const nightBegin = catalog.balance.NIGHT_BEGIN;
+  const nightEnd = catalog.balance.NIGHT_END;
+  let total = 0;
+  let cursor = from;
+  while (cursor < to - 1e-9) {
+    const dayStart = Math.floor(cursor / 24) * 24;
+    const dayEnd = dayStart + 24;
+    const segEnd = Math.min(to, dayEnd);
+    const localStart = cursor - dayStart;
+    const localEnd = segEnd - dayStart;
+    const earlyOverlap = Math.max(0, Math.min(localEnd, nightEnd) - Math.max(localStart, 0));
+    const lateOverlap = Math.max(0, Math.min(localEnd, 24) - Math.max(localStart, nightBegin));
+    total += earlyOverlap + lateOverlap;
+    cursor = segEnd;
+  }
+  return Math.round(total * 100) / 100;
 }
 
 export function computeSeason(day: number, startSeason: 'spring' | 'autumn', seasonCircle: number): Season {
@@ -82,10 +103,10 @@ export function rollNextWeather(seed: number, day: number, hour: number, season:
 
 export function computeEnvTemperature(season: Season, night: boolean, weatherTempDelta = 0): number {
   const base: Record<Season, [number, number]> = {
-    spring: [18, 10],
-    summer: [30, 22],
-    autumn: [14, 6],
-    winter: [-4, -14],
+    spring: [0, -8],
+    summer: [24, 14],
+    autumn: [-4, -12],
+    winter: [-24, -34],
   };
   return (night ? base[season][1] : base[season][0]) + weatherTempDelta;
 }
@@ -122,12 +143,12 @@ export function computeBodyTemperature(state: WorldState, catalog: DomainCatalog
 }
 
 export function describeBodyTemperature(bodyTemp: number): TempStatus {
-  if (bodyTemp >= 36) return { id: 'veryHot', label: '酷暑', desc: '迅速地流失大量水分。' };
-  if (bodyTemp >= 29) return { id: 'hot', label: '炎热', desc: '轻易地流失水分。' };
-  if (bodyTemp >= 24) return { id: 'warm', label: '温暖', desc: '开始感觉到温热了。' };
-  if (bodyTemp >= 12) return { id: 'nice', label: '舒适', desc: '这是最为舒适的温度。' };
-  if (bodyTemp >= 4) return { id: 'cool', label: '微凉', desc: '开始感觉到凉意了。' };
-  if (bodyTemp >= -4) return { id: 'cold', label: '寒冷', desc: '开始流失体力值，之后便会侵蚀生命。' };
+  if (bodyTemp > 30) return { id: 'veryHot', label: '酷暑', desc: '迅速地流失大量水分。' };
+  if (bodyTemp > 20) return { id: 'hot', label: '炎热', desc: '轻易地流失水分。' };
+  if (bodyTemp > 10) return { id: 'warm', label: '温暖', desc: '开始感觉到温热了。' };
+  if (bodyTemp >= -10) return { id: 'nice', label: '舒适', desc: '这是最为舒适的温度。' };
+  if (bodyTemp >= -20) return { id: 'cool', label: '微凉', desc: '开始感觉到凉意了。' };
+  if (bodyTemp >= -30) return { id: 'cold', label: '寒冷', desc: '开始流失体力值，之后便会侵蚀生命。' };
   return { id: 'veryCold', label: '极寒', desc: '迅速流失体力值，之后便会侵蚀生命。' };
 }
 
@@ -325,12 +346,15 @@ function resolveDailyRobberCheck(
 export function advanceTime(
   state: WorldState,
   hours: number,
-  catalog: DomainCatalogView
+  catalog: DomainCatalogView,
+  options?: { readonly tempOverride?: number }
 ): { readonly nextState: WorldState; readonly events: DomainEvent[] } {
   if (hours <= 0) return { nextState: state, events: [] };
 
   const events: DomainEvent[] = [];
-  const totalHours = state.time.hour + hours;
+  const startHour = state.time.hour;
+  const totalHours = startHour + hours;
+  const timeInNight = getTimeInNight(startHour, totalHours, catalog);
   const addedDays = Math.floor(totalHours / 24);
   const nextDay = state.time.day + addedDays;
   const nextHour = Math.round((totalHours % 24) * 100) / 100;
@@ -366,35 +390,97 @@ export function advanceTime(
     }
   }
 
-  const envTemp = computeEnvTemperature(nextSeason, night, nextWeather.tempDelta);
-  const bodyTemp = computeBodyTemperature(
-    { ...state, time: { day: nextDay, hour: nextHour }, season: nextSeason, weather: nextWeather },
-    catalog,
-    envTemp
-  );
-  const tempStatus = describeBodyTemperature(bodyTemp);
-
   const max = catalog.balance.MAX_STATE;
-  const fullLoss = hours * catalog.balance.FULL_DESC_PER_HOUR;
-  const heatMoistExtra = tempStatus.id === 'veryHot' ? hours * 3 : tempStatus.id === 'hot' ? hours * 1.5 : 0;
-  const moistLoss = hours * catalog.balance.MOIST_DESC_PER_HOUR + heatMoistExtra;
-  const weatherSanExtra = state.scene.current !== 'home' ? hours * nextWeather.sanDeltaPerHour : 0;
-  const sanLoss = (night && state.scene.current !== 'home' ? hours * catalog.balance.SAN_DESC_PER_HOUR : 0) + weatherSanExtra;
-  const coldPsExtra = tempStatus.id === 'veryCold' ? hours * 5 : tempStatus.id === 'cold' ? hours * 2.5 : 0;
-
-  let nextFull = clampVital(state.player.vitals.full - fullLoss, max);
-  let nextMoist = clampVital(state.player.vitals.moist - moistLoss, max);
-  let nextSan = clampVital(state.player.vitals.san - sanLoss, max);
-  let nextPs = clampVital(state.player.vitals.ps - coldPsExtra, max);
   let nextHp = state.player.vitals.hp;
+  let nextFull = state.player.vitals.full;
+  let nextMoist = state.player.vitals.moist;
+  let nextPs = state.player.vitals.ps;
+  let nextSan = state.player.vitals.san;
+  let nextTemp = state.player.vitals.temp;
+
+  // 1. Equipped items: temp modifiers & hourly `rec` recovery (legacy/src/main.js addTime)
+  let tempBuff = 0;
+  const tempDownMuls: number[] = [];
+  const tempUpMuls: number[] = [];
+  for (const itemId of Object.values(state.player.equip)) {
+    if (!itemId) continue;
+    const def = catalog.getItem(itemId);
+    if (!def) continue;
+    if (typeof def.tempBuff === 'number') tempBuff += def.tempBuff;
+    if (typeof def.tempDownMul === 'number' && def.tempDownMul > 0) tempDownMuls.push(def.tempDownMul);
+    if (typeof def.tempUpMul === 'number' && def.tempUpMul > 0) tempUpMuls.push(def.tempUpMul);
+    if (def.rec) {
+      for (const [attr, perHour] of Object.entries(def.rec)) {
+        const delta = hours * perHour;
+        if (attr === 'hp') nextHp = Math.min(max, nextHp + delta);
+        else if (attr === 'full') nextFull = Math.min(max, nextFull + delta);
+        else if (attr === 'moist') nextMoist = Math.min(max, nextMoist + delta);
+        else if (attr === 'ps') nextPs = Math.min(max, nextPs + delta);
+        else if (attr === 'san') nextSan = Math.min(max, nextSan + delta);
+      }
+    }
+  }
+
+  // 2. 0-centered gradual temperature model with half-step overshoot guard
+  const placeDef = state.scene.current === 'place' && state.scene.placeId ? catalog.getPlace(state.scene.placeId) : undefined;
+  const baseEnvTemp = options?.tempOverride ?? computeEnvTemperature(nextSeason, night, 0);
+  const targetTemp = baseEnvTemp + tempBuff + (placeDef?.temp ?? 0);
+  let tempChange = (targetTemp > nextTemp ? hours : -hours) * 2;
+  if (tempChange < 0) {
+    for (const mul of tempDownMuls) tempChange *= mul;
+  } else if (tempChange > 0) {
+    for (const mul of tempUpMuls) tempChange *= mul;
+  }
+
+  nextTemp += tempChange / 2;
+  if ((tempChange > 0) === (nextTemp > targetTemp)) nextTemp = targetTemp;
+
+  // 3. Cold / Heat penalties (exact v0.32 formula: no extra direct cold HP drain!)
+  let frozeOverflow = false;
+  if (nextTemp < -20) {
+    nextPs -= Math.ceil((hours * (-20 - nextTemp)) / 10);
+  }
+  if (nextPs < 0) {
+    nextHp += nextPs;
+    nextPs = 0;
+    if (nextTemp < -20) frozeOverflow = true;
+  }
+  if (nextTemp > 20) {
+    nextMoist -= Math.ceil((hours * (nextTemp - 20)) / 10);
+  }
+
+  nextTemp += tempChange / 2;
+  if ((tempChange > 0) === (nextTemp > targetTemp)) nextTemp = targetTemp;
+  const bodyTemp = Math.round(nextTemp * 100) / 100;
+
+  // 4. Full, Moist, and exact wilderness night overlap Sanity decay
+  nextFull -= hours * catalog.balance.FULL_DESC_PER_HOUR;
+  nextMoist -= hours * catalog.balance.MOIST_DESC_PER_HOUR;
+  if (state.scene.current !== 'home' && timeInNight > 0) {
+    nextSan -= catalog.balance.SAN_DESC_PER_HOUR * timeInNight;
+  }
+
+  // 5. Holistic state average dynamic sanity adjustment (legacy/src/main.js:6125-6139)
+  const stateCurrentSum =
+    nextHp +
+    nextFull +
+    nextMoist +
+    nextPs +
+    nextSan +
+    (max - 2 * Math.abs(bodyTemp));
+  const stateSum = max * 6;
+  const totalState = stateCurrentSum / stateSum;
+  nextSan += ((totalState - 0.7) * max) / catalog.balance.MAX_STATE;
+
+  nextFull = clampVital(nextFull, max);
+  nextMoist = clampVital(nextMoist, max);
+  nextPs = clampVital(nextPs, max);
+  nextSan = clampVital(nextSan, max);
+  nextHp = clampVital(nextHp, max);
 
   let deathCause: string | null = null;
-  if (tempStatus.id === 'veryCold') {
-    nextHp = clampVital(nextHp - hours * 4, max);
-    if (nextHp <= 0) deathCause = 'hypothermia';
-  } else if (tempStatus.id === 'cold') {
-    nextHp = clampVital(nextHp - hours * 2, max);
-    if (nextHp <= 0) deathCause = 'hypothermia';
+  if (nextHp <= 0 && frozeOverflow) {
+    deathCause = 'frozen';
   }
   if (nextFull <= 0) {
     nextHp = clampVital(nextHp - hours * 6, max);
