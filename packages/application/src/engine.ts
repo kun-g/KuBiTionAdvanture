@@ -19,6 +19,9 @@ import {
   setQuickWeapons,
   attemptTheft,
   toggleSecurityItem,
+  computeTravelTime,
+  takeGroundLoot,
+  dropBagItem,
   plantCrop,
   reincarnateWorld,
   researchScience,
@@ -113,8 +116,26 @@ export function createGameEngine(options: {
         }
         case 'RETURN_HOME': {
           const from = state.scene.current;
-          nextState = { ...state, scene: { current: 'home', placeId: null, activeEventId: null } };
-          events = [{ type: 'SCENE_CHANGED', from, to: 'home', placeId: null }];
+          const prevPlaceId = state.scene.placeId;
+          const discarded = state.groundLoot && Object.keys(state.groundLoot).length > 0 ? state.groundLoot : null;
+          const movedHome: WorldState = {
+            ...state,
+            groundLoot: {},
+            scene: { current: 'home', placeId: null, activeEventId: null },
+          };
+          const baseEvents: DomainEvent[] = [];
+          if (discarded) baseEvents.push({ type: 'GROUND_LOOT_CLEARED', discarded });
+          baseEvents.push({ type: 'SCENE_CHANGED', from, to: 'home', placeId: null });
+          if (from === 'place' && prevPlaceId) {
+            const pDef = catalog.getPlace(prevPlaceId);
+            const returnHours = computeTravelTime(movedHome, pDef?.timeNeed ?? 1, catalog);
+            const timed = advanceTime(movedHome, returnHours, catalog);
+            nextState = timed.nextState;
+            events = [...baseEvents, ...timed.events];
+          } else {
+            nextState = movedHome;
+            events = baseEvents;
+          }
           break;
         }
         case 'TRAVEL_TO': {
@@ -122,8 +143,10 @@ export function createGameEngine(options: {
           if (!placeDef) return reject(command.type, 'UNKNOWN_PLACE');
           if (!isPlaceUnlocked(state, placeDef)) return reject(command.type, 'PLACE_LOCKED');
           const from = state.scene.current;
+          const discarded = state.groundLoot && Object.keys(state.groundLoot).length > 0 ? state.groundLoot : null;
           const moved: WorldState = {
             ...state,
+            groundLoot: {},
             scene: { current: 'place', placeId: command.placeId, activeEventId: null },
             places: {
               ...state.places,
@@ -133,9 +156,14 @@ export function createGameEngine(options: {
               },
             },
           };
-          const timed = advanceTime(moved, placeDef.timeNeed ?? 1, catalog);
+          const travelHours = computeTravelTime(state, placeDef.timeNeed ?? 1, catalog);
+          const timed = advanceTime(moved, travelHours, catalog);
           nextState = timed.nextState;
-          events = [{ type: 'SCENE_CHANGED', from, to: 'place', placeId: command.placeId }, ...timed.events];
+          events = [
+            ...(discarded ? [{ type: 'GROUND_LOOT_CLEARED' as const, discarded }] : []),
+            { type: 'SCENE_CHANGED', from, to: 'place', placeId: command.placeId },
+            ...timed.events,
+          ];
           break;
         }
         case 'COLLECT_RESOURCE': {
@@ -301,6 +329,7 @@ export function createGameEngine(options: {
         }
         case 'SLEEP': {
           const res = sleepAtCamp(state, command.hours, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'SLEEP_FAILED');
           nextState = res.nextState;
           events = res.events;
           break;
@@ -343,6 +372,20 @@ export function createGameEngine(options: {
         case 'TOGGLE_SECURITY_ITEM': {
           const res = toggleSecurityItem(state, command.itemId, catalog);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'SECURITY_BOX_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'TAKE_GROUND_LOOT': {
+          const res = takeGroundLoot(state, command.itemId, command.count ?? 'all', catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TAKE_LOOT_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'DROP_BAG_ITEM': {
+          const res = dropBagItem(state, command.itemId, command.count ?? 'all');
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'DROP_ITEM_FAILED');
           nextState = res.nextState;
           events = res.events;
           break;

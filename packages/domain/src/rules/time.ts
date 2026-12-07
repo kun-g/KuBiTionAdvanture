@@ -1,8 +1,49 @@
-import type { DomainCatalogView, DomainEvent, PlaceState, Season, TempStatus, TradeState, WeatherState, WorldState } from '../state/world-state.js';
+import type { DomainCatalogView, DomainEvent, PlaceState, RegenSpeedInfo, Season, TempStatus, TradeState, WeatherState, WorldState } from '../state/world-state.js';
 import { computePassiveBonuses } from './inventory.js';
 
 const SEASON_ORDER: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
 const COMFORT_TEMP = 20;
+
+export function describeTimeOfDay(hour: number): string {
+  const h = Math.floor(((hour % 24) + 24) % 24);
+  if (h < 2) return '半夜';
+  if (h < 5) return '凌晨';
+  if (h < 10) return '早晨';
+  if (h < 13) return '中午';
+  if (h < 17) return '下午';
+  if (h < 19) return '傍晚';
+  if (h < 22) return '晚上';
+  return '深夜';
+}
+
+export function describeRegenSpeed(circle: number, season: Season): RegenSpeedInfo {
+  if (season === 'winter' || circle <= 0) {
+    return { level: 'stopped', label: '停止', color: '#9CA3AF' };
+  }
+  if (circle <= 0.1) {
+    return { level: 'very_slow', label: '非常慢', color: '#EF4444' };
+  }
+  if (circle <= 0.25) {
+    return { level: 'slow', label: '较慢', color: '#F97316' };
+  }
+  if (circle <= 0.4) {
+    return { level: 'normal', label: '一般', color: '#EAB308' };
+  }
+  return { level: 'fast', label: '很快', color: '#4ADE80' };
+}
+
+export function computeTravelTime(state: WorldState, baseHours: number, catalog: DomainCatalogView): number {
+  const passives = computePassiveBonuses(state, catalog);
+  let equipMul = 1;
+  for (const itemId of Object.values(state.player.equip)) {
+    if (!itemId) continue;
+    const def = catalog.getItem(itemId);
+    if (typeof def?.travelTimeMul === 'number' && def.travelTimeMul > 0 && def.travelTimeMul < 1) {
+      equipMul *= def.travelTimeMul;
+    }
+  }
+  return Math.max(0.1, Math.round(baseHours * equipMul * passives.travelSpeedMul * 100) / 100);
+}
 
 export function isNightHour(hour: number, catalog: DomainCatalogView): boolean {
   return hour >= catalog.balance.NIGHT_BEGIN || hour < catalog.balance.NIGHT_END;

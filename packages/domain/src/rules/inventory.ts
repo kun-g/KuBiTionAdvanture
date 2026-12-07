@@ -43,6 +43,7 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
   let trapChanceBonus = 0;
   let wellBonus = 0;
   let beaconMaxCount = 0;
+  let mapBonusCount = 0;
 
   for (const id of ownedIds) {
     const def = catalog.getItem(id);
@@ -60,6 +61,7 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
     else if (def.type === 'trapChance') trapChanceBonus += 0.1;
     else if (def.type === 'wellBonus') wellBonus += 1;
     else if (def.type === 'beaconMax') beaconMaxCount += 1;
+    else if (def.type === 'mapBonus') mapBonusCount += 1;
   }
 
   const upgrades = state.buildingUpgrades ?? {};
@@ -94,6 +96,7 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
     sleepBonusMul: Math.round((1 + sleepLvl * 0.25) * 100) / 100,
     toiletHasShower: toiletLvl >= 1,
     tradeMaxMul: Math.round((1 + beaconMaxCount * 0.5) * 100) / 100,
+    travelSpeedMul: Math.max(0.5, Math.round(Math.pow(0.92, mapBonusCount) * 1000) / 1000),
   };
 }
 
@@ -131,8 +134,14 @@ export function transferItem(
   count: number | 'all',
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') {
+    return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
+  }
   if (fromBox === toBox) {
     return { ok: false, errorCode: 'SAME_CONTAINER', nextState: state, events: [] };
+  }
+  if (state.scene.current !== 'home') {
+    return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   }
   const bigBoxBld = catalog.initialLoadout.bigBoxBuildingId;
   if ((fromBox === 'bigBox' || toBox === 'bigBox') && bigBoxBld && !state.buildings[bigBoxBld]?.owned) {
@@ -370,5 +379,107 @@ export function unequipSlot(state: WorldState, slot: EquipSlot): WorldState {
       ...state.player,
       equip: { ...state.player.equip, [slot]: null },
     },
+  };
+}
+
+export function takeGroundLoot(
+  state: WorldState,
+  itemId: string | 'all',
+  count: number | 'all',
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const loot = state.groundLoot ?? {};
+  const bag = state.containers.bag;
+  if (!bag) return { ok: false, errorCode: 'INVALID_CONTAINER', nextState: state, events: [] };
+
+  const passives = computePassiveBonuses(state, catalog);
+  const nextBagItems: Record<string, number> = { ...bag.items };
+  const nextLoot: Record<string, number> = { ...loot };
+  const events: DomainEvent[] = [];
+
+  const targetIds = itemId === 'all' ? Object.keys(loot) : [itemId];
+  if (targetIds.length === 0) {
+    return { ok: false, errorCode: 'NO_GROUND_LOOT', nextState: state, events: [] };
+  }
+
+  let movedAny = false;
+  for (const id of targetIds) {
+    const avail = nextLoot[id] ?? 0;
+    if (avail <= 0) continue;
+    const isNewStack = (nextBagItems[id] ?? 0) <= 0;
+    if (isNewStack && Object.keys(nextBagItems).length >= passives.bagCapacity) {
+      if (itemId !== 'all') {
+        return { ok: false, errorCode: 'BAG_FULL', nextState: state, events: [] };
+      }
+      continue;
+    }
+    const take = count === 'all' ? avail : Math.min(avail, Math.max(1, Math.floor(count)));
+    nextBagItems[id] = (nextBagItems[id] ?? 0) + take;
+    const rem = avail - take;
+    if (rem <= 0) delete nextLoot[id];
+    else nextLoot[id] = rem;
+    movedAny = true;
+    events.push({ type: 'GROUND_LOOT_TAKEN', itemId: id, count: take });
+    events.push({ type: 'ITEM_GAINED', boxId: 'bag', itemId: id, count: take });
+  }
+
+  if (!movedAny) {
+    return { ok: false, errorCode: itemId === 'all' ? 'BAG_FULL' : 'NO_GROUND_LOOT', nextState: state, events: [] };
+  }
+
+  return {
+    ok: true,
+    nextState: {
+      ...state,
+      groundLoot: nextLoot,
+      containers: {
+        ...state.containers,
+        bag: { ...bag, items: nextBagItems },
+      },
+    },
+    events,
+  };
+}
+
+export function dropBagItem(
+  state: WorldState,
+  itemId: string,
+  count: number | 'all'
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const bag = state.containers.bag;
+  if (!bag) return { ok: false, errorCode: 'INVALID_CONTAINER', nextState: state, events: [] };
+  const have = bag.items[itemId] ?? 0;
+  if (have <= 0) return { ok: false, errorCode: 'ITEM_NOT_IN_BAG', nextState: state, events: [] };
+
+  const dropQty = count === 'all' ? have : Math.min(have, Math.max(1, Math.floor(count)));
+  const nextItems = { ...bag.items };
+  const rem = have - dropQty;
+  if (rem <= 0) delete nextItems[itemId];
+  else nextItems[itemId] = rem;
+
+  let nextEquip = state.player.equip;
+  if (rem <= 0) {
+    const updated = { ...state.player.equip };
+    let changed = false;
+    for (const slot of ['head', 'body', 'hand', 'foot'] as const) {
+      if (updated[slot] === itemId) {
+        updated[slot] = null;
+        changed = true;
+      }
+    }
+    if (changed) nextEquip = updated;
+  }
+
+  return {
+    ok: true,
+    nextState: {
+      ...state,
+      player: { ...state.player, equip: nextEquip },
+      containers: {
+        ...state.containers,
+        bag: { ...bag, items: nextItems },
+      },
+    },
+    events: [{ type: 'ITEM_DROPPED', boxId: 'bag', itemId, count: dropQty }],
   };
 }

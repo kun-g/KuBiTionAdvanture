@@ -26,8 +26,10 @@ function runSurvivalScript(seed: number) {
   // 1. Travel & collect real resources across starter unlocked places (forest and river)
   exec({ type: 'TRAVEL_TO', placeId: 'river' });
   exec({ type: 'COLLECT_RESOURCE', placeId: 'river', resourceId: 'tree', times: 2 });
+  exec({ type: 'TAKE_GROUND_LOOT', itemId: 'all', count: 'all' });
   exec({ type: 'TRAVEL_TO', placeId: 'forest' });
   exec({ type: 'COLLECT_RESOURCE', placeId: 'forest', resourceId: 'tree', times: 3 });
+  exec({ type: 'TAKE_GROUND_LOOT', itemId: 'all', count: 'all' });
 
   // 2. Return home, build workbench (makeTable requires 8 wood)
   exec({ type: 'RETURN_HOME' });
@@ -35,6 +37,7 @@ function runSurvivalScript(seed: number) {
   if (woodCount < 8) {
     exec({ type: 'TRAVEL_TO', placeId: 'forest' });
     exec({ type: 'COLLECT_RESOURCE', placeId: 'forest', resourceId: 'tree', times: 3 });
+  exec({ type: 'TAKE_GROUND_LOOT', itemId: 'all', count: 'all' });
     exec({ type: 'RETURN_HOME' });
   }
   exec({ type: 'BUILD_OR_UPGRADE', buildingId: 'makeTable' });
@@ -50,7 +53,7 @@ function runSurvivalScript(seed: number) {
   // 4. Encounter & combat a classic monster, then flee or win
   exec({ type: 'START_COMBAT', monsterId: 'robber_1', forcedPrefixId: 'atk' });
   exec({ type: 'COMBAT_ACTION', action: 'attack' });
-  exec({ type: 'COMBAT_ACTION', action: 'flee' });
+  for (let i = 0; i < 6 && engine.getState().battle.active; i++) { exec({ type: 'COMBAT_ACTION', action: 'flee' }); }
 
   // 5. Export JSON save, re-import into a fresh engine, and continue
   const exported = storage.exportJson(engine.getState());
