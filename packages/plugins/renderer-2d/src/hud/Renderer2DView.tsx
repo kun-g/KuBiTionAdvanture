@@ -189,6 +189,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [dialogBanner, setDialogBanner] = useState<{ title: string; lines: readonly string[] } | null>(null);
   const [trampModalOpen, setTrampModalOpen] = useState(false);
   const [trampFeedback, setTrampFeedback] = useState<string | null>(null);
+  const [activeFacilityId, setActiveFacilityId] = useState<string | null>(null);
+  const [sleepHoursInput, setSleepHoursInput] = useState<number>(6);
+  const [activeProgress, setActiveProgress] = useState<{ label: string; hours: number; pct: number } | null>(null);
+  const progressCommitRef = useRef<(() => void) | null>(null);
+  const progressRafRef = useRef<number | null>(null);
+  const artManifest = injectedManifest ?? createFallbackAssetManifest();
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<PixiStageController | null>(null);
@@ -202,10 +208,77 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const outboundMapRef = useRef(outboundMap);
   outboundMapRef.current = outboundMap;
 
+  const estimateCommandHours = (cmd: GameCommand): number => {
+    const curVm = ctx.getViewModel();
+    switch (cmd.type) {
+      case 'SLEEP':
+        return Math.max(1, Math.min(12, cmd.hours));
+      case 'TRAVEL_TO':
+        return curVm.places.find((p) => p.placeId === cmd.placeId)?.timeNeed ?? 1;
+      case 'RETURN_HOME':
+        return curVm.scene.returnHomeHours || 1;
+      case 'BUILD_OR_UPGRADE':
+        return curVm.camp.find((b) => b.buildingId === cmd.buildingId)?.timeNeed ?? 2;
+      case 'UPGRADE_BUILDING_CHAIN':
+        return curVm.upgrades.find((u) => u.chainId === cmd.chainId)?.nextUpgrade?.timeNeed ?? 2;
+      case 'COLLECT_RESOURCE':
+        return curVm.placeResources.find((r) => r.resourceId === cmd.resourceId)?.timeNeed ?? 1;
+      case 'SCAVENGE':
+        return curVm.placeExploration.scavengeHours || 1.5;
+      case 'CRAFT_ITEM':
+      case 'RESEARCH_SCIENCE':
+      case 'COOK_RECIPE':
+        return 1.5;
+      default:
+        return 0;
+    }
+  };
+
+  const cancelProgressAndCommit = (): void => {
+    if (progressRafRef.current !== null) {
+      cancelAnimationFrame(progressRafRef.current);
+      progressRafRef.current = null;
+    }
+    const fn = progressCommitRef.current;
+    progressCommitRef.current = null;
+    setActiveProgress(null);
+    if (fn) fn();
+  };
+
   const dispatchWithFeedback = (cmd: GameCommand, feedback?: string): void => {
+    if (progressCommitRef.current) return;
+    const hours = estimateCommandHours(cmd);
+    if (hours > 0 && typeof requestAnimationFrame !== 'undefined') {
+      const durationMs = Math.max(300, Math.min(2200, Math.round(hours * 350)));
+      const label = feedback || '执行中';
+      const startTs = performance.now();
+      const commit = () => {
+        ctx.dispatch(cmd);
+      };
+      progressCommitRef.current = commit;
+      setActiveProgress({ label, hours, pct: 0 });
+
+      const step = (now: number) => {
+        const pct = Math.min(100, Math.round(((now - startTs) / durationMs) * 100));
+        if (pct >= 100) {
+          progressRafRef.current = null;
+          const fn = progressCommitRef.current;
+          progressCommitRef.current = null;
+          setActiveProgress(null);
+          if (fn) fn();
+        } else {
+          setActiveProgress({ label, hours, pct });
+          progressRafRef.current = requestAnimationFrame(step);
+        }
+      };
+      progressRafRef.current = requestAnimationFrame(step);
+      return;
+    }
+
     const res = ctx.dispatch(cmd);
     if (res.ok && feedback) {
       if (animTimerRef.current) clearTimeout(animTimerRef.current);
+      if (progressRafRef.current !== null) cancelAnimationFrame(progressRafRef.current);
       setAnimLabel(feedback);
       animTimerRef.current = setTimeout(() => setAnimLabel(null), 400);
     }
@@ -213,7 +286,14 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
   useEffect(() => {
     const manifest = injectedManifest ?? createFallbackAssetManifest();
-    const stage = createPixiStage(manifest, (cmd) => dispatchWithFeedback(cmd, '执行指令中...'));
+    const stage = createPixiStage(
+      manifest,
+      (cmd) => dispatchWithFeedback(cmd, '执行指令中...'),
+      (buildingId) => {
+        setActiveFacilityId(buildingId);
+        setSideTab('bag');
+      }
+    );
     stageRef.current = stage;
 
     if (canvasHostRef.current) {
@@ -224,6 +304,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
     const unsub = ctx.subscribe((nextVm: GameViewModel, events: readonly DomainEvent[]) => {
       setVm(nextVm);
+      if (nextVm.scene.current !== 'home') {
+        setActiveFacilityId(null);
+      }
       if (nextVm.scene.current === 'place' && !nextVm.battle) {
         setOutboundMap(false);
         setSideTab((prev) => (prev === 'bag' || prev === 'log' ? prev : 'bag'));
@@ -554,6 +637,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             fontSize: 11.5,
                           }}
                         >
+                          {artManifest.resolveItemIcon(g.itemId) && (
+                            <img src={artManifest.resolveItemIcon(g.itemId)!} alt={g.name} style={{ width: 20, height: 20, objectFit: 'contain' }} />
+                          )}
                           <span>{g.name} <strong style={{ color: '#4ADE80' }}>×{g.count}</strong></span>
                           <button
                             type="button"
@@ -568,6 +654,402 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {vm.scene.current === 'home' && !outboundMap && !vm.battle && !vm.dungeon.active && !activeFacilityId && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 8,
+                  left: 8,
+                  right: 8,
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 5,
+                  zIndex: 4,
+                  pointerEvents: 'auto',
+                }}
+              >
+                {vm.camp
+                  .filter((b) => b.owned && b.role !== 'build')
+                  .map((b) => (
+                    <button
+                      key={b.buildingId}
+                      type="button"
+                      className="kr2d-btn"
+                      style={{
+                        padding: '3px 9px',
+                        fontSize: 11,
+                        background: 'rgba(18, 16, 14, 0.85)',
+                        borderColor: '#574636',
+                        color: '#FDE68A',
+                      }}
+                      onClick={() => {
+                        setActiveFacilityId(b.buildingId);
+                        setSideTab('bag');
+                      }}
+                    >
+                      {b.name}
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            {vm.scene.current === 'home' && activeFacilityId && !vm.battle && !vm.dungeon.active && (() => {
+              const facBld = vm.camp.find((b) => b.buildingId === activeFacilityId);
+              const upgradeChain = vm.upgrades.find((u) => u.baseBuildingId === activeFacilityId);
+              const renderUpgradeBar = () =>
+                upgradeChain ? (
+                  <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #36312B' }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#2DD4BF', marginBottom: 4 }}>
+                      设施升级（Lv.{upgradeChain.currentLevel}/{upgradeChain.maxLevel}）
+                    </div>
+                    {upgradeChain.nextUpgrade ? (
+                      <div className="kr2d-row" style={{ padding: '4px 0' }}>
+                        <div>
+                          <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                            {upgradeChain.nextUpgrade.name} · <span style={{ fontWeight: 400, color: '#D6CFC2' }}>{upgradeChain.nextUpgrade.desc}</span>
+                          </div>
+                          <div style={{ fontSize: 11, marginTop: 2 }}>
+                            {upgradeChain.nextUpgrade.requirements.map((q) => (
+                              <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                                {q.name} {q.have}/{q.need}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className={`kr2d-btn ${upgradeChain.nextUpgrade.canUpgrade ? 'primary' : ''}`}
+                          disabled={!upgradeChain.nextUpgrade.canUpgrade}
+                          onClick={() =>
+                            dispatchWithFeedback(
+                              { type: 'UPGRADE_BUILDING_CHAIN', chainId: upgradeChain.chainId, upgradeId: upgradeChain.nextUpgrade!.upgradeId },
+                              `升级 ${upgradeChain.nextUpgrade!.name}`
+                            )
+                          }
+                        >
+                          升级
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 11.5, color: '#4ADE80' }}>已升至最高等级</div>
+                    )}
+                  </div>
+                ) : null;
+
+              const role = facBld?.role ?? 'other';
+              const stationKey =
+                role === 'make' || role === 'science' || role === 'alchemy' || role === 'magic'
+                  ? role
+                  : role === 'cooker'
+                    ? 'cook'
+                    : null;
+
+              return (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 10,
+                    zIndex: 8,
+                    background: 'rgba(20, 18, 15, 0.94)',
+                    border: '1px solid #574636',
+                    borderRadius: 10,
+                    padding: 14,
+                    overflowY: 'auto',
+                    color: '#F2EDE4',
+                    backdropFilter: 'blur(4px)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B' }}>
+                    <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>
+                      🏠 {facBld?.name ?? activeFacilityId}
+                      {role === 'sleep' && (
+                        <span style={{ color: '#2DD4BF', marginLeft: 8, fontSize: 12.5 }}>
+                          当前床铺等级：[{vm.sleepSummary.tierLabel}]
+                        </span>
+                      )}
+                    </strong>
+                    <button
+                      type="button"
+                      className="kr2d-btn"
+                      style={{ padding: '4px 10px', fontSize: 11.5 }}
+                      onClick={() => setActiveFacilityId(null)}
+                    >
+                      ← 返回营地
+                    </button>
+                  </div>
+
+                  {role === 'sleep' && (
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: 10, borderRadius: 8, background: '#141210', border: '1px solid #36312B' }}>
+                        <div style={{ fontSize: 12.5 }}>
+                          预计恢复：
+                          <span style={{ color: '#4ADE80', marginLeft: 6 }}>体力 +{Math.round(vm.sleepSummary.perHourPs * sleepHoursInput)}</span>
+                          <span style={{ color: '#F87171', marginLeft: 8 }}>生命 +{Math.round(vm.sleepSummary.perHourHp * sleepHoursInput)}</span>
+                          <span style={{ color: '#38BDF8', marginLeft: 8 }}>精神 +{Math.round(vm.sleepSummary.perHourSan * sleepHoursInput)}</span>
+                        </div>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginLeft: 'auto' }}>
+                          耗时(小时)：
+                          <input
+                            type="number"
+                            min={1}
+                            max={12}
+                            value={sleepHoursInput}
+                            onChange={(e) => setSleepHoursInput(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
+                            style={{ width: 56, padding: '4px 6px', borderRadius: 6, background: '#1C1917', color: '#F2EDE4', border: '1px solid #574636', fontSize: 12.5 }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="kr2d-btn primary"
+                          style={{ padding: '5px 14px', fontSize: 12 }}
+                          onClick={() => dispatchWithFeedback({ type: 'SLEEP', hours: sleepHoursInput }, `休息睡眠 (${sleepHoursInput}h)`)}
+                        >
+                          睡觉
+                        </button>
+                      </div>
+                      {renderUpgradeBar()}
+                    </div>
+                  )}
+
+                  {role === 'well' && (
+                    <div>
+                      <div style={{ fontSize: 12.5, marginBottom: 8 }}>
+                        当前蓄水量：<strong style={{ color: '#38BDF8' }}>{vm.facilities.well.water} / {vm.facilities.well.cap}</strong>
+                      </div>
+                      <button
+                        type="button"
+                        className="kr2d-btn primary"
+                        disabled={vm.facilities.well.water < 1}
+                        onClick={() => dispatchWithFeedback({ type: 'DRAW_WELL_WATER', amount: 1 }, '水井打水')}
+                      >
+                        打水 (+1 水)
+                      </button>
+                      {renderUpgradeBar()}
+                    </div>
+                  )}
+
+                  {role === 'toilet' && (
+                    <div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="kr2d-btn primary"
+                          disabled={vm.facilities.toilet.excreteCooldown > 0}
+                          onClick={() => dispatchWithFeedback({ type: 'USE_TOILET', action: 'excrete' }, '使用卫生间')}
+                        >
+                          排泄（产肥料）{vm.facilities.toilet.excreteCooldown > 0 ? ` · 冷却 ${vm.facilities.toilet.excreteCooldown}h` : ''}
+                        </button>
+                        <button
+                          type="button"
+                          className="kr2d-btn"
+                          disabled={!vm.facilities.toilet.hasShower || vm.facilities.toilet.showerCooldown > 0}
+                          onClick={() => dispatchWithFeedback({ type: 'USE_TOILET', action: 'shower' }, '沐浴舒缓')}
+                        >
+                          淋浴（回理智）{!vm.facilities.toilet.hasShower ? ' · 需升级大水缸' : vm.facilities.toilet.showerCooldown > 0 ? ` · 冷却 ${vm.facilities.toilet.showerCooldown}h` : ''}
+                        </button>
+                      </div>
+                      {renderUpgradeBar()}
+                    </div>
+                  )}
+
+                  {role === 'storage' && (
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <span style={{ fontSize: 12, color: '#D6CFC2' }}>
+                          大箱子容量：{vm.bigBox.used}/{vm.bigBox.capacity} 格 · 保险箱防盗：{vm.securityBox.protectedItems.length}/{vm.securityBox.capacity}
+                        </span>
+                        <button
+                          type="button"
+                          className="kr2d-btn"
+                          style={{ padding: '3px 8px', fontSize: 11 }}
+                          onClick={() => dispatchWithFeedback({ type: 'TRANSFER_MATERIALS_TO_BOX' }, '一键存材料')}
+                        >
+                          一键存背包材料
+                        </button>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 6 }}>
+                        {vm.bigBox.items.length === 0 ? (
+                          <div style={{ fontSize: 12, color: '#A69C8E' }}>大箱子为空，可在右侧背包存入物资。</div>
+                        ) : (
+                          vm.bigBox.items.map((it) => {
+                            const icon = artManifest.resolveItemIcon(it.itemId);
+                            const locked = vm.securityBox.protectedItems.includes(it.itemId);
+                            return (
+                              <div key={it.itemId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 7px', borderRadius: 6, background: '#141210', border: '1px solid #36312B' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                  {icon && <img src={icon} alt={it.name} style={{ width: 24, height: 24, objectFit: 'contain' }} />}
+                                  <span style={{ fontSize: 12, color: bagItemColor(it) }}>{it.name} ×{it.count}</span>
+                                </div>
+                                <div style={{ display: 'flex', gap: 3 }}>
+                                  <button type="button" className="kr2d-btn" style={{ padding: '2px 5px', fontSize: 10 }} onClick={() => dispatchWithFeedback({ type: 'TRANSFER_ITEM', fromBox: 'bigBox', toBox: 'bag', itemId: it.itemId, count: 1 })}>取1</button>
+                                  <button type="button" className={`kr2d-btn ${locked ? 'primary' : ''}`} style={{ padding: '2px 5px', fontSize: 10 }} onClick={() => dispatchWithFeedback({ type: 'TOGGLE_SECURITY_ITEM', itemId: it.itemId })}>{locked ? '🔒' : '🔓'}</button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                      {renderUpgradeBar()}
+                    </div>
+                  )}
+
+                  {role === 'farm' && (
+                    <div>
+                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 6 }}>
+                        农田槽位：{vm.facilities.farm.slots.length} / {vm.facilities.farm.slotCap}
+                      </div>
+                      {vm.facilities.farm.slots.map((s) => (
+                        <div className="kr2d-row" key={s.id}>
+                          <div><strong>{s.itemName}</strong> · <span style={{ fontSize: 11, color: s.ready ? '#4ADE80' : '#A69C8E' }}>{s.ready ? '已成熟' : `${Math.floor(s.elapsedHours)}/${s.timeMax}h`}</span></div>
+                          <button type="button" className={`kr2d-btn ${s.ready ? 'primary' : ''}`} disabled={!s.ready} onClick={() => dispatchWithFeedback({ type: 'HARVEST_CROP', slotId: s.id }, `收获 ${s.itemName}`)}>收获</button>
+                        </div>
+                      ))}
+                      {vm.facilities.farm.crops.map((c) => (
+                        <div className="kr2d-row" key={c.cropId}>
+                          <div style={{ fontSize: 12 }}>播种 {c.name} ({c.timeMax}h) · {c.requirements.map((q) => `${q.name} ${q.have}/${q.need}`).join(' ')}</div>
+                          <button type="button" className={`kr2d-btn ${c.canPlant ? 'primary' : ''}`} disabled={!c.canPlant} onClick={() => dispatchWithFeedback({ type: 'PLANT_CROP', cropId: c.cropId }, `播种 ${c.name}`)}>播种</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {role === 'trap' && (
+                    <div>
+                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 6 }}>
+                        陷阱槽位：{vm.facilities.traps.slots.length} / {vm.facilities.traps.slotCap}
+                      </div>
+                      {vm.facilities.traps.slots.map((s) => (
+                        <div className="kr2d-row" key={s.id}>
+                          <div><strong>{s.trapId}</strong> · <span style={{ fontSize: 11, color: s.triggered ? '#4ADE80' : '#A69C8E' }}>{s.triggered ? '已捕获' : `等待 ${Math.floor(s.elapsedHours)}h`}</span></div>
+                          <button type="button" className={`kr2d-btn ${s.triggered ? 'primary' : ''}`} disabled={!s.triggered} onClick={() => dispatchWithFeedback({ type: 'HARVEST_TRAP', slotId: s.id }, '收取陷阱')}>收取</button>
+                        </div>
+                      ))}
+                      {vm.facilities.traps.recipes.map((t) => (
+                        <div className="kr2d-row" key={t.trapId}>
+                          <div style={{ fontSize: 12 }}>布设 {t.name} · {t.requirements.map((q) => `${q.name} ${q.have}/${q.need}`).join(' ')}</div>
+                          <button type="button" className={`kr2d-btn ${t.canSet ? 'primary' : ''}`} disabled={!t.canSet} onClick={() => dispatchWithFeedback({ type: 'SET_TRAP', trapId: t.trapId }, '布设陷阱')}>布设</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {role === 'alco' && (
+                    <div>
+                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 6 }}>
+                        酿酒槽位：{vm.facilities.alco.slots.length} / {vm.facilities.alco.slotCap}
+                      </div>
+                      {vm.facilities.alco.slots.map((s) => (
+                        <div className="kr2d-row" key={s.id}>
+                          <div><strong>{s.itemName}</strong> · <span style={{ fontSize: 11, color: s.ready ? '#4ADE80' : '#A69C8E' }}>{s.ready ? '发酵完成' : `${Math.floor(s.elapsedHours)}/${s.timeMax}h`}</span></div>
+                          <button type="button" className={`kr2d-btn ${s.ready ? 'primary' : ''}`} disabled={!s.ready} onClick={() => dispatchWithFeedback({ type: 'HARVEST_BREWING', slotId: s.id }, `取出 ${s.itemName}`)}>取出</button>
+                        </div>
+                      ))}
+                      {vm.facilities.alco.recipes.map((r) => (
+                        <div className="kr2d-row" key={r.recipeId}>
+                          <div style={{ fontSize: 12 }}>酿造 {r.name} ({r.timeMax}h) · {r.requirements.map((q) => `${q.name} ${q.have}/${q.need}`).join(' ')}</div>
+                          <button type="button" className={`kr2d-btn ${r.canStart ? 'primary' : ''}`} disabled={!r.canStart} onClick={() => dispatchWithFeedback({ type: 'START_BREWING', recipeId: r.recipeId }, `酿造 ${r.name}`)}>酿造</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {stationKey && (
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <input
+                          type="text"
+                          value={filterText}
+                          onChange={(e) => setFilterText(e.target.value)}
+                          placeholder="搜索配方..."
+                          style={{ flex: 1, padding: '4px 8px', borderRadius: 6, background: '#141210', color: '#F2EDE4', border: '1px solid #36312B', fontSize: 12 }}
+                        />
+                        <label style={{ fontSize: 11, color: '#A69C8E', display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <input type="checkbox" checked={showLockedRecipes} onChange={(e) => setShowLockedRecipes(e.target.checked)} />
+                          显示未解锁
+                        </label>
+                      </div>
+                      {vm.studio[stationKey]
+                        .filter((r) => (showLockedRecipes || r.unlocked) && (!filterText.trim() || r.name.includes(filterText.trim())))
+                        .slice(0, 25)
+                        .map((r) => (
+                          <div className="kr2d-row" key={r.id}>
+                            <div>
+                              <div style={{ fontSize: 12.5, fontWeight: 600 }}>{r.name} <span style={{ fontSize: 10.5, color: '#A69C8E' }}>({r.timeCostHours}h)</span></div>
+                              <div style={{ fontSize: 11 }}>
+                                {r.requirements.map((q) => (
+                                  <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
+                                    {q.name} {q.have}/{q.need}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
+                              disabled={!r.canExecute}
+                              onClick={() => dispatchWithFeedback(r.command, r.name)}
+                            >
+                              {r.unlocked ? (r.canExecute ? (stationKey === 'science' ? '研发' : stationKey === 'cook' ? '烹饪' : '制作') : '材料不足') : '未解锁'}
+                            </button>
+                          </div>
+                        ))}
+                      {role === 'cooker' && renderUpgradeBar()}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {activeProgress && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  zIndex: 20,
+                  background: 'rgba(10, 9, 8, 0.72)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 20,
+                }}
+              >
+                <div
+                  style={{
+                    width: 'min(340px, 100%)',
+                    background: '#1C1917',
+                    border: '1px solid #D97706',
+                    borderRadius: 10,
+                    padding: '14px 16px',
+                    boxShadow: '0 16px 40px rgba(0, 0, 0, 0.65)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: '#FDE68A' }}>
+                      ⏳ {activeProgress.label} ({activeProgress.hours}h)...
+                    </span>
+                    <button
+                      type="button"
+                      className="kr2d-btn"
+                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      onClick={cancelProgressAndCommit}
+                    >
+                      跳过
+                    </button>
+                  </div>
+                  <div style={{ height: 8, borderRadius: 99, background: '#2E2924', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${activeProgress.pct}%`,
+                        height: '100%',
+                        background: 'linear-gradient(90deg, #D97706, #FACC15)',
+                        transition: 'width 60ms linear',
+                      }}
+                    />
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1402,7 +1884,33 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       onClick={() => setSelectedBagItemId(item.itemId)}
                     >
                       {item.equipped && <span className="kr2d-bag-equipped" title="已装备" />}
-                      <span className="kr2d-bag-name" style={{ color: bagItemColor(item) }}>{item.name}</span>
+                      {artManifest.resolveItemIcon(item.itemId) ? (
+                        <img
+                          src={artManifest.resolveItemIcon(item.itemId)!}
+                          alt={item.name}
+                          style={{ width: 32, height: 32, objectFit: 'contain', marginBottom: 2 }}
+                        />
+                      ) : (
+                        <span
+                          style={{
+                            width: 24,
+                            height: 24,
+                            borderRadius: 6,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            marginBottom: 2,
+                            background: 'rgba(255,255,255,0.06)',
+                            border: `1px solid ${bagItemColor(item)}`,
+                            color: bagItemColor(item),
+                          }}
+                        >
+                          {item.name.slice(0, 1)}
+                        </span>
+                      )}
+                      <span className="kr2d-bag-name" style={{ color: bagItemColor(item), fontSize: 11 }}>{item.name}</span>
                       {item.maxDurable !== undefined && item.durable !== undefined && (
                         <div className="kr2d-bag-dur-track">
                           <div

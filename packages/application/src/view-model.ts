@@ -6,6 +6,7 @@ import {
   describeTimeOfDay,
   describeRegenSpeed,
   describeTrampDialog,
+  previewSleepRecovery,
   computeTravelTime,
   type RegenSpeedInfo,
   getTotalItemCount,
@@ -84,6 +85,7 @@ export interface CampBuildingView {
   readonly unlocked: boolean;
   readonly canBuild: boolean;
   readonly prereqLabel?: string;
+  readonly role: 'sleep' | 'cooker' | 'well' | 'toilet' | 'storage' | 'farm' | 'trap' | 'alco' | 'make' | 'science' | 'alchemy' | 'magic' | 'build' | 'other';
 }
 
 export interface BuildingUpgradeChainView {
@@ -351,6 +353,13 @@ export interface GameViewModel {
     readonly regen: RegenSpeedInfo;
     readonly canCollect: boolean;
   }>;
+  readonly sleepSummary: {
+    readonly tierLabel: string;
+    readonly sleepBonus: number;
+    readonly perHourPs: number;
+    readonly perHourHp: number;
+    readonly perHourSan: number;
+  };
   readonly securityBox: {
     readonly protectedItems: readonly string[];
     readonly capacity: number;
@@ -477,6 +486,34 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         level: bState.level,
         unlocked,
         canBuild: unlocked && hasRequiredItems(state, req),
+        role:
+          buildingId === catalog.initialLoadout.bigBoxBuildingId
+            ? 'storage'
+            : buildingId === catalog.initialLoadout.farmBuildingId
+              ? 'farm'
+              : buildingId === catalog.initialLoadout.campTrapBuildingId
+                ? 'trap'
+                : buildingId === catalog.initialLoadout.alcoBuildingId
+                  ? 'alco'
+                  : buildingId === catalog.initialLoadout.wellBuildingId
+                    ? 'well'
+                    : buildingId === catalog.initialLoadout.toiletBuildingId
+                      ? 'toilet'
+                      : buildingId === 'build'
+                        ? 'build'
+                        : buildingId.toLowerCase().includes('sleep')
+                          ? 'sleep'
+                          : buildingId.toLowerCase().includes('cook')
+                            ? 'cooker'
+                            : buildingId.toLowerCase().includes('science')
+                              ? 'science'
+                              : buildingId.toLowerCase().includes('alchemy')
+                                ? 'alchemy'
+                                : buildingId.toLowerCase().includes('magic')
+                                  ? 'magic'
+                                  : buildingId.toLowerCase().includes('make')
+                                    ? 'make'
+                                    : 'other',
         ...(prereqLabel ? { prereqLabel } : {}),
       };
     })
@@ -1045,6 +1082,15 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     },
   };
 
+  const sleep1h = previewSleepRecovery(state, 1, catalog);
+  const sleepSummary = {
+    tierLabel: sleep1h.tierLabel,
+    sleepBonus: sleep1h.sleepBonus,
+    perHourPs: sleep1h.ps,
+    perHourHp: sleep1h.hp,
+    perHourSan: sleep1h.san,
+  };
+
   const canReincarnate = Boolean(
     state.dead ||
     state.maouLevel > 0 ||
@@ -1107,6 +1153,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     groundLoot,
     placeExploration,
     placeResources,
+    sleepSummary,
     securityBox,
     battle: state.battle.active ? state.battle : null,
   };
