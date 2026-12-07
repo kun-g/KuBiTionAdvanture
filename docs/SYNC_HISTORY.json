@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.22",
+      "release": "kubition-m29-bed-tiers-and-cook-icons.zip",
+      "syncedAt": "2026-12-07T11:57:04.246Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/27",
+      "notes": "M10 Final Polish Black-Box Acceptance；M25: 100% Make Table Icons (60/60, 78 Total) & Bonfire-Merged Camp Cooker；M3 Optional Agent/AI Plugins & Art Asset Pipeline；M29: Bed 1–4 Tier Visual Evolution & 100% Cooker Icons (49/49, 126 Total)"
+    },
+    {
       "version": "v0.1.21",
       "release": "kubition-m28-viewport-ground-plots-cooker.zip",
       "syncedAt": "2026-12-07T11:41:54.425Z",

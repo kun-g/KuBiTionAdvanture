@@ -234,7 +234,9 @@ export function createPixiStage(
       node.eventMode = 'static';
       node.cursor = 'pointer';
 
-      const bTex = vis.spriteUrl ? textureCache.get(vis.spriteUrl) : undefined;
+      const upgLevel = vm.upgrades.find((u) => u.baseBuildingId === b.buildingId)?.currentLevel ?? 0;
+      const resolvedSpriteUrl = manifest.resolveBuildingSprite(b.buildingId, upgLevel) ?? vis.spriteUrl;
+      const bTex = resolvedSpriteUrl ? textureCache.get(resolvedSpriteUrl) : undefined;
       if (b.owned && bTex) {
         const spriteSize = (isCooker ? 108 : 74 * depthScale) * vpScale;
         if (!isCooker) {
