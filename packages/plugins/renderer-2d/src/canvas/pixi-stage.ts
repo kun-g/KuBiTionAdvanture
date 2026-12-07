@@ -1,3 +1,4 @@
+const persistentTextureCache = new Map<string, import('pixi.js').Texture>();
 import { t } from '@kubition/application';
 import type { Application, Container, Graphics, TextStyle } from 'pixi.js';
 import type { DomainEvent, GameCommand, GameViewModel } from '@kubition/application';
@@ -49,7 +50,7 @@ export function createPixiStage(
   let shakeFrames = 0;
   let pixi: typeof import('pixi.js') | null = null;
   let labelStyle: TextStyle | null = null;
-  const textureCache = new Map<string, import('pixi.js').Texture>();
+  const textureCache = persistentTextureCache;
 
   function clearContainer(c: Container): void {
     const removed = c.removeChildren();
@@ -155,7 +156,7 @@ export function createPixiStage(
     rootLayer.addChild(glow);
 
     // Temperature capsule badge positioned cleanly below the stone firepit
-    const tempText = `营地篝火 · ${vm.clock.envTemp}°C · ${vm.clock.weather.label}`;
+    const tempText = `营地篝火 · ${vm.clock.weather.label}`;
     const pillW = 196;
     const pillH = 24;
     const pillY = 442;
@@ -319,16 +320,6 @@ export function createPixiStage(
       c.cursor = 'pointer';
 
       if (active) {
-        const pulseOuter = new pixi!.Graphics();
-        pulseOuter.label = 'map_pulse_outer';
-        pulseOuter.circle(0, 0, 22).stroke({ color, width: 2.2, alpha: 0.85 });
-        c.addChild(pulseOuter);
-
-        const pulseInner = new pixi!.Graphics();
-        pulseInner.label = 'map_pulse_inner';
-        pulseInner.circle(0, 0, 24).fill({ color, alpha: 0.24 });
-        c.addChild(pulseInner);
-
         const compass = new pixi!.Graphics();
         compass.label = 'map_compass_ring';
         for (let seg = 0; seg < 12; seg++) {
@@ -793,14 +784,13 @@ export function createPixiStage(
     async mount(hostEl: HTMLElement): Promise<void> {
       try {
         pixi = await import('pixi.js');
-        for (const url of manifest.listReferencedSpriteUrls()) {
-          try {
-            const tex = await pixi.Assets.load<import('pixi.js').Texture>(url);
+        await Promise.allSettled(
+          manifest.listReferencedSpriteUrls().map(async (url) => {
+            if (textureCache.has(url)) return;
+            const tex = await pixi!.Assets.load<import('pixi.js').Texture>(url);
             if (tex) textureCache.set(url, tex);
-          } catch {
-            // Fallback to vector drawing if texture unavailable
-          }
-        }
+          })
+        );
         labelStyle = new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12, fill: 0xf2ede4, fontWeight: '600' });
         const nextApp = new pixi.Application();
         await nextApp.init({
@@ -831,26 +821,13 @@ export function createPixiStage(
           if (glow) {
             glow.alpha = 0.80 + Math.sin(firePhase) * 0.14 + Math.sin(firePhase * 2.3) * 0.06;
           }
-          const pulseOuter = rootLayer?.getChildByLabel('map_pulse_outer', true);
-          if (pulseOuter) {
-            const p = (firePhase * 0.35) % 1;
-            const sc = 0.95 + p * 0.95;
-            pulseOuter.scale.set(sc, sc);
-            pulseOuter.alpha = (1 - p) * 0.72;
-          }
-          const pulseInner = rootLayer?.getChildByLabel('map_pulse_inner', true);
-          if (pulseInner) {
-            const b = 0.94 + Math.sin(firePhase * 1.1) * 0.1;
-            pulseInner.scale.set(b, b);
-            pulseInner.alpha = 0.22 + Math.sin(firePhase * 1.1) * 0.1;
-          }
           const compass = rootLayer?.getChildByLabel('map_compass_ring', true);
           if (compass) {
-            compass.rotation += 0.012;
+            compass.rotation += 0.005;
           }
           const pin = rootLayer?.getChildByLabel('map_loc_pin', true);
           if (pin) {
-            pin.y = -24 + Math.sin(firePhase * 1.4) * 2.6;
+            pin.y = -24 + Math.sin(firePhase * 0.56) * 2.2;
           }
 
           for (const e of embers) {

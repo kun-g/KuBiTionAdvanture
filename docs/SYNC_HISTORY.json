@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.17",
+      "release": "kubition-m24-ux-polish-and-recipe-fix.zip",
+      "syncedAt": "2026-12-07T10:47:41.347Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/21",
+      "notes": "M20: World Map FX, 100% Chinese Logs, Wilderness BigBox Isolation, Batch Storage & Bag-First Gifts；M24: Zero-Flash Texture Cache, Clean Camp, Multi-Variant Cook Recipes, 3-Part Flex, Item Pills & No °C"
+    },
+    {
       "version": "v0.1.16",
       "release": "kubition-m23-icons-and-dynamic-market.zip",
       "syncedAt": "2026-12-07T10:33:51.397Z",
