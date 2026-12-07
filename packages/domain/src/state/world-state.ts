@@ -91,6 +91,7 @@ export interface BattleState {
   readonly monsterPoisonTurns?: number;
   readonly monsterPoisonDmg?: number;
   readonly isBoss?: boolean;
+  readonly isElite?: boolean;
 }
 
 export interface FarmPlotState {
@@ -222,7 +223,8 @@ export type DomainEvent =
   | { readonly type: 'SCENE_CHANGED'; readonly from: SceneId; readonly to: SceneId; readonly placeId?: string | null }
   | { readonly type: 'RESOURCES_REGENERATED'; readonly daysPassed: number; readonly placesUpdated: number }
   | { readonly type: 'ROBBER_RAIDED'; readonly day: number; readonly stolen: Readonly<Record<string, number>>; readonly clueItemId: string | null; readonly clueCount: number; readonly defenseLevel: number }
-  | { readonly type: 'COMBAT_STARTED'; readonly monsterId: string; readonly prefixId: string | null; readonly monsterName: string }
+  | { readonly type: 'COMBAT_STARTED'; readonly monsterId: string; readonly prefixId: string | null; readonly monsterName: string; readonly isElite?: boolean }
+  | { readonly type: 'ELITE_ENCOUNTERED'; readonly monsterId: string; readonly monsterName: string; readonly prefixId: string }
   | { readonly type: 'COMBAT_MOVED'; readonly actor: 'player' | 'monster'; readonly distance: number }
   | { readonly type: 'COMBAT_HIT'; readonly actor: 'player' | 'monster'; readonly damage: number; readonly remainingHp: number }
   | { readonly type: 'COMBAT_STATUS_TICK'; readonly target: 'monster'; readonly status: 'poison'; readonly damage: number; readonly remainingHp: number; readonly turnsLeft: number }
@@ -350,6 +352,7 @@ export interface DomainCatalogView {
     readonly COOK_TIME_NEED: number;
     readonly ROBBER_DAY?: number;
     readonly STOLE?: number;
+    readonly UPPER_CHANCE?: number;
     readonly MAKE_SPEED_MUL?: number;
     readonly COOK_SPEED_MUL?: number;
     readonly BAG_BASE_SIZE?: number;
@@ -386,6 +389,7 @@ export interface DomainCatalogView {
     readonly factions?: readonly FactionCatalogDef[];
     readonly thiefConfig?: ThiefCatalogConfig;
     readonly securityBoxScienceId?: string;
+    readonly elitePrefixId?: string;
   };
   getItem(id: string): {
     readonly name: string;
@@ -574,6 +578,7 @@ export function createInitialWorldState(
       monsterPoisonTurns: 0,
       monsterPoisonDmg: 0,
       isBoss: false,
+      isElite: false,
     },
     robber: { active: false, cooldownDays: catalog.balance.ROBBER_DAY ?? 10 },
     events: {},

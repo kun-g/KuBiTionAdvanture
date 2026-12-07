@@ -31,6 +31,8 @@ export function createPixiStage(
   let rootLayer: Container | null = null;
   let emberLayer: Container | null = null;
   let particleLayer: Container | null = null;
+  let nightOverlayLayer: Container | null = null;
+  const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
   let fxLayer: Container | null = null;
   let mounted = false;
   let currentVm: GameViewModel | null = null;
@@ -161,6 +163,7 @@ export function createPixiStage(
     rootLayer.addChild(pill);
 
     const fireLbl = new pixi.Text({
+      resolution: dpr,
       text: tempText,
       style: new pixi.TextStyle({
         fontFamily: 'Inter, system-ui, sans-serif',
@@ -226,7 +229,8 @@ export function createPixiStage(
       node.addChild(tagBg);
 
       const txt = new pixi!.Text({
-        text: b.owned ? `${b.name} Lv.${b.level}` : `+ ${b.name}`,
+        resolution: dpr,
+      text: b.owned ? `${b.name} Lv.${b.level}` : `+ ${b.name}`,
         style: new pixi!.TextStyle({
           fontFamily: 'Inter, system-ui, sans-serif',
           fontSize: 10.5,
@@ -311,7 +315,8 @@ export function createPixiStage(
         badgeBg.roundRect(10, -24, 32, 15, 7).fill(0x16a34a);
         c.addChild(badgeBg);
         const badgeTxt = new pixi!.Text({
-          text: 'NEW',
+          resolution: dpr,
+      text: 'NEW',
           style: new pixi!.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 9, fontWeight: '800', fill: 0xffffff }),
         });
         badgeTxt.anchor.set(0.5);
@@ -329,7 +334,8 @@ export function createPixiStage(
       c.addChild(lblBg);
 
       const t = new pixi!.Text({
-        text: name,
+        resolution: dpr,
+      text: name,
         style: new pixi!.TextStyle({
           fontFamily: 'Inter, system-ui, sans-serif',
           fontSize: 11.5,
@@ -343,7 +349,8 @@ export function createPixiStage(
 
       if (sub) {
         const st = new pixi!.Text({
-          text: sub,
+          resolution: dpr,
+      text: sub,
           style: new pixi!.TextStyle({
             fontFamily: 'Inter, system-ui, sans-serif',
             fontSize: 9.5,
@@ -379,6 +386,7 @@ export function createPixiStage(
       .stroke({ color: 0x3b352e, width: 1 });
     rootLayer.addChild(legendBg);
     const legend = new pixi.Text({
+      resolution: dpr,
       text: `已解锁地点：${unlockedPlaces.length} / ${vm.places.length}`,
       style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 10.5, fill: 0xd6cfc2, fontWeight: '600' }),
     });
@@ -411,6 +419,7 @@ export function createPixiStage(
     rootLayer.addChild(headPill);
 
     const head = new pixi.Text({
+      resolution: dpr,
       text: `古老地牢 · 第 ${vm.dungeon.stairCount} / ${vm.dungeon.maxFloor} 层 · 第 ${vm.dungeon.roomCount} 室`,
       style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 13.5, fontWeight: '700', fill: 0xfde68a }),
     });
@@ -448,7 +457,8 @@ export function createPixiStage(
         .stroke({ color: pt.color, width: 1.6 });
       c.addChild(box);
       const t = new pixi.Text({
-        text: pt.label,
+        resolution: dpr,
+      text: pt.label,
         style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12, fill: 0xf2ede4, fontWeight: '600' }),
       });
       t.anchor.set(0.5);
@@ -506,6 +516,7 @@ export function createPixiStage(
     }
 
     const mTitle = new pixi.Text({
+      resolution: dpr,
       text: b ? (b.monsterName ?? '未知怪物') : '当前无战斗',
       style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 14, fontWeight: '700', fill: 0xfca5a5 }),
     });
@@ -515,6 +526,7 @@ export function createPixiStage(
     rootLayer.addChild(mTitle);
 
     const mHp = new pixi.Text({
+      resolution: dpr,
       text: b ? `HP ${b.monsterHp} / ${b.monsterMaxHp}` : '在野外探索中可能触发遭遇战',
       style: labelStyle!,
     });
@@ -566,6 +578,44 @@ export function createPixiStage(
     }
   }
 
+  function syncNightOverlay(vm: GameViewModel): void {
+    if (!nightOverlayLayer || !pixi) return;
+    clearContainer(nightOverlayLayer);
+    if (!vm.clock.isNight || vm.scene.current === 'home') return;
+
+    const sanRatio = Math.max(0, Math.min(1, vm.player.vitals.san / Math.max(1, vm.player.maxVital)));
+    const veilAlpha = Math.round((0.26 + (1 - sanRatio) * 0.34) * 100) / 100;
+
+    const veil = new pixi.Graphics();
+    veil.rect(0, 0, W, H).fill({ color: 0x050814, alpha: veilAlpha });
+    // Soft outer vignette pressure bands
+    veil.rect(0, 0, W, H).stroke({ color: 0x020308, width: 34, alpha: Math.min(0.85, veilAlpha + 0.25) });
+    veil.rect(14, 14, W - 28, H - 28).stroke({ color: 0x040712, width: 18, alpha: Math.min(0.7, veilAlpha + 0.12) });
+    nightOverlayLayer.addChild(veil);
+
+    const warnPill = new pixi.Graphics();
+    warnPill
+      .roundRect(W - 234, 12, 222, 26, 13)
+      .fill({ color: 0x0d1020, alpha: 0.88 })
+      .stroke({ color: 0x6366f1, width: 1, alpha: 0.7 });
+    nightOverlayLayer.addChild(warnPill);
+
+    const warnText = new pixi.Text({
+      resolution: dpr,
+      text: '🌙 野外夜幕降临 · 理智流失中',
+      style: new pixi.TextStyle({
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontSize: 11.5,
+        fill: 0xc7d2fe,
+        fontWeight: '600',
+      }),
+    });
+    warnText.anchor.set(0.5);
+    warnText.x = W - 123;
+    warnText.y = 25;
+    nightOverlayLayer.addChild(warnText);
+  }
+
   function redraw(): void {
     if (!mounted || !rootLayer || !currentVm) return;
     clearContainer(rootLayer);
@@ -576,6 +626,7 @@ export function createPixiStage(
     else drawCamp(currentVm);
     syncEmbers(activeTab === 'camp');
     syncWeatherParticles(activeTab === 'camp', currentVm.clock.weather.type, currentVm.clock.season === 'winter');
+    syncNightOverlay(currentVm);
   }
 
   return {
@@ -598,6 +649,8 @@ export function createPixiStage(
           backgroundColor: 0x11100e,
           antialias: true,
           autoDensity: true,
+          resolution: dpr,
+          roundPixels: true,
         });
         nextApp.canvas.style.width = '100%';
         nextApp.canvas.style.height = '100%';
@@ -608,8 +661,9 @@ export function createPixiStage(
         rootLayer = new pixi.Container();
         emberLayer = new pixi.Container();
         particleLayer = new pixi.Container();
+        nightOverlayLayer = new pixi.Container();
         fxLayer = new pixi.Container();
-        nextApp.stage.addChild(rootLayer, emberLayer, particleLayer, fxLayer);
+        nextApp.stage.addChild(rootLayer, emberLayer, particleLayer, nightOverlayLayer, fxLayer);
 
         nextApp.ticker.add(() => {
           firePhase += 0.06;
@@ -675,6 +729,7 @@ export function createPixiStage(
       rootLayer = null;
       emberLayer = null;
       particleLayer = null;
+      nightOverlayLayer = null;
       fxLayer = null;
     },
   };
