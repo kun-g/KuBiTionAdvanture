@@ -8,10 +8,10 @@ import { createClassicArtManifest } from '../../apps/web/src/assets/classic-mani
 describe('M33: Native 21:9 Wide Camp Backdrop, Solid Cooker v3 & Glow Layering, Always-Show Lv.0 & Water Full-Gain Fix', () => {
   it('1. Manifest resolves native 21:9 camp_backdrop_wide.jpg and solid building_cooker_tripod_v3.png on disk, with glow/embers layered beneath buildings', () => {
     const manifest = createClassicArtManifest();
-    expect(manifest.scenes.campBackdrop).toBe('/assets/camp_backdrop_wide.jpg');
+    expect(manifest.scenes.campBackdrop).toBe('/assets/camp_backdrop_wide_clean.jpg');
 
     const cooker = manifest.resolveBuilding('cooker', 0);
-    expect(cooker.spriteUrl).toBe('/assets/building_cooker_tripod_v3.png');
+    expect(cooker.spriteUrl).toBe('/assets/building_cooker_lv0.png');
     expect(cooker.x).toBe(708);
     expect(cooker.y).toBe(356);
 

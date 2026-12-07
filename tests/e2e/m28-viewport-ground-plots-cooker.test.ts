@@ -9,7 +9,7 @@ describe('M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Sub
   it('1. Cooker points to standalone /assets/building_cooker_tripod.png and file exists on disk', () => {
     const manifest = createClassicArtManifest();
     const cooker = manifest.resolveBuilding('cooker', 0);
-    expect(cooker.spriteUrl).toBe('/assets/building_cooker_tripod_v3.png');
+    expect(cooker.spriteUrl).toBe('/assets/building_cooker_lv0.png');
     expect(cooker.x).toBe(708);
     expect(cooker.y).toBe(356);
 
@@ -59,7 +59,7 @@ describe('M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Sub
     );
     expect(stageSrc).toContain('new ResizeObserver');
     expect(stageSrc).toContain('Math.max(viewW / tw, viewH / th)');
-    expect(stageSrc).toContain('(b) => manifest.hasBuildingSlot(b.buildingId) && (b.owned || b.unlocked)');
+    expect(stageSrc).toContain('(b) => manifest.hasBuildingSlot(b.buildingId) && (b.owned || (b.unlocked && b.role !== \'cooker\'))');
     expect(stageSrc).toContain('plotWrap.alpha = 0.35;');
     expect(stageSrc).toContain('hoverPill.visible = false;');
     expect(stageSrc).toContain('.sort((a, b) => a.vis.y - b.vis.y)');

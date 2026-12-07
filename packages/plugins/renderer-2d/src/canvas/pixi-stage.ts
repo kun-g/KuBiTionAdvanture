@@ -1,4 +1,6 @@
 const persistentTextureCache = new Map<string, import('pixi.js').Texture>();
+const persistentOutlineCache = new Map<string, import('pixi.js').Texture>();
+const inflightTextureLoads = new Set<string>();
 import { t } from '@kubition/application';
 import type { Application, Container, Graphics, TextStyle } from 'pixi.js';
 import type { DomainEvent, GameCommand, GameViewModel } from '@kubition/application';
@@ -72,7 +74,7 @@ export function createPixiStage(
   const textureCache = persistentTextureCache;
 
   function getCampWorldW(): number {
-    const campTex = manifest.scenes.campBackdrop ? textureCache.get(manifest.scenes.campBackdrop) : undefined;
+    const campTex = manifest.scenes.campBackdrop ? getCachedTexture(manifest.scenes.campBackdrop) : undefined;
     const nativeW = campTex && campTex.height > 0 ? Math.round(viewH * (campTex.width / campTex.height)) : Math.round(viewW * CAMP_PANORAMA_MUL);
     return Math.max(Math.round(viewW * CAMP_PANORAMA_MUL), nativeW);
   }
@@ -94,6 +96,67 @@ export function createPixiStage(
   function clearContainer(c: Container): void {
     const removed = c.removeChildren();
     for (const child of removed) child.destroy({ children: true });
+  }
+
+  function getCachedTexture(url: string | undefined): import('pixi.js').Texture | undefined {
+    if (!url) return undefined;
+    const tex = getCachedTexture(url);
+    if (tex && !tex.destroyed) return tex;
+    if (tex?.destroyed) textureCache.delete(url);
+    if (pixi && !inflightTextureLoads.has(url)) {
+      inflightTextureLoads.add(url);
+      pixi.Assets.load<import('pixi.js').Texture>(url)
+        .then((loaded) => {
+          if (loaded && !loaded.destroyed) {
+            textureCache.set(url, loaded);
+            if (mounted) redraw();
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inflightTextureLoads.delete(url);
+        });
+    }
+    return undefined;
+  }
+
+  function getProceduralOutlineTexture(
+    url: string,
+    sourceTex: import('pixi.js').Texture,
+    colorHex: string,
+    thicknessPx: number
+  ): import('pixi.js').Texture | null {
+    if (!pixi || typeof document === 'undefined') return null;
+    const key = `${url}::${colorHex}::${thicknessPx}`;
+    const cached = persistentOutlineCache.get(key);
+    if (cached && !cached.destroyed) return cached;
+    try {
+      const resource = (sourceTex.source as { resource?: unknown } | undefined)?.resource;
+      if (!resource) return null;
+      const srcW = Math.max(1, Math.round(sourceTex.width || 128));
+      const srcH = Math.max(1, Math.round(sourceTex.height || 128));
+      const pad = Math.ceil(thicknessPx) + 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = srcW + pad * 2;
+      canvas.height = srcH + pad * 2;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      const steps = 12;
+      for (let i = 0; i < steps; i++) {
+        const angle = (i / steps) * Math.PI * 2;
+        const ox = Math.cos(angle) * thicknessPx;
+        const oy = Math.sin(angle) * thicknessPx;
+        ctx.drawImage(resource as CanvasImageSource, pad + ox, pad + oy, srcW, srcH);
+      }
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = colorHex;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const outTex = pixi.Texture.from(canvas);
+      persistentOutlineCache.set(key, outTex);
+      return outTex;
+    } catch {
+      return null;
+    }
   }
 
   function addCoverSprite(
@@ -273,7 +336,7 @@ export function createPixiStage(
     rootLayer.addChild(bg);
 
     // Native 21:9 panoramic camp backdrop (single continuous sprite, cover-fitted with zero seams & zero black bars)
-    const campTex = manifest.scenes.campBackdrop ? textureCache.get(manifest.scenes.campBackdrop) : undefined;
+    const campTex = manifest.scenes.campBackdrop ? getCachedTexture(manifest.scenes.campBackdrop) : undefined;
     if (campTex) {
       const tw = Math.max(1, campTex.width || CAMP_REF_W);
       const th = Math.max(1, campTex.height || REF_H);
@@ -308,15 +371,67 @@ export function createPixiStage(
     glow.addChild(outerGlow);
     rootLayer.addChild(glow);
 
-    // Mount embers layer inside rootLayer BEFORE building sprites so sparks rise behind the cauldron
+    // Mount embers layer inside rootLayer BEFORE building sprites so sparks rise behind the cauldron/bonfire
     if (emberLayer) {
       emberLayer.x = 0;
       rootLayer.addChild(emberLayer);
     }
 
+    // When cooker is NOT built yet, render standalone central stone bonfire (replaced entirely once cooker is built)
+    const cookerView = vm.camp.find((b) => b.role === 'cooker');
+    const cookerOwned = Boolean(cookerView?.owned);
+    if (!cookerOwned) {
+      const bonfireTex = getCachedTexture(manifest.scenes.campBonfire);
+      if (bonfireTex) {
+        const bfNode = new pixi.Container();
+        bfNode.x = fire.x;
+        bfNode.y = fire.y - 12 * vpScale;
+        const bfSize = 104 * vpScale;
+        const bfSp = new pixi.Sprite(bonfireTex);
+        bfSp.anchor.set(0.5, 0.56);
+        bfSp.width = bfSize;
+        bfSp.height = bfSize;
+        bfNode.addChild(bfSp);
+        if (cookerView?.unlocked) {
+          bfNode.eventMode = 'static';
+          bfNode.cursor = 'pointer';
+          const hoverHint = new pixi.Container();
+          hoverHint.visible = false;
+          hoverHint.y = bfSize * 0.42;
+          const hText = cookerView.canBuild ? '可建 · 炊具' : '+ 炊具';
+          const hw = Math.max(74, hText.length * 11 + 16);
+          const hBg = new pixi.Graphics();
+          hBg.roundRect(-hw / 2, -10, hw, 20, 9).fill({ color: 0x12100d, alpha: 0.92 }).stroke({ color: cookerView.canBuild ? 0xf59e0b : 0x6b6052, width: 1.1 });
+          hoverHint.addChild(hBg);
+          const hLbl = new pixi.Text({
+            resolution: dpr,
+            text: hText,
+            style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 10.5, fill: cookerView.canBuild ? 0xfde68a : 0xe7e0d4, fontWeight: '600' }),
+          });
+          hLbl.anchor.set(0.5);
+          hoverHint.addChild(hLbl);
+          bfNode.addChild(hoverHint);
+          bfNode.on('pointerover', () => {
+            bfNode.scale.set(1.03);
+            hoverHint.visible = true;
+          });
+          bfNode.on('pointerout', () => {
+            bfNode.scale.set(1);
+            hoverHint.visible = false;
+          });
+          bfNode.on('pointertap', () => {
+            if (dragMoved) return;
+            if (onOpenBuild) onOpenBuild(cookerView.buildingId);
+            else onDispatch({ type: 'BUILD_OR_UPGRADE', buildingId: cookerView.buildingId });
+          });
+        }
+        rootLayer.addChild(bfNode);
+      }
+    }
+
     // Render owned buildings + unlocked unbuilt ground foundation markers, Y-sorted by perspective depth
     const visibleBuildings = vm.camp
-      .filter((b) => manifest.hasBuildingSlot(b.buildingId) && (b.owned || b.unlocked))
+      .filter((b) => manifest.hasBuildingSlot(b.buildingId) && (b.owned || (b.unlocked && b.role !== 'cooker')))
       .map((b, idx) => ({ b, vis: manifest.resolveBuilding(b.buildingId, idx) }))
       .sort((a, b) => a.vis.y - b.vis.y);
 
@@ -332,7 +447,7 @@ export function createPixiStage(
 
       const upgLevel = b.upgradeLevel ?? (vm.upgrades.find((u) => u.baseBuildingId === b.buildingId)?.currentLevel ?? 0);
       const resolvedSpriteUrl = manifest.resolveBuildingSprite(b.buildingId, upgLevel) ?? vis.spriteUrl;
-      const bTex = resolvedSpriteUrl ? textureCache.get(resolvedSpriteUrl) : undefined;
+      const bTex = resolvedSpriteUrl ? getCachedTexture(resolvedSpriteUrl) : undefined;
       if (b.owned && bTex) {
         const spriteSize = (isCooker ? 108 : 74 * depthScale) * vpScale;
         if (!isCooker) {
@@ -343,11 +458,52 @@ export function createPixiStage(
           node.addChild(shadow);
         }
 
+        const anchorY = isCooker ? 0.54 : 0.5;
+        const restOutlineTex = resolvedSpriteUrl
+          ? getProceduralOutlineTexture(resolvedSpriteUrl, bTex, '#F3E6C8', 2.4)
+          : null;
+        const hoverOutlineTex = resolvedSpriteUrl
+          ? getProceduralOutlineTexture(resolvedSpriteUrl, bTex, '#F6C86E', 5.2)
+          : null;
+
+        let restOutlineSp: import('pixi.js').Sprite | null = null;
+        let hoverOutlineSp: import('pixi.js').Sprite | null = null;
+        if (restOutlineTex) {
+          restOutlineSp = new pixi!.Sprite(restOutlineTex);
+          restOutlineSp.anchor.set(0.5, anchorY);
+          restOutlineSp.width = spriteSize * 1.04;
+          restOutlineSp.height = spriteSize * 1.04;
+          restOutlineSp.alpha = 0.55;
+          node.addChild(restOutlineSp);
+        }
+        if (hoverOutlineTex) {
+          hoverOutlineSp = new pixi!.Sprite(hoverOutlineTex);
+          hoverOutlineSp.anchor.set(0.5, anchorY);
+          hoverOutlineSp.width = spriteSize * 1.07;
+          hoverOutlineSp.height = spriteSize * 1.07;
+          hoverOutlineSp.alpha = 0.96;
+          hoverOutlineSp.visible = false;
+          node.addChild(hoverOutlineSp);
+        }
+
         const sp = new pixi!.Sprite(bTex);
-        sp.anchor.set(0.5, isCooker ? 0.54 : 0.5);
+        sp.anchor.set(0.5, anchorY);
         sp.width = spriteSize;
         sp.height = spriteSize;
         node.addChild(sp);
+
+        node.on('pointerover', () => {
+          if (restOutlineSp) restOutlineSp.visible = false;
+          if (hoverOutlineSp) hoverOutlineSp.visible = true;
+          sp.tint = 0xfffbeb;
+          node.scale.set(1.03);
+        });
+        node.on('pointerout', () => {
+          if (restOutlineSp) restOutlineSp.visible = true;
+          if (hoverOutlineSp) hoverOutlineSp.visible = false;
+          sp.tint = 0xffffff;
+          node.scale.set(1);
+        });
 
         const labelText = b.displayLabel || b.name;
         const labelW = Math.max(66, labelText.length * 11 + 22);
@@ -495,7 +651,7 @@ export function createPixiStage(
     bg.rect(0, 0, viewW, viewH).fill(0x1a1713);
     rootLayer.addChild(bg);
 
-    const mapTex = manifest.scenes.worldMapBackdrop ? textureCache.get(manifest.scenes.worldMapBackdrop) : undefined;
+    const mapTex = manifest.scenes.worldMapBackdrop ? getCachedTexture(manifest.scenes.worldMapBackdrop) : undefined;
     if (mapTex) {
       addCoverSprite(rootLayer, mapTex, 0.94);
     }
@@ -683,7 +839,7 @@ export function createPixiStage(
     bg.rect(0, 0, viewW, viewH).fill(0x0f0d0c);
     rootLayer.addChild(bg);
 
-    const dngTex = manifest.scenes.dungeonCorridor ? textureCache.get(manifest.scenes.dungeonCorridor) : undefined;
+    const dngTex = manifest.scenes.dungeonCorridor ? getCachedTexture(manifest.scenes.dungeonCorridor) : undefined;
     if (dngTex) {
       addCoverSprite(rootLayer, dngTex, 0.94);
     }
@@ -766,7 +922,7 @@ export function createPixiStage(
         : retScene?.current === 'home'
           ? manifest.scenes.campBackdrop
           : manifest.resolvePlaceBackdrop(retScene?.placeId ?? vm.scene.placeId);
-    const bgTex = bgUrl ? textureCache.get(bgUrl) : undefined;
+    const bgTex = bgUrl ? getCachedTexture(bgUrl) : undefined;
     if (bgTex) {
       addCoverSprite(rootLayer, bgTex, 0.78);
     }
@@ -792,7 +948,7 @@ export function createPixiStage(
     rootLayer.addChild(pCard);
 
     const pUrl = manifest.resolvePlayerPortrait();
-    const pTex = pUrl ? textureCache.get(pUrl) : undefined;
+    const pTex = pUrl ? getCachedTexture(pUrl) : undefined;
     if (pTex) {
       const pSp = new pixi.Sprite(pTex);
       pSp.anchor.set(0.5);
@@ -858,7 +1014,7 @@ export function createPixiStage(
 
     if (b?.monsterId) {
       const mVis = manifest.resolveMonster(b.monsterId);
-      const mTex = mVis.spriteUrl ? textureCache.get(mVis.spriteUrl) : undefined;
+      const mTex = mVis.spriteUrl ? getCachedTexture(mVis.spriteUrl) : undefined;
       if (mTex) {
         const sp = new pixi.Sprite(mTex);
         sp.anchor.set(0.5);
@@ -980,7 +1136,7 @@ export function createPixiStage(
     rootLayer.addChild(bg);
 
     const url = manifest.resolvePlaceBackdrop(vm.scene.placeId);
-    const tex = url ? textureCache.get(url) : undefined;
+    const tex = url ? getCachedTexture(url) : undefined;
     if (tex) {
       addCoverSprite(rootLayer, tex, night ? 0.72 : 0.94);
     }
@@ -1011,13 +1167,20 @@ export function createPixiStage(
     async mount(hostEl: HTMLElement): Promise<void> {
       try {
         pixi = await import('pixi.js');
-        await Promise.allSettled(
-          manifest.listReferencedSpriteUrls().map(async (url) => {
-            if (textureCache.has(url)) return;
-            const tex = await pixi!.Assets.load<import('pixi.js').Texture>(url);
-            if (tex) textureCache.set(url, tex);
-          })
-        );
+        const allUrls = manifest.listReferencedSpriteUrls();
+        const isPriorityCampUrl = (u: string) => u.includes('camp_') || u.includes('building_');
+        const priorityUrls = allUrls.filter(isPriorityCampUrl);
+        const secondaryUrls = allUrls.filter((u) => !isPriorityCampUrl(u));
+        const loadOne = async (url: string) => {
+          const existing = textureCache.get(url);
+          if (existing && !existing.destroyed) return;
+          const tex = await pixi!.Assets.load<import('pixi.js').Texture>(url);
+          if (tex && !tex.destroyed) textureCache.set(url, tex);
+        };
+        await Promise.allSettled(priorityUrls.map(loadOne));
+        void Promise.allSettled(secondaryUrls.map(loadOne)).then(() => {
+          if (mounted) redraw();
+        });
         labelStyle = new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12, fill: 0xf2ede4, fontWeight: '600' });
         viewW = Math.max(320, Math.round(hostEl.clientWidth || REF_W));
         viewH = Math.max(240, Math.round(hostEl.clientHeight || REF_H));

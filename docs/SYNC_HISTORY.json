@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.27",
+      "release": "kubition-m34-clean-bonfire-cooker-tiers-and-outline.zip",
+      "syncedAt": "2026-12-07T12:38:27.843Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/32",
+      "notes": "M25: 100% Make Table Icons (60/60, 78 Total) & Bonfire-Merged Camp Cooker；M26: Full-Bleed RPG Bag Cells, Full-Height Sub-Views, Pure Tripod Cooker & Clean Camp Canvas；M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Subtle Plots & Tripod Cooker Cache-Bust；M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Driven Building Labels；M33: Native 21:9 Wide Camp Backdrop, Solid Cooker v3 & Glow Layering, Always-Show Lv.0 & Water Full-Gain Fix；M34: Clean 21:9 Camp Backdrop, Bonfire/Cooker 4-Tier Evolution, Self-Healing Textures & Procedural Outline"
+    },
+    {
       "version": "v0.1.26",
       "release": "kubition-m33-wide-camp-cooker-v3-water-fix.zip",
       "syncedAt": "2026-12-07T12:32:02.395Z",
