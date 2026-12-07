@@ -72,13 +72,13 @@ describe('M8 Soul Details Black-Box Acceptance', () => {
 
     // Start combat with skeletonShooter (20m) while axe is equipped, then fire bow directly via weaponId!
     expect(engine.dispatch({ type: 'START_COMBAT', monsterId: 'skeletonShooter', forcedPrefixId: null }).ok).toBe(true);
-    expect(engine.getState().player.equip.hand).toBe('axe');
+    expect(engine.getState().player.equip.weapon).toBe('axe');
 
     const bowStrike = engine.dispatch({ type: 'COMBAT_ACTION', action: 'attack', weaponId: 'bow' });
     expect(bowStrike.ok).toBe(true);
     expect(bowStrike.events.some((e) => e.type === 'COMBAT_HIT' && e.actor === 'player')).toBe(true);
     expect(engine.getState().containers.bag?.items.arrow).toBe(4);
-    expect(engine.getState().player.equip.hand).toBe('bow');
+    expect(engine.getState().player.equip.weapon).toBe('bow');
   });
 
   it('Scenario AF: Silverbrook thief heist requires evilBook, yields loot on success or triggers guard ambush on failure', () => {

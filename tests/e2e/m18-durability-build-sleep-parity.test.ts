@@ -35,7 +35,7 @@ describe('M18: Durability Breakage Loop, Camp Build Sub-View, Clean BigBox & 1:1
     expect(brokenEv).toBeDefined();
     expect(brokenEv && brokenEv.type === 'ITEM_BROKEN' ? brokenEv.replacedWithSpare : true).toBe(false);
     expect(chopEngine.getState().containers.bag?.items.axe ?? 0).toBe(0);
-    expect(chopEngine.getState().player.equip.hand).toBeNull();
+    expect(chopEngine.getState().player.equip.weapon).toBeNull();
     expect(chopEngine.getState().player.durable.axe).toBeUndefined();
 
     // 2. Combat attack with spare axe (count=2, durable=1) deducts 1 axe and resets durability to full
@@ -65,7 +65,7 @@ describe('M18: Durability Breakage Loop, Camp Build Sub-View, Clean BigBox & 1:1
     }
     expect(sawSpareBreak).toBe(true);
     expect(combatEngine.getState().containers.bag?.items.axe).toBe(1);
-    expect(combatEngine.getState().player.equip.hand).toBe('axe');
+    expect(combatEngine.getState().player.equip.weapon).toBe('axe');
     expect(combatEngine.getState().player.durable.axe).toBeGreaterThan(1);
 
     // 3. Legacy save with durable <= 0 auto-heals on engine init
@@ -83,7 +83,7 @@ describe('M18: Durability Breakage Loop, Camp Build Sub-View, Clean BigBox & 1:1
     };
     const healedEngine = createGameEngine({ catalog, initialState: legacyBroken });
     expect(healedEngine.getState().containers.bag?.items.axe ?? 0).toBe(0);
-    expect(healedEngine.getState().player.equip.hand).toBeNull();
+    expect(healedEngine.getState().player.equip.weapon).toBeNull();
     expect(healedEngine.getState().player.durable.axe).toBeUndefined();
   });
 

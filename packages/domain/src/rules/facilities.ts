@@ -1,12 +1,14 @@
 import type { RandomPort } from '../prng.js';
 import { startCombat } from './combat.js';
-import type {
-  AlcoSlotState,
-  DomainCatalogView,
-  DomainEvent,
-  FarmPlotState,
-  TrapSlotState,
-  WorldState,
+import {
+  ALL_EQUIP_SLOTS,
+  type AlcoSlotState,
+  type DomainCatalogView,
+  type DomainEvent,
+  type EquipSlot,
+  type FarmPlotState,
+  type TrapSlotState,
+  type WorldState,
 } from '../state/world-state.js';
 import { addItemsToBox, computePassiveBonuses, consumeRequiredItems, hasRequiredItems, getTotalItemCount } from './inventory.js';
 import { advanceTime, clampVital, TRAP_CYCLE_HOURS } from './time.js';
@@ -748,6 +750,41 @@ export function toggleSecurityItem(
 export function normalizeWorldState(state: WorldState, catalog: DomainCatalogView): WorldState {
   let cur = state;
 
+  // 0. Self-heal legacy 4-slot saves into 6 independent EquipSlots (weapon/head/body/hand/foot/neck)
+  const rawEquip = (cur.player.equip ?? {}) as Partial<Record<EquipSlot, string | null>>;
+  const nextEquipMigrated: Record<EquipSlot, string | null> = {
+    weapon: rawEquip.weapon ?? null,
+    head: rawEquip.head ?? null,
+    body: rawEquip.body ?? null,
+    hand: rawEquip.hand ?? null,
+    foot: rawEquip.foot ?? null,
+    neck: rawEquip.neck ?? null,
+  };
+  let equipChanged = rawEquip.weapon === undefined || rawEquip.neck === undefined;
+  if (nextEquipMigrated.hand) {
+    const handDef = catalog.getItem(nextEquipMigrated.hand);
+    if (handDef && handDef.equipType !== 'hand') {
+      if (handDef.equipType === 'neck') {
+        if (!nextEquipMigrated.neck) nextEquipMigrated.neck = nextEquipMigrated.hand;
+        nextEquipMigrated.hand = null;
+        equipChanged = true;
+      } else if (handDef.type === 'weapon' || handDef.type === 'tool') {
+        if (!nextEquipMigrated.weapon) nextEquipMigrated.weapon = nextEquipMigrated.hand;
+        nextEquipMigrated.hand = null;
+        equipChanged = true;
+      }
+    }
+  }
+  if (equipChanged) {
+    cur = {
+      ...cur,
+      player: {
+        ...cur.player,
+        equip: nextEquipMigrated,
+      },
+    };
+  }
+
   // 1. Self-heal Tramp legacy save divergence
   const trampEvId = catalog.initialLoadout.trampEventId;
   const tradePlaceId = catalog.initialLoadout.tradePlaceId;
@@ -800,7 +837,7 @@ export function normalizeWorldState(state: WorldState, catalog: DomainCatalogVie
         nextDurable[itemId] = def.durable + passives.durableBonus;
       } else {
         delete nextDurable[itemId];
-        for (const slot of ['head', 'body', 'foot', 'hand'] as const) {
+        for (const slot of ALL_EQUIP_SLOTS) {
           if (nextEquip[slot] === itemId) nextEquip[slot] = null;
         }
       }

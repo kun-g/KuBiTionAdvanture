@@ -19,6 +19,7 @@ import {
   getTotalItemCount,
   hasRequiredItems,
   isBuildingUnlocked,
+  resolveEquipSlot,
   isNightHour,
   isPlaceUnlocked,
   type AlcoSlotState,
@@ -175,7 +176,7 @@ export interface BagItemView {
   readonly count: number;
   readonly canUse: boolean;
   readonly canEquip: boolean;
-  readonly equipSlot?: 'head' | 'body' | 'foot' | 'hand';
+  readonly equipSlot?: EquipSlot;
   readonly equipType?: string;
   readonly equipped: boolean;
   readonly durable?: number;
@@ -448,6 +449,32 @@ export interface GameViewModel {
       readonly refreshRemainingHours: number;
     }>;
   };
+  readonly character: {
+    readonly slots: ReadonlyArray<{
+      readonly slot: EquipSlot;
+      readonly slotLabel: string;
+      readonly item: BagItemView | null;
+    }>;
+    readonly stats: {
+      readonly damageReductionPct: number;
+      readonly meleeBonusPct: number;
+      readonly shootBonusPct: number;
+      readonly magicBonusPct: number;
+      readonly rangeBonus: number;
+      readonly tempBuff: number;
+      readonly travelSpeedBonusPct: number;
+      readonly collectSpeedBonusPct: number;
+      readonly makeSpeedBonusPct: number;
+      readonly cookSpeedBonusPct: number;
+      readonly runBonusPct: number;
+      readonly generation: number;
+    };
+    readonly activeTechs: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+      readonly desc: string;
+    }>;
+  };
 }
 
 function mapReqList(state: WorldState, req: Readonly<Record<string, number>>, catalog: ContentCatalogPort): readonly RequirementView[] {
@@ -626,13 +653,8 @@ function projectContainerItems(
         type: def?.type ?? 'met',
         count,
         canUse: Boolean(def?.canUse || restoreTags.length > 0),
-        canEquip: Boolean(def?.equipType || def?.type === 'weapon' || def?.type === 'tool' || def?.type === 'equip'),
-        equipSlot:
-          def?.equipType === 'head' || def?.equipType === 'body' || def?.equipType === 'foot'
-            ? def.equipType
-            : Boolean(def?.equipType || def?.type === 'weapon' || def?.type === 'tool' || def?.type === 'equip')
-              ? 'hand'
-              : undefined,
+        canEquip: resolveEquipSlot(def) !== null,
+        equipSlot: resolveEquipSlot(def) ?? undefined,
         equipType: def?.equipType,
         equipped: equippedIds.has(itemId),
         durable,
@@ -1320,12 +1342,12 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
 
   const pinnedSet = new Set(state.player.quickWeapons ?? []);
   const ownedWeaponIds = new Set<string>();
-  if (state.player.equip.hand) ownedWeaponIds.add(state.player.equip.hand);
+  if (state.player.equip.weapon) ownedWeaponIds.add(state.player.equip.weapon);
   for (const [id, c] of Object.entries(state.containers.bag?.items ?? {})) {
     if (c > 0 && catalog.getItem(id)?.type === 'weapon') ownedWeaponIds.add(id);
   }
   for (const wid of pinnedSet) {
-    if (getTotalItemCount(state, wid) > 0 || state.player.equip.hand === wid) ownedWeaponIds.add(wid);
+    if (getTotalItemCount(state, wid) > 0 || state.player.equip.weapon === wid) ownedWeaponIds.add(wid);
   }
   const quickWeapons = [...ownedWeaponIds]
     .map((itemId) => {
@@ -1637,6 +1659,91 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         anchorPlaceId: catalog.initialLoadout.tradePlaceId ?? null,
         tradeMul: catalog.balance.TRADE_MUL ?? 0.75,
         trades: list,
+      };
+    })(),
+    character: (() => {
+      const slotDefs: ReadonlyArray<{ readonly slot: EquipSlot; readonly label: string }> = [
+        { slot: 'weapon', label: '武器' },
+        { slot: 'head', label: '头部' },
+        { slot: 'body', label: '身体' },
+        { slot: 'hand', label: '护手' },
+        { slot: 'foot', label: '脚部' },
+        { slot: 'neck', label: '饰品' },
+      ];
+      const allItemById = new Map<string, BagItemView>();
+      for (const it of bagItems) allItemById.set(it.itemId, it);
+      for (const it of bigBoxItems) if (!allItemById.has(it.itemId)) allItemById.set(it.itemId, it);
+
+      const slots = slotDefs.map(({ slot, label }) => {
+        const eqId = state.player.equip[slot] ?? null;
+        if (!eqId) return { slot, slotLabel: label, item: null };
+        const existing = allItemById.get(eqId);
+        if (existing) return { slot, slotLabel: label, item: existing };
+        const projected = projectContainerItems({ [eqId]: 1 }, state, equippedIds, catalog)[0] ?? null;
+        return { slot, slotLabel: label, item: projected };
+      });
+
+      let armorDmgMul = 1;
+      let meleeEq = 0;
+      let shootEq = 0;
+      let magicEq = 0;
+      let tempBuff = 0;
+      let runBonus = 0;
+      for (const { slot } of slotDefs) {
+        const eqId = state.player.equip[slot];
+        if (!eqId) continue;
+        const eqDef = catalog.getItem(eqId);
+        if (!eqDef) continue;
+        const rawDmgMul = (eqDef as { readonly dmgMul?: number }).dmgMul;
+        if (typeof rawDmgMul === 'number' && rawDmgMul > 0 && rawDmgMul < 1) {
+          armorDmgMul *= rawDmgMul;
+        }
+        if (typeof eqDef.meleeMul === 'number') meleeEq += eqDef.meleeMul;
+        if (typeof eqDef.shootMul === 'number') shootEq += eqDef.shootMul;
+        if (typeof eqDef.magicMul === 'number') magicEq += eqDef.magicMul;
+        if (typeof eqDef.tempBuff === 'number') tempBuff += eqDef.tempBuff;
+        const rawRun = (eqDef as { readonly run?: number }).run;
+        if (typeof rawRun === 'number') runBonus += rawRun;
+      }
+      const defSkillLvl = state.player.skills.def ?? 0;
+      const totalDmgMul = armorDmgMul * Math.pow(0.9, defSkillLvl);
+      const damageReductionPct = Math.max(0, Math.min(95, Math.round((1 - totalDmgMul) * 100)));
+      const fighterBonus = (state.player.skills.fighter ?? 0) * 100;
+      const meleeBonusPct = Math.round(((state.player.skills.melee ?? 0) * 15) + fighterBonus + meleeEq * 100);
+      const shootBonusPct = Math.round(((state.player.skills.shoot ?? 0) * 15) + fighterBonus + shootEq * 100);
+      const magicBonusPct = Math.round(((state.player.skills.magic ?? 0) * 15) + fighterBonus + magicEq * 100);
+
+      const activeTechs: Array<{ readonly id: string; readonly name: string; readonly desc: string }> = [];
+      for (const sciId of catalog.listScienceIds()) {
+        if (state.player.skills[sciId]) {
+          const sDef = catalog.getScience(sciId);
+          if (sDef) activeTechs.push({ id: sciId, name: sDef.name ?? catalog.getItem(sciId)?.name ?? sciId, desc: catalog.getItem(sciId)?.desc ?? '' });
+        }
+      }
+      if (passives.lockBonusDays > 0) {
+        activeTechs.push({ id: '__lock__', name: `营地锁具 (+${passives.lockBonusDays}天防盗)`, desc: `延长强盗来袭间隔 ${passives.lockBonusDays} 天` });
+      }
+      if (passives.securityBoxLevel > 0) {
+        activeTechs.push({ id: '__secbox__', name: `保险箱 Lv.${passives.securityBoxLevel}`, desc: `遭遇偷盗时降低物资损失约 ${Math.min(90, passives.securityBoxLevel * 25)}%` });
+      }
+
+      return {
+        slots,
+        stats: {
+          damageReductionPct,
+          meleeBonusPct,
+          shootBonusPct,
+          magicBonusPct,
+          rangeBonus: state.player.skills.agile ?? 0,
+          tempBuff: Math.round(tempBuff * 10) / 10,
+          travelSpeedBonusPct: Math.round((1 - passives.travelSpeedMul) * 100),
+          collectSpeedBonusPct: Math.round((1 - passives.collectCostMul) * 100),
+          makeSpeedBonusPct: Math.round((1 - passives.makeSpeedMul) * 100),
+          cookSpeedBonusPct: Math.round((1 - passives.cookSpeedMul) * 100),
+          runBonusPct: Math.round(runBonus * 100),
+          generation: state.generation ?? 0,
+        },
+        activeTechs,
       };
     })(),
   };

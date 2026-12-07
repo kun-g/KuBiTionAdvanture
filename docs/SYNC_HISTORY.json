@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.36",
+      "release": "kubition-m44-equip-slots-and-character-panel.zip",
+      "syncedAt": "2026-12-07T14:53:07.838Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/41",
+      "notes": "M17: Right-Click Quick Item Actions & Full-Workshop Batch Crafting with Descriptions；M18: Durability Breakage Loop, Camp Build Sub-View, Clean BigBox & 1:1 Sleep Parity；M19: 1:1 Core Survival & Combat Formula Calibration (legacy/src/main.js)；M36: BigBox Put-All vs Store-Materials, Build List Upgrade Labels & Dynamic Bed Tier Names；M8 Soul Details Black-Box Acceptance；M44: 6-Slot Equipment Separation, Legacy Save Migration, Character Panel & Skill Book Log"
+    },
+    {
       "version": "v0.1.35",
       "release": "kubition-m43-academy-and-special-books.zip",
       "syncedAt": "2026-12-07T14:40:09.085Z",

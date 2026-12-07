@@ -36,7 +36,8 @@ export interface ThiefCatalogConfig {
   readonly cooldownHours: number;
   readonly lootPool: ReadonlyArray<{ readonly itemId: string; readonly count: number }>;
 }
-export type EquipSlot = 'head' | 'body' | 'hand' | 'foot';
+export type EquipSlot = 'weapon' | 'head' | 'body' | 'hand' | 'foot' | 'neck';
+export const ALL_EQUIP_SLOTS: readonly EquipSlot[] = ['weapon', 'head', 'body', 'hand', 'foot', 'neck'] as const;
 export type SceneId = 'home' | 'map' | 'place' | 'dungeon' | 'battle' | 'event';
 export type TempStatusId = 'veryCold' | 'cold' | 'cool' | 'nice' | 'warm' | 'hot' | 'veryHot';
 
@@ -625,7 +626,7 @@ export function createInitialWorldState(
     scene: { current: 'home', placeId: null, activeEventId: null },
     player: {
       vitals: { hp: 100, full: 100, moist: 100, ps: 100, san: 100, temp: 0 },
-      equip: { head: null, body: null, hand: loadout.starterHandEquip, foot: null },
+      equip: { weapon: loadout.starterHandEquip, head: null, body: null, hand: null, foot: null, neck: null },
       durable: { ...loadout.starterDurable },
       skills: {},
       cooldowns: { excrete: 0, shower: 0, thief: 0 },

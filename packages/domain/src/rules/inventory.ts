@@ -1,4 +1,4 @@
-import type { DomainCatalogView, DomainEvent, EquipSlot, PassiveBonuses, WorldState } from '../state/world-state.js';
+import { ALL_EQUIP_SLOTS, type DomainCatalogView, type DomainEvent, type EquipSlot, type PassiveBonuses, type WorldState } from '../state/world-state.js';
 import { clampVital } from './time.js';
 
 export function getAccessibleBoxIds(state: WorldState): readonly string[] {
@@ -433,6 +433,22 @@ export function useConsumableItem(
   };
 }
 
+export function resolveEquipSlot(def: { readonly type?: string; readonly equipType?: string } | undefined): EquipSlot | null {
+  if (!def) return null;
+  if (
+    def.equipType === 'head' ||
+    def.equipType === 'body' ||
+    def.equipType === 'hand' ||
+    def.equipType === 'foot' ||
+    def.equipType === 'neck'
+  ) {
+    return def.equipType;
+  }
+  if (def.type === 'weapon' || def.type === 'tool') return 'weapon';
+  if (def.type === 'equip') return 'body';
+  return null;
+}
+
 export function equipItem(
   state: WorldState,
   itemId: string,
@@ -443,8 +459,8 @@ export function equipItem(
   }
   const def = catalog.getItem(itemId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_ITEM', nextState: state };
-  const slot: EquipSlot =
-    def.equipType === 'head' || def.equipType === 'body' || def.equipType === 'foot' ? def.equipType : 'hand';
+  const slot = resolveEquipSlot(def);
+  if (!slot) return { ok: false, errorCode: 'NOT_EQUIPPABLE', nextState: state };
   const passives = computePassiveBonuses(state, catalog);
   const nextDurable = { ...state.player.durable };
   if (nextDurable[itemId] === undefined) {
@@ -635,7 +651,7 @@ export function consumeItemDurability(
     nextDurable[itemId] = fullDurable;
   } else {
     delete nextDurable[itemId];
-    for (const slot of ['head', 'body', 'foot', 'hand'] as const) {
+    for (const slot of ALL_EQUIP_SLOTS) {
       if (nextEquip[slot] === itemId) {
         nextEquip[slot] = null;
         unequippedSlot = slot;
