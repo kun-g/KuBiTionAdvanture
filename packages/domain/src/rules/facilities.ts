@@ -29,6 +29,7 @@ export function upgradeBuildingChain(
   upgradeId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const chain = catalog.getBuildingUpgradeChain?.(chainId);
   const def = chain?.[upgradeId];
   if (!chain || !def) return { ok: false, errorCode: 'UNKNOWN_UPGRADE', nextState: state, events: [] };
@@ -80,6 +81,7 @@ export function plantCrop(
   cropId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const farmBld = catalog.initialLoadout.farmBuildingId;
   if (farmBld && !state.buildings[farmBld]?.owned) {
     return { ok: false, errorCode: 'FARM_NOT_BUILT', nextState: state, events: [] };
@@ -125,6 +127,7 @@ export function harvestCrop(
   slotId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const fac = getFacilities(state);
   const plot = fac.farm.find((p) => p.id === slotId);
   if (!plot) return { ok: false, errorCode: 'UNKNOWN_FARM_SLOT', nextState: state, events: [] };
@@ -151,6 +154,7 @@ export function setTrap(
   trapId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const trapBld = catalog.initialLoadout.campTrapBuildingId;
   if (trapBld && !state.buildings[trapBld]?.owned) {
     return { ok: false, errorCode: 'TRAP_NOT_BUILT', nextState: state, events: [] };
@@ -199,6 +203,7 @@ export function harvestTrap(
   state: WorldState,
   slotId: string
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const fac = getFacilities(state);
   const slot = fac.traps.find((t) => t.id === slotId);
   if (!slot) return { ok: false, errorCode: 'UNKNOWN_TRAP_SLOT', nextState: state, events: [] };
@@ -219,6 +224,7 @@ export function startBrewing(
   recipeId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const alcoBld = catalog.initialLoadout.alcoBuildingId;
   if (alcoBld && !state.buildings[alcoBld]?.owned) {
     return { ok: false, errorCode: 'ALCO_NOT_BUILT', nextState: state, events: [] };
@@ -264,6 +270,7 @@ export function harvestBrewing(
   slotId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const fac = getFacilities(state);
   const slot = fac.alco.find((a) => a.id === slotId);
   if (!slot) return { ok: false, errorCode: 'UNKNOWN_ALCO_SLOT', nextState: state, events: [] };
@@ -290,6 +297,7 @@ export function drawWellWater(
   amount: number,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const wellBld = catalog.initialLoadout.wellBuildingId;
   const waterItem = catalog.initialLoadout.wellWaterItemId;
   if (wellBld && !state.buildings[wellBld]?.owned) {
@@ -330,6 +338,7 @@ export function useToilet(
   action: 'excrete' | 'shower',
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const toiletBld = catalog.initialLoadout.toiletBuildingId;
   if (toiletBld && !state.buildings[toiletBld]?.owned) {
     return { ok: false, errorCode: 'TOILET_NOT_BUILT', nextState: state, events: [] };
@@ -669,6 +678,7 @@ export function toggleSecurityItem(
   itemId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   if (!catalog.getItem(itemId)) {
     return { ok: false, errorCode: 'UNKNOWN_ITEM', nextState: state, events: [] };
   }

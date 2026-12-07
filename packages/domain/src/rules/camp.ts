@@ -61,12 +61,15 @@ export function collectResource(
     },
   };
 
-  const added = addItemsToBox(cur, 'bag', gained);
-  cur = added.nextState;
+  const nextGroundLoot: Record<string, number> = { ...(cur.groundLoot ?? {}) };
+  for (const [itemId, amt] of Object.entries(gained)) {
+    nextGroundLoot[itemId] = (nextGroundLoot[itemId] ?? 0) + amt;
+  }
+  cur = { ...cur, groundLoot: nextGroundLoot };
   const timeSpent = Math.max(0.1, Math.round(resDef.timeNeed * count * passives.collectCostMul * 100) / 100);
   const timed = advanceTime(cur, timeSpent, catalog);
   let nextState = timed.nextState;
-  const events: DomainEvent[] = [...added.events, ...timed.events];
+  const events: DomainEvent[] = [{ type: 'GROUND_LOOT_ADDED', items: gained }, ...timed.events];
 
   // Organic wild encounter roll based on place's monster pool
   if (rng && !nextState.dead && !nextState.battle.active && placeDef.mst) {
@@ -98,6 +101,7 @@ export function buildOrUpgrade(
   buildingId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const def = catalog.getBuilding(buildingId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_BUILDING', nextState: state, events: [] };
   if (!isBuildingUnlocked(state, def)) {
@@ -131,6 +135,7 @@ export function craftItem(
   count: number,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const def = catalog.getRecipe(station, recipeId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_RECIPE', nextState: state, events: [] };
   if (def.science && !state.player.skills[def.science]) {
@@ -163,6 +168,7 @@ export function cookRecipe(
   outputItemId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const recipe = catalog.getCookRecipes().find((r) => r.name === outputItemId);
   if (!recipe) return { ok: false, errorCode: 'UNKNOWN_COOK_RECIPE', nextState: state, events: [] };
 
@@ -188,6 +194,7 @@ export function researchScience(
   scienceId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const def = catalog.getScience(scienceId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_SCIENCE', nextState: state, events: [] };
   if (def.science && !state.player.skills[def.science]) {
@@ -218,7 +225,8 @@ export function sleepAtCamp(
   state: WorldState,
   hours: number,
   catalog: DomainCatalogView
-): { readonly ok: boolean; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const h = Math.max(1, Math.min(12, Math.floor(hours)));
   const max = catalog.balance.MAX_STATE;
   const timed = advanceTime(state, h, catalog);

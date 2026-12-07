@@ -40,6 +40,12 @@ export type EquipSlot = 'head' | 'body' | 'hand' | 'foot';
 export type SceneId = 'home' | 'map' | 'place' | 'dungeon' | 'battle' | 'event';
 export type TempStatusId = 'veryCold' | 'cold' | 'cool' | 'nice' | 'warm' | 'hot' | 'veryHot';
 
+export interface RegenSpeedInfo {
+  readonly level: 'stopped' | 'very_slow' | 'slow' | 'normal' | 'fast';
+  readonly label: string;
+  readonly color: string;
+}
+
 export interface TempStatus {
   readonly id: TempStatusId;
   readonly label: string;
@@ -156,6 +162,7 @@ export interface WorldState {
   };
 
   readonly containers: Readonly<Record<string, ContainerState>>;
+  readonly groundLoot?: Readonly<Record<string, number>>;
   readonly buildings: Readonly<Record<string, BuildingState>>;
   readonly buildingUpgrades?: Readonly<Record<string, readonly string[]>>;
   readonly facilities?: {
@@ -191,6 +198,10 @@ export type DomainEvent =
   | { readonly type: 'VITALS_CHANGED'; readonly delta: Partial<PlayerVitals>; readonly reason: string }
   | { readonly type: 'ITEM_GAINED'; readonly boxId: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'ITEM_CONSUMED'; readonly boxId: string; readonly itemId: string; readonly count: number }
+  | { readonly type: 'ITEM_DROPPED'; readonly boxId: string; readonly itemId: string; readonly count: number }
+  | { readonly type: 'GROUND_LOOT_ADDED'; readonly items: Readonly<Record<string, number>> }
+  | { readonly type: 'GROUND_LOOT_TAKEN'; readonly itemId: string; readonly count: number }
+  | { readonly type: 'GROUND_LOOT_CLEARED'; readonly discarded: Readonly<Record<string, number>> }
   | { readonly type: 'ITEMS_TRANSFERRED'; readonly fromBox: string; readonly toBox: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'DURABILITY_CHANGED'; readonly itemId: string; readonly remaining: number }
   | { readonly type: 'BUILDING_CHANGED'; readonly buildingId: string; readonly newLevel: number }
@@ -323,6 +334,7 @@ export interface PassiveBonuses {
   readonly sleepBonusMul: number;
   readonly toiletHasShower: boolean;
   readonly tradeMaxMul: number;
+  readonly travelSpeedMul: number;
 }
 
 /** Minimal read-only catalog shape needed by pure domain rules */
@@ -390,6 +402,7 @@ export interface DomainCatalogView {
     readonly tempDownMul?: number;
     readonly tempUpMul?: number;
     readonly tempBuff?: number;
+    readonly travelTimeMul?: number;
     readonly value?: number;
     readonly effect?: Readonly<Record<string, number>>;
   } | undefined;
@@ -531,6 +544,7 @@ export function createInitialWorldState(
       bag: { items: { ...loadout.starterBagItems }, capacity: loadout.bagCapacity },
       bigBox: { items: {}, capacity: loadout.bigBoxCapacity },
     },
+    groundLoot: {},
     buildings,
     buildingUpgrades: {},
     facilities: {

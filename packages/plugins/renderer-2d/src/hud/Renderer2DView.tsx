@@ -152,6 +152,14 @@ function formatEventLog(ev: DomainEvent): LogEntry | null {
       return { text: `✨ 开启第 ${ev.generation} 周目转生之旅`, tone: 'system' };
     case 'ACTION_REJECTED':
       return { text: `无法执行该操作（${ev.reasonCode}）`, tone: 'warn' };
+    case 'GROUND_LOOT_ADDED':
+      return { text: `搜刮发现物资，已暂存至临时拾取区（离开地点将丢弃未拿取物品）。`, tone: 'gain' };
+    case 'GROUND_LOOT_TAKEN':
+      return { text: `从临时拾取区收入背包 ×${ev.count}。`, tone: 'info' };
+    case 'GROUND_LOOT_CLEARED':
+      return { text: `离开地点，未拾取的临时物资已留在原地。`, tone: 'warn' };
+    case 'ITEM_DROPPED':
+      return { text: `已丢弃背包物品 ×${ev.count}。`, tone: 'warn' };
     case 'VITALS_CHANGED':
     case 'SCENE_CHANGED':
     case 'DURABILITY_CHANGED':
@@ -163,7 +171,7 @@ function formatEventLog(ev: DomainEvent): LogEntry | null {
 
 export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): React.ReactElement {
   const [vm, setVm] = useState<GameViewModel>(() => ctx.getViewModel());
-  const [sceneTab, setSceneTab] = useState<VisualTab>('camp');
+  const [outboundMap, setOutboundMap] = useState(false);
   const [sideTab, setSideTab] = useState<SideTab>('actions');
   const [studioTab, setStudioTab] = useState<StudioSubTab>('make');
   const [campSubTab, setCampSubTab] = useState<CampSubTab>('build');
@@ -179,8 +187,14 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<PixiStageController | null>(null);
   const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sceneTabRef = useRef<VisualTab>(sceneTab);
-  sceneTabRef.current = sceneTab;
+  const deriveVisualTab = (nextVm: GameViewModel, showMap: boolean): VisualTab => {
+    if (nextVm.battle) return 'battle';
+    if (nextVm.dungeon.active) return 'dungeon';
+    if (nextVm.scene.current === 'place') return 'map';
+    return showMap ? 'map' : 'camp';
+  };
+  const outboundMapRef = useRef(outboundMap);
+  outboundMapRef.current = outboundMap;
 
   const dispatchWithFeedback = (cmd: GameCommand, feedback?: string): void => {
     const res = ctx.dispatch(cmd);
@@ -198,17 +212,19 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
     if (canvasHostRef.current) {
       void stage.mount(canvasHostRef.current).then(() => {
-        stage.update(ctx.getViewModel(), sceneTabRef.current);
+        stage.update(ctx.getViewModel(), deriveVisualTab(ctx.getViewModel(), outboundMapRef.current));
       });
     }
 
     const unsub = ctx.subscribe((nextVm: GameViewModel, events: readonly DomainEvent[]) => {
       setVm(nextVm);
-      if (nextVm.battle) setSceneTab('battle');
-      else if (nextVm.dungeon.active) setSceneTab('dungeon');
-      else if (nextVm.scene.current === 'place' && sceneTabRef.current === 'camp') setSceneTab('map');
-      else if (nextVm.scene.current === 'home' && sceneTabRef.current === 'dungeon') setSceneTab('camp');
-      stage.update(nextVm, nextVm.battle ? 'battle' : nextVm.dungeon.active ? 'dungeon' : sceneTabRef.current, events);
+      if (nextVm.scene.current !== 'home') {
+        setOutboundMap(false);
+        setSideTab((prev) => (prev === 'studio' || prev === 'camp' ? 'actions' : prev));
+        setBagContainerTab('bag');
+      }
+      const nextShowMap = nextVm.scene.current === 'home' ? outboundMapRef.current : false;
+      stage.update(nextVm, deriveVisualTab(nextVm, nextShowMap), events);
       if (events.length > 0) {
         for (const ev of events) {
           if ((ev.type === 'EVENT_RESOLVED' || ev.type === 'EVENT_BLOCKED_DIALOG') && ev.dialog.length > 0) {
@@ -231,8 +247,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   }, [ctx]);
 
   useEffect(() => {
-    stageRef.current?.update(vm, sceneTab);
-  }, [sceneTab, vm]);
+    stageRef.current?.update(vm, deriveVisualTab(vm, outboundMap));
+  }, [outboundMap, vm]);
 
   const v = vm.player.vitals;
   const allStationItems = vm.studio[studioTab];
@@ -270,9 +286,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       <section className="kr2d-main">
         <div className="kr2d-vitals">
           <div className="kr2d-clock">
-            <span>第 {vm.clock.day} 日 · {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00</span>
+            <span title={`精确时间：${String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00`}>
+              {SEASON_LABELS[vm.clock.season]} · 第 {vm.clock.day} 日 {vm.clock.timeOfDayLabel} · {vm.scene.placeName}
+            </span>
             <span className="kr2d-pill">
-              {vm.clock.isNight ? '🌙 夜晚' : '☀️ 白天'} · {SEASON_LABELS[vm.clock.season]} · {vm.clock.weather.label} · {vm.clock.envTemp}°C · {vm.scene.placeName}
+              {vm.clock.isNight ? '🌙' : '☀️'} {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00 · {vm.clock.weather.label} · {vm.clock.envTemp}°C
             </span>
             {vm.faction.choiceName && (
               <span className="kr2d-pill" style={{ borderColor: '#A78BFA', color: '#C4B5FD' }}>
@@ -297,21 +315,40 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           </div>
         </div>
 
-        <div className="kr2d-tabs desktop-only">
-          <button type="button" className={`kr2d-tab ${sceneTab === 'camp' ? 'active' : ''}`} onClick={() => setSceneTab('camp')}>
-            营地视图
-          </button>
-          <button type="button" className={`kr2d-tab ${sceneTab === 'map' ? 'active' : ''}`} onClick={() => setSceneTab('map')}>
-            节点大地图
-          </button>
-          {vm.dungeon.unlocked && (
-            <button type="button" className={`kr2d-tab ${sceneTab === 'dungeon' ? 'active' : ''}`} onClick={() => setSceneTab('dungeon')}>
-              地牢 ({vm.dungeon.deepest}/{vm.dungeon.maxFloor})
-            </button>
-          )}
-          <button type="button" className={`kr2d-tab ${sceneTab === 'battle' ? 'active' : ''}`} onClick={() => setSceneTab('battle')}>
-            战斗演出
-          </button>
+        <div className="kr2d-tabs desktop-only" style={{ justifyContent: 'space-between', alignItems: 'center', padding: '6px 12px' }}>
+          <div style={{ fontSize: 12.5, fontWeight: 600, color: '#F2EDE4' }}>
+            {vm.battle
+              ? `⚔️ 遭遇战斗：${vm.battle.monsterName ?? '敌人'}`
+              : vm.dungeon.active
+                ? `🕯️ 古老地牢 · 第 ${vm.dungeon.stairCount}/${vm.dungeon.maxFloor} 层`
+                : vm.scene.current === 'place'
+                  ? `🌲 野外探索：${vm.scene.placeName}`
+                  : outboundMap
+                    ? '🗺️ 出门选点（选择目的地出发）'
+                    : '🏕️ 营地（家）'}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {vm.scene.current === 'home' && !vm.battle && !vm.dungeon.active && (
+              <button
+                type="button"
+                className={`kr2d-btn ${outboundMap ? '' : 'primary'}`}
+                style={{ padding: '4px 12px', fontSize: 12 }}
+                onClick={() => setOutboundMap((v) => !v)}
+              >
+                {outboundMap ? '返回营地' : '出门'}
+              </button>
+            )}
+            {vm.scene.current === 'place' && !vm.battle && (
+              <button
+                type="button"
+                className="kr2d-btn primary"
+                style={{ padding: '4px 12px', fontSize: 12 }}
+                onClick={() => dispatchWithFeedback({ type: 'RETURN_HOME' }, `返回营地 (${vm.scene.returnHomeHours}h)`)}
+              >
+                回家（耗时 {vm.scene.returnHomeHours}h）
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="kr2d-stage-wrap">
@@ -335,10 +372,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         <div className="kr2d-tabs" style={{ overflowX: 'auto' }}>
           {([
             ['actions', '行动'],
-            ['studio', '工坊'],
-            ['camp', '建造'],
+            ...(vm.scene.current === 'home' ? ([['studio', '工坊'], ['camp', '建造']] as const) : ([] as const)),
             ['events', vm.events.length > 0 ? `奇遇(${vm.events.length})` : '奇遇'],
-            ['bag', vm.bigBox.owned ? '背包/箱' : '背包'],
+            ['bag', vm.scene.current === 'home' && vm.bigBox.owned ? '背包/箱' : '背包'],
             ['log', '日志'],
           ] as const).map(([id, label]) => (
             <button key={id} type="button" className={`kr2d-tab ${sideTab === id ? 'active' : ''}`} onClick={() => setSideTab(id)}>
@@ -352,7 +388,93 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               <div style={{ fontSize: 11.5, color: '#A69C8E', marginBottom: 6 }}>
                 当前位置：<strong style={{ color: '#F2EDE4' }}>{vm.scene.placeName}</strong>
               </div>
-              {vm.availableActions.map((a) => (
+              {vm.scene.current === 'place' && vm.groundLoot.length > 0 && (
+                <div style={{ marginBottom: 10, padding: 10, borderRadius: 8, background: '#241F19', border: '1px solid #D97706' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: '#FDE68A' }}>
+                      🎒 野外临时拾取区（背包 {vm.bag.used}/{vm.bag.capacity}）
+                    </span>
+                    <button
+                      type="button"
+                      className="kr2d-btn primary"
+                      style={{ padding: '3px 9px', fontSize: 11 }}
+                      onClick={() => dispatchWithFeedback({ type: 'TAKE_GROUND_LOOT', itemId: 'all', count: 'all' }, '全部拾取')}
+                    >
+                      全部拾取
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 10.5, color: '#A69C8E', marginBottom: 6 }}>
+                    离开地点或回家时，未收入背包的物资将自动丢弃；背包满时请先到「背包」丢弃多余物品。
+                  </div>
+                  {vm.groundLoot.map((g) => (
+                    <div className="kr2d-row" key={g.itemId} style={{ padding: '5px 0' }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {g.name} <span style={{ color: '#4ADE80' }}>×{g.count}</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="kr2d-btn"
+                          style={{ padding: '3px 7px', fontSize: 11 }}
+                          onClick={() => dispatchWithFeedback({ type: 'TAKE_GROUND_LOOT', itemId: g.itemId, count: 1 })}
+                        >
+                          拿1
+                        </button>
+                        <button
+                          type="button"
+                          className="kr2d-btn primary"
+                          style={{ padding: '3px 7px', fontSize: 11 }}
+                          onClick={() => dispatchWithFeedback({ type: 'TAKE_GROUND_LOOT', itemId: g.itemId, count: 'all' })}
+                        >
+                          全拿
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {vm.scene.current === 'place' && vm.placeResources.length > 0 && (
+                <div style={{ marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#D6CFC2', marginBottom: 6 }}>
+                    当地资源点（采集后先进入临时拾取区）
+                  </div>
+                  {vm.placeResources.map((r) => (
+                    <div className="kr2d-row" key={r.resourceId}>
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>
+                          {r.name}
+                          <span style={{ fontSize: 11, color: '#A69C8E', marginLeft: 6 }}>
+                            储量 {r.remaining}/{r.cap}
+                          </span>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: r.regen.color, marginLeft: 6 }}>
+                            再生：{r.regen.label}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>
+                          耗时 {r.timeNeed}h{r.psCost > 0 ? ` · 体力 -${r.psCost}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`kr2d-btn ${r.canCollect ? 'primary' : ''}`}
+                        style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        disabled={!r.canCollect}
+                        onClick={() =>
+                          dispatchWithFeedback(
+                            { type: 'COLLECT_RESOURCE', placeId: vm.scene.placeId!, resourceId: r.resourceId, times: 1 },
+                            `采集 ${r.name}`
+                          )
+                        }
+                      >
+                        采集
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {vm.availableActions.filter((a) => !(vm.scene.current === 'place' && a.command.type === 'COLLECT_RESOURCE')).map((a) => (
                 <div className="kr2d-row" key={a.id}>
                   <div>
                     <div style={{ fontSize: 13.5, fontWeight: 600 }}>
@@ -1094,6 +1216,22 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             使用
                           </button>
                         )}
+                        {activeBoxId === 'bag' && (
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '4px 8px', fontSize: 11, color: '#FCA5A5' }}
+                            title="丢弃物品以腾出背包格（Shift 丢弃1个）"
+                            onClick={(e) =>
+                              dispatchWithFeedback(
+                                { type: 'DROP_BAG_ITEM', itemId: selectedBagItem.itemId, count: e.shiftKey ? 1 : 'all' },
+                                `丢弃 ${selectedBagItem.name}`
+                              )
+                            }
+                          >
+                            丢弃
+                          </button>
+                        )}
                         {selectedBagItem.equipType && !selectedBagItem.equipped && (
                           <button
                             type="button"
@@ -1104,7 +1242,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             装备
                           </button>
                         )}
-                        {vm.bigBox.owned && (
+                        {vm.scene.current === 'home' && vm.bigBox.owned && (
                           <>
                             <button
                               type="button"
@@ -1212,8 +1350,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       </aside>
 
       <nav className="kr2d-mobile-nav" aria-label="移动端底部导航">
-        <button type="button" className={`kr2d-mbtn ${sceneTab === 'camp' && sideTab === 'actions' ? 'active' : ''}`} onClick={() => { setSceneTab('camp'); setSideTab('actions'); }}>⛺ 营地</button>
-        <button type="button" className={`kr2d-mbtn ${sceneTab === 'map' || sceneTab === 'dungeon' ? 'active' : ''}`} onClick={() => { setSceneTab('map'); setSideTab('actions'); }}>🗺️ 探索</button>
+        <button type="button" className={`kr2d-mbtn ${vm.scene.current === 'home' && !outboundMap && sideTab === 'actions' ? 'active' : ''}`} onClick={() => { setOutboundMap(false); setSideTab('actions'); }}>⛺ 营地</button>
+        <button type="button" className={`kr2d-mbtn ${outboundMap || vm.scene.current === 'place' ? 'active' : ''}`} onClick={() => { setOutboundMap(true); setSideTab('actions'); }}>🗺️ 探索</button>
         <button type="button" className={`kr2d-mbtn ${sideTab === 'studio' ? 'active' : ''}`} onClick={() => setSideTab('studio')}>⚒️ 工坊</button>
         <button type="button" className={`kr2d-mbtn ${sideTab === 'events' || sideTab === 'bag' ? 'active' : ''}`} onClick={() => setSideTab(sideTab === 'events' ? 'bag' : 'events')}>📜 奇遇/包</button>
       </nav>

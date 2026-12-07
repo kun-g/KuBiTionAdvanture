@@ -3,6 +3,10 @@ import {
   computeEnvTemperature,
   computePassiveBonuses,
   describeBodyTemperature,
+  describeTimeOfDay,
+  describeRegenSpeed,
+  computeTravelTime,
+  type RegenSpeedInfo,
   getTotalItemCount,
   hasRequiredItems,
   isBuildingUnlocked,
@@ -164,6 +168,7 @@ export interface GameViewModel {
     readonly bodyTemp: number;
     readonly tempStatus: TempStatus;
     readonly weather: WeatherState;
+    readonly timeOfDayLabel: string;
   };
   readonly player: {
     readonly vitals: PlayerVitals;
@@ -175,6 +180,7 @@ export interface GameViewModel {
     readonly current: SceneId;
     readonly placeId: string | null;
     readonly placeName: string;
+    readonly returnHomeHours: number;
   };
   readonly camp: readonly CampBuildingView[];
   readonly upgrades: readonly BuildingUpgradeChainView[];
@@ -308,6 +314,22 @@ export interface GameViewModel {
     readonly cooldownHours: number;
     readonly canAttempt: boolean;
   };
+  readonly groundLoot: ReadonlyArray<{
+    readonly itemId: string;
+    readonly name: string;
+    readonly count: number;
+    readonly desc: string;
+  }>;
+  readonly placeResources: ReadonlyArray<{
+    readonly resourceId: string;
+    readonly name: string;
+    readonly remaining: number;
+    readonly cap: number;
+    readonly timeNeed: number;
+    readonly psCost: number;
+    readonly regen: RegenSpeedInfo;
+    readonly canCollect: boolean;
+  }>;
   readonly securityBox: {
     readonly protectedItems: readonly string[];
     readonly capacity: number;
@@ -603,7 +625,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       visited,
       unlocked,
       isNew: unlocked && !visited,
-      timeNeed: def.timeNeed ?? 1,
+      timeNeed: computeTravelTime(state, def.timeNeed ?? 1, catalog),
       resourceSummary: computePlaceResourceSummary(def, catalog),
       isDungeonEntry: def.entry === 'dungeon',
     };
@@ -900,6 +922,43 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     capacity: 2 + secLevel * 2,
   };
 
+  const timeOfDayLabel = describeTimeOfDay(state.time.hour);
+  const activePlaceDef = state.scene.current === 'place' && state.scene.placeId ? catalog.getPlace(state.scene.placeId) : undefined;
+  const returnHomeHours = activePlaceDef ? computeTravelTime(state, activePlaceDef.timeNeed ?? 1, catalog) : 0;
+
+  const groundLoot = Object.entries(state.groundLoot ?? {})
+    .filter(([, count]) => count > 0)
+    .map(([itemId, count]) => {
+      const def = catalog.getItem(itemId);
+      return {
+        itemId,
+        name: def?.name ?? itemId,
+        count,
+        desc: def?.desc ?? '',
+      };
+    });
+
+  const placeResources =
+    state.scene.current === 'place' && state.scene.placeId && activePlaceDef?.resource
+      ? Object.entries(activePlaceDef.resource).map(([resourceId, rdef]) => {
+          const cap = rdef.initAmount ?? 15;
+          const remaining = state.places[state.scene.placeId!]?.remainingResources[resourceId] ?? cap;
+          const timeNeed = Math.max(0.1, Math.round(rdef.timeNeed * passives.collectCostMul * 100) / 100);
+          const psCost = Math.round((rdef.require?.ps ?? 0) * passives.collectCostMul * 100) / 100;
+          const regen = describeRegenSpeed(rdef.circle ?? 0, state.season);
+          return {
+            resourceId,
+            name: rdef.name,
+            remaining,
+            cap,
+            timeNeed,
+            psCost,
+            regen,
+            canCollect: remaining >= 1 && state.player.vitals.ps >= psCost,
+          };
+        })
+      : [];
+
   const canReincarnate = Boolean(
     state.dead ||
     state.maouLevel > 0 ||
@@ -910,9 +969,9 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     dead: state.dead,
     deathCause: state.deathCause,
     generation: state.generation,
-    clock: { day: state.time.day, hour: state.time.hour, season: state.season, isNight: night, envTemp, bodyTemp, tempStatus, weather },
+    clock: { day: state.time.day, hour: state.time.hour, season: state.season, isNight: night, envTemp, bodyTemp, tempStatus, weather, timeOfDayLabel },
     player: { vitals: state.player.vitals, maxVital: catalog.balance.MAX_STATE, equip: state.player.equip, durable: state.player.durable },
-    scene: { current: state.scene.current, placeId: state.scene.placeId, placeName },
+    scene: { current: state.scene.current, placeId: state.scene.placeId, placeName, returnHomeHours },
     camp,
     upgrades,
     facilities,
@@ -959,6 +1018,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     faction: { choice: factionChoice, choiceName: factionChoiceName, options: factionOptions },
     quickWeapons,
     thief,
+    groundLoot,
+    placeResources,
     securityBox,
     battle: state.battle.active ? state.battle : null,
   };
