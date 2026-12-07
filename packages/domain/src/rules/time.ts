@@ -1,6 +1,8 @@
-import type { DomainCatalogView, DomainEvent, Season, WorldState } from '../state/world-state.js';
+import type { DomainCatalogView, DomainEvent, PlaceState, Season, TempStatus, WorldState } from '../state/world-state.js';
+import { computePassiveBonuses } from './inventory.js';
 
 const SEASON_ORDER: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
+const COMFORT_TEMP = 20;
 
 export function isNightHour(hour: number, catalog: DomainCatalogView): boolean {
   return hour >= catalog.balance.NIGHT_BEGIN || hour < catalog.balance.NIGHT_END;
@@ -23,8 +25,174 @@ export function computeEnvTemperature(season: Season, night: boolean): number {
   return night ? base[season][1] : base[season][0];
 }
 
+export function computeBodyTemperature(state: WorldState, catalog: DomainCatalogView, envTempOverride?: number): number {
+  const night = isNightHour(state.time.hour, catalog);
+  const baseEnv = envTempOverride ?? computeEnvTemperature(state.season, night);
+  const campfireWarmth = state.scene.current === 'home' && baseEnv < COMFORT_TEMP ? Math.min(10, COMFORT_TEMP - baseEnv) : 0;
+
+  let tempBuff = 0;
+  let downMul = 1;
+  let upMul = 1;
+
+  for (const itemId of Object.values(state.player.equip)) {
+    if (!itemId) continue;
+    const def = catalog.getItem(itemId);
+    if (!def) continue;
+    if (typeof def.tempBuff === 'number') tempBuff += def.tempBuff;
+    if (typeof def.tempDownMul === 'number' && def.tempDownMul > 0 && def.tempDownMul < 1) {
+      downMul *= def.tempDownMul;
+    }
+    if (typeof def.tempUpMul === 'number' && def.tempUpMul > 0 && def.tempUpMul < 1) {
+      upMul *= def.tempUpMul;
+    }
+  }
+
+  const shifted = baseEnv + campfireWarmth + tempBuff;
+  const perceived =
+    shifted < COMFORT_TEMP
+      ? COMFORT_TEMP - (COMFORT_TEMP - shifted) * downMul
+      : COMFORT_TEMP + (shifted - COMFORT_TEMP) * upMul;
+
+  return Math.round(perceived * 10) / 10;
+}
+
+export function describeBodyTemperature(bodyTemp: number): TempStatus {
+  if (bodyTemp >= 36) return { id: 'veryHot', label: '酷暑', desc: '迅速地流失大量水分。' };
+  if (bodyTemp >= 29) return { id: 'hot', label: '炎热', desc: '轻易地流失水分。' };
+  if (bodyTemp >= 24) return { id: 'warm', label: '温暖', desc: '开始感觉到温热了。' };
+  if (bodyTemp >= 12) return { id: 'nice', label: '舒适', desc: '这是最为舒适的温度。' };
+  if (bodyTemp >= 4) return { id: 'cool', label: '微凉', desc: '开始感觉到凉意了。' };
+  if (bodyTemp >= -4) return { id: 'cold', label: '寒冷', desc: '开始流失体力值，之后便会侵蚀生命。' };
+  return { id: 'veryCold', label: '极寒', desc: '迅速流失体力值，之后便会侵蚀生命。' };
+}
+
 export function clampVital(value: number, max: number): number {
   return Math.max(0, Math.min(max, Math.round(value * 100) / 100));
+}
+
+function regeneratePlaceResources(
+  places: Readonly<Record<string, PlaceState>>,
+  addedDays: number,
+  season: Season,
+  catalog: DomainCatalogView
+): { readonly nextPlaces: Readonly<Record<string, PlaceState>>; readonly placesUpdated: number } {
+  if (addedDays <= 0 || season === 'winter') {
+    return { nextPlaces: places, placesUpdated: 0 };
+  }
+  const nextPlaces: Record<string, PlaceState> = { ...places };
+  let placesUpdated = 0;
+
+  for (const [placeId, pState] of Object.entries(places)) {
+    const def = catalog.getPlace(placeId);
+    if (!def?.resource) continue;
+    let changed = false;
+    const nextRem: Record<string, number> = { ...pState.remainingResources };
+    for (const [resId, resDef] of Object.entries(def.resource)) {
+      const cap = resDef.initAmount ?? 15;
+      const circle = resDef.circle ?? 0;
+      const cur = nextRem[resId] ?? cap;
+      if (circle > 0 && cur < cap) {
+        const gain = Math.max(1, Math.round(circle * 2 * addedDays));
+        const updated = Math.min(cap, cur + gain);
+        if (updated !== cur) {
+          nextRem[resId] = updated;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      nextPlaces[placeId] = { ...pState, remainingResources: nextRem };
+      placesUpdated += 1;
+    }
+  }
+
+  return { nextPlaces, placesUpdated };
+}
+
+function resolveDailyRobberCheck(
+  state: WorldState,
+  addedDays: number,
+  nextDay: number,
+  catalog: DomainCatalogView
+): { readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (addedDays <= 0 || state.dead) {
+    return { nextState: state, events: [] };
+  }
+  const passives = computePassiveBonuses(state, catalog);
+  const baseInterval = catalog.balance.ROBBER_DAY ?? 10;
+  let cooldown = state.robber.cooldownDays - addedDays;
+  if (cooldown > 0) {
+    return {
+      nextState: { ...state, robber: { ...state.robber, cooldownDays: cooldown } },
+      events: [],
+    };
+  }
+
+  // Trigger robber raid
+  const trapId = catalog.initialLoadout.campTrapBuildingId;
+  const hasTrap = Boolean(trapId && state.buildings[trapId]?.owned);
+  const defenseLevel = passives.lockBonusDays + (hasTrap ? 1 : 0);
+  const baseStole = catalog.balance.STOLE ?? 0.3;
+  const theftRatio = Math.max(0.05, baseStole - defenseLevel * 0.06);
+
+  const equippedIds = new Set(Object.values(state.player.equip).filter((x): x is string => Boolean(x)));
+  const clueId = catalog.initialLoadout.robberClueItemId ?? null;
+
+  const containers: Record<string, { items: Record<string, number>; capacity: number; isDone?: boolean }> = {};
+  for (const [k, v] of Object.entries(state.containers)) {
+    containers[k] = { ...v, items: { ...v.items } };
+  }
+
+  const stolen: Record<string, number> = {};
+  const targetOrder: Array<'bigBox' | 'bag'> = ['bigBox', 'bag'];
+  for (const boxId of targetOrder) {
+    const box = containers[boxId];
+    if (!box) continue;
+    for (const [itemId, count] of Object.entries(box.items)) {
+      if (count <= 1) continue;
+      if (equippedIds.has(itemId) || itemId === clueId) continue;
+      const def = catalog.getItem(itemId);
+      if (def?.type === 'quest') continue;
+      const take = Math.max(1, Math.floor(count * theftRatio));
+      if (take <= 0) continue;
+      const left = count - take;
+      if (left <= 0) delete box.items[itemId];
+      else box.items[itemId] = left;
+      stolen[itemId] = (stolen[itemId] ?? 0) + take;
+    }
+    if (Object.keys(stolen).length > 0) break;
+  }
+
+  // Drop clue item ('traces') into bag to progress the robber/bounty-hunter mainline
+  let clueCount = 0;
+  if (clueId && containers.bag) {
+    clueCount = 1;
+    containers.bag.items[clueId] = (containers.bag.items[clueId] ?? 0) + clueCount;
+  }
+
+  const nextCooldown = Math.max(1, baseInterval + passives.lockBonusDays);
+  const events: DomainEvent[] = [
+    {
+      type: 'ROBBER_RAIDED',
+      day: nextDay,
+      stolen,
+      clueItemId: clueId,
+      clueCount,
+      defenseLevel,
+    },
+  ];
+  if (clueId && clueCount > 0) {
+    events.push({ type: 'ITEM_GAINED', boxId: 'bag', itemId: clueId, count: clueCount });
+  }
+
+  return {
+    nextState: {
+      ...state,
+      containers,
+      robber: { active: true, cooldownDays: nextCooldown },
+    },
+    events,
+  };
 }
 
 export function advanceTime(
@@ -35,7 +203,7 @@ export function advanceTime(
   if (hours <= 0) return { nextState: state, events: [] };
 
   const events: DomainEvent[] = [];
-  let totalHours = state.time.hour + hours;
+  const totalHours = state.time.hour + hours;
   const addedDays = Math.floor(totalHours / 24);
   const nextDay = state.time.day + addedDays;
   const nextHour = Math.round((totalHours % 24) * 100) / 100;
@@ -47,21 +215,38 @@ export function advanceTime(
     events.push({ type: 'SEASON_CHANGED', from: state.season, to: nextSeason });
   }
 
+  const envTemp = computeEnvTemperature(nextSeason, night);
+  const bodyTemp = computeBodyTemperature(
+    { ...state, time: { day: nextDay, hour: nextHour }, season: nextSeason },
+    catalog,
+    envTemp
+  );
+  const tempStatus = describeBodyTemperature(bodyTemp);
+
   const max = catalog.balance.MAX_STATE;
   const fullLoss = hours * catalog.balance.FULL_DESC_PER_HOUR;
-  const moistLoss = hours * catalog.balance.MOIST_DESC_PER_HOUR;
+  const heatMoistExtra = tempStatus.id === 'veryHot' ? hours * 3 : tempStatus.id === 'hot' ? hours * 1.5 : 0;
+  const moistLoss = hours * catalog.balance.MOIST_DESC_PER_HOUR + heatMoistExtra;
   const sanLoss = night && state.scene.current !== 'home' ? hours * catalog.balance.SAN_DESC_PER_HOUR : 0;
+  const coldPsExtra = tempStatus.id === 'veryCold' ? hours * 5 : tempStatus.id === 'cold' ? hours * 2.5 : 0;
 
   let nextFull = clampVital(state.player.vitals.full - fullLoss, max);
   let nextMoist = clampVital(state.player.vitals.moist - moistLoss, max);
   let nextSan = clampVital(state.player.vitals.san - sanLoss, max);
+  let nextPs = clampVital(state.player.vitals.ps - coldPsExtra, max);
   let nextHp = state.player.vitals.hp;
 
-  // Starvation / dehydration damages HP
   let deathCause: string | null = null;
+  if (tempStatus.id === 'veryCold') {
+    nextHp = clampVital(nextHp - hours * 4, max);
+    if (nextHp <= 0) deathCause = 'hypothermia';
+  } else if (tempStatus.id === 'cold') {
+    nextHp = clampVital(nextHp - hours * 2, max);
+    if (nextHp <= 0) deathCause = 'hypothermia';
+  }
   if (nextFull <= 0) {
     nextHp = clampVital(nextHp - hours * 6, max);
-    if (nextHp <= 0) deathCause = 'starvation';
+    if (nextHp <= 0 && !deathCause) deathCause = 'starvation';
   }
   if (nextMoist <= 0) {
     nextHp = clampVital(nextHp - hours * 8, max);
@@ -72,14 +257,15 @@ export function advanceTime(
     if (nextHp <= 0 && !deathCause) deathCause = 'insanity';
   }
 
-  const envTemp = computeEnvTemperature(nextSeason, night);
   events.push({
     type: 'VITALS_CHANGED',
     delta: {
       full: Math.round((nextFull - state.player.vitals.full) * 100) / 100,
       moist: Math.round((nextMoist - state.player.vitals.moist) * 100) / 100,
       san: Math.round((nextSan - state.player.vitals.san) * 100) / 100,
+      ps: Math.round((nextPs - state.player.vitals.ps) * 100) / 100,
       hp: Math.round((nextHp - state.player.vitals.hp) * 100) / 100,
+      temp: bodyTemp,
     },
     reason: 'time_decay',
   });
@@ -89,12 +275,18 @@ export function advanceTime(
     events.push({ type: 'PLAYER_DIED', cause: deathCause ?? 'exhaustion', day: nextDay });
   }
 
-  const nextState: WorldState = {
+  const regen = regeneratePlaceResources(state.places, addedDays, nextSeason, catalog);
+  if (regen.placesUpdated > 0) {
+    events.push({ type: 'RESOURCES_REGENERATED', daysPassed: addedDays, placesUpdated: regen.placesUpdated });
+  }
+
+  let nextState: WorldState = {
     ...state,
     dead,
     deathCause: dead ? (deathCause ?? 'exhaustion') : state.deathCause,
     time: { day: nextDay, hour: nextHour },
     season: nextSeason,
+    places: regen.nextPlaces,
     player: {
       ...state.player,
       vitals: {
@@ -102,11 +294,18 @@ export function advanceTime(
         hp: nextHp,
         full: nextFull,
         moist: nextMoist,
+        ps: nextPs,
         san: nextSan,
-        temp: envTemp,
+        temp: bodyTemp,
       },
     },
   };
+
+  if (addedDays > 0 && !dead) {
+    const raid = resolveDailyRobberCheck(nextState, addedDays, nextDay, catalog);
+    nextState = raid.nextState;
+    events.push(...raid.events);
+  }
 
   return { nextState, events };
 }

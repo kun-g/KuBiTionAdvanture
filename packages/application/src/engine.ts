@@ -13,8 +13,11 @@ import {
   resolveCombatAction,
   resolveWorldEvent,
   sleepAtCamp,
+  sortContainer,
   startCombat,
   stepDungeon,
+  transferItem,
+  transferMaterialsToBigBox,
   unequipSlot,
   useConsumableItem,
   type DomainEvent,
@@ -116,7 +119,7 @@ export function createGameEngine(options: {
           break;
         }
         case 'COLLECT_RESOURCE': {
-          const res = collectResource(state, command.placeId, command.resourceId, command.times ?? 1, catalog);
+          const res = collectResource(state, command.placeId, command.resourceId, command.times ?? 1, catalog, rng);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'COLLECT_FAILED');
           nextState = res.nextState;
           events = res.events;
@@ -165,6 +168,24 @@ export function createGameEngine(options: {
         }
         case 'UNEQUIP_SLOT': {
           nextState = unequipSlot(state, command.slot);
+          break;
+        }
+        case 'TRANSFER_ITEM': {
+          const res = transferItem(state, command.fromBox, command.toBox, command.itemId, command.count, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TRANSFER_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'TRANSFER_MATERIALS_TO_BOX': {
+          const res = transferMaterialsToBigBox(state, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TRANSFER_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'SORT_CONTAINER': {
+          nextState = sortContainer(state, command.boxId, catalog);
           break;
         }
         case 'SLEEP': {

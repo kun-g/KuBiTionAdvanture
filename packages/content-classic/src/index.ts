@@ -24,14 +24,17 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
     balance: valid.balance,
     initialLoadout: {
       starterBagItems: { axe: 1, water: 2, bread: 2 },
-      bagCapacity: 12,
-      bigBoxCapacity: 40,
+      bagCapacity: valid.balance.BAG_BASE_SIZE ?? 12,
+      bigBoxCapacity: valid.balance.BIG_BOX_BASE_SIZE ?? 16,
       starterHandEquip: 'axe',
       starterDurable: { axe: 30 },
       starterOwnedBuildings: ['build'],
       starterVisitedPlaces: [],
       defaultPatrolMonsterId: 'robber_1',
       defaultExplorePlaceId: null,
+      robberClueItemId: 'traces',
+      campTrapBuildingId: 'trap',
+      bigBoxBuildingId: 'bigBox',
     },
     getItem: (k) => {
       const item = valid.items[k];

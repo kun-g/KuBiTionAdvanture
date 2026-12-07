@@ -1,10 +1,12 @@
+import type { RandomPort } from '../prng.js';
 import {
   isBuildingUnlocked,
   type DomainCatalogView,
   type DomainEvent,
   type WorldState,
 } from '../state/world-state.js';
-import { addItemsToBox, consumeRequiredItems } from './inventory.js';
+import { startCombat } from './combat.js';
+import { addItemsToBox, computePassiveBonuses, consumeRequiredItems } from './inventory.js';
 import { advanceTime, clampVital } from './time.js';
 
 export function collectResource(
@@ -12,7 +14,8 @@ export function collectResource(
   placeId: string,
   resourceId: string,
   times: number,
-  catalog: DomainCatalogView
+  catalog: DomainCatalogView,
+  rng?: RandomPort
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   if (state.scene.current !== 'place' || state.scene.placeId !== placeId) {
     return { ok: false, errorCode: 'NOT_AT_PLACE', nextState: state, events: [] };
@@ -29,7 +32,8 @@ export function collectResource(
     return { ok: false, errorCode: 'RESOURCE_DEPLETED', nextState: state, events: [] };
   }
 
-  const psCost = (resDef.require?.ps ?? 0) * count;
+  const passives = computePassiveBonuses(state, catalog);
+  const psCost = Math.round((resDef.require?.ps ?? 0) * count * passives.collectCostMul * 100) / 100;
   if (state.player.vitals.ps < psCost) {
     return { ok: false, errorCode: 'INSUFFICIENT_STAMINA', nextState: state, events: [] };
   }
@@ -59,11 +63,33 @@ export function collectResource(
 
   const added = addItemsToBox(cur, 'bag', gained);
   cur = added.nextState;
-  const timed = advanceTime(cur, resDef.timeNeed * count, catalog);
+  const timeSpent = Math.max(0.1, Math.round(resDef.timeNeed * count * passives.collectCostMul * 100) / 100);
+  const timed = advanceTime(cur, timeSpent, catalog);
+  let nextState = timed.nextState;
+  const events: DomainEvent[] = [...added.events, ...timed.events];
+
+  // Organic wild encounter roll based on place's monster pool
+  if (rng && !nextState.dead && !nextState.battle.active && placeDef.mst) {
+    const validMonsters = Object.keys(placeDef.mst).filter((id) => Boolean(catalog.getMonster(id)));
+    if (validMonsters.length > 0) {
+      const roll = rng.next();
+      if (roll < 0.25) {
+        const picked = validMonsters[Math.floor(rng.next() * validMonsters.length)]!;
+        const combat = startCombat(nextState, picked, catalog, rng);
+        if (combat.ok) {
+          nextState = combat.nextState;
+          events.push(...combat.events);
+        }
+      } else {
+        nextState = { ...nextState, rngState: rng.getState() };
+      }
+    }
+  }
+
   return {
     ok: true,
-    nextState: timed.nextState,
-    events: [...added.events, ...timed.events],
+    nextState,
+    events,
   };
 }
 
@@ -82,7 +108,7 @@ export function buildOrUpgrade(
 
   const prev = consumed.nextState.buildings[buildingId] ?? { owned: false, level: 0 };
   const nextLevel = prev.level + 1;
-  let cur: WorldState = {
+  const cur: WorldState = {
     ...consumed.nextState,
     buildings: {
       ...consumed.nextState.buildings,
@@ -120,9 +146,11 @@ export function craftItem(
   const consumed = consumeRequiredItems(state, totalReq);
   if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
 
+  const passives = computePassiveBonuses(consumed.nextState, catalog);
   const yieldCount = (def.amount ?? 1) * n;
   const added = addItemsToBox(consumed.nextState, 'bag', { [recipeId]: yieldCount });
-  const timed = advanceTime(added.nextState, (def.timeNeed ?? 1) * n, catalog);
+  const craftHours = Math.max(0.1, Math.round((def.timeNeed ?? 1) * n * passives.makeSpeedMul * 100) / 100);
+  const timed = advanceTime(added.nextState, craftHours, catalog);
   return {
     ok: true,
     nextState: timed.nextState,

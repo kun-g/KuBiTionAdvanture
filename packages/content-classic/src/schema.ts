@@ -10,6 +10,9 @@ export const ItemSchema = z.object({
   damage: z.number().optional(),
   durable: z.number().optional(),
   equipType: z.string().optional(),
+  tempDownMul: z.number().optional(),
+  tempUpMul: z.number().optional(),
+  tempBuff: z.number().optional(),
   effect: NumberMap.optional(),
 }).passthrough();
 
@@ -26,6 +29,7 @@ export const PlaceResourceSchema = z.object({
   name: z.string().min(1),
   things: NumberMap,
   timeNeed: z.number(),
+  circle: z.number().optional(),
   require: NumberMap.optional(),
   initAmount: z.number().optional(),
 }).passthrough();
@@ -94,6 +98,11 @@ export const BalanceSchema = z.object({
   NIGHT_END: z.number(),
   SEASON_CIRCLE: z.number().positive(),
   COOK_TIME_NEED: z.number().positive(),
+  ROBBER_DAY: z.number().positive().optional(),
+  STOLE: z.number().nonnegative().optional(),
+  MAKE_SPEED_MUL: z.number().positive().optional(),
+  BAG_BASE_SIZE: z.number().positive().optional(),
+  BIG_BOX_BASE_SIZE: z.number().positive().optional(),
 }).passthrough();
 
 export const ClassicBundleSchema = z.object({
