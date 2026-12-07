@@ -155,36 +155,11 @@ export function createPixiStage(
     glow.addChild(outerGlow);
     rootLayer.addChild(glow);
 
-    // Temperature capsule badge positioned cleanly below the stone firepit
-    const tempText = `营地篝火 · ${vm.clock.weather.label}`;
-    const pillW = 196;
-    const pillH = 24;
-    const pillY = 442;
-    const pill = new pixi.Graphics();
-    pill
-      .roundRect(FIRE_X - pillW / 2, pillY - pillH / 2, pillW, pillH, 12)
-      .fill({ color: 0x100e0c, alpha: 0.82 })
-      .stroke({ color: 0x574636, width: 1 });
-    rootLayer.addChild(pill);
 
-    const fireLbl = new pixi.Text({
-      resolution: dpr,
-      text: tempText,
-      style: new pixi.TextStyle({
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 11.5,
-        fill: 0xfde68a,
-        fontWeight: '600',
-      }),
-    });
-    fireLbl.anchor.set(0.5);
-    fireLbl.x = FIRE_X;
-    fireLbl.y = pillY;
-    rootLayer.addChild(fireLbl);
 
     // Render ONLY camp-slotted buildings that are owned or unlocked (7 fixed non-overlapping slots)
     const visibleBuildings = vm.camp.filter(
-      (b) => manifest.hasBuildingSlot(b.buildingId) && (b.owned || b.unlocked)
+      (b) => manifest.hasBuildingSlot(b.buildingId) && b.owned
     );
     visibleBuildings.forEach((b, idx) => {
       const vis = manifest.resolveBuilding(b.buildingId, idx);
@@ -196,15 +171,17 @@ export function createPixiStage(
 
       const bTex = vis.spriteUrl ? textureCache.get(vis.spriteUrl) : undefined;
       if (b.owned && bTex) {
-        // Subtle ground contact shadow beneath transparent PNG sprite
-        const shadow = new pixi!.Graphics();
-        shadow.ellipse(0, 26, 34, 10).fill({ color: 0x090806, alpha: 0.55 });
-        node.addChild(shadow);
+        const isCooker = b.role === 'cooker';
+        if (!isCooker) {
+          const shadow = new pixi!.Graphics();
+          shadow.ellipse(0, 26, 34, 10).fill({ color: 0x090806, alpha: 0.55 });
+          node.addChild(shadow);
+        }
 
         const sp = new pixi!.Sprite(bTex);
         sp.anchor.set(0.5);
-        sp.width = 76;
-        sp.height = 76;
+        sp.width = isCooker ? 92 : 76;
+        sp.height = isCooker ? 92 : 76;
         node.addChild(sp);
       } else if (b.owned) {
         const g = new pixi!.Graphics();
