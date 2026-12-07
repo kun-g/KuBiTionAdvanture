@@ -13,12 +13,12 @@ import { createAudioPlugin } from '@kubition/plugin-audio';
 import { createRenderer2DPlugin } from '@kubition/plugin-renderer-2d';
 import { createTextRendererPlugin } from '@kubition/plugin-renderer-text';
 import { createIndexedDbStorage } from './adapters/indexeddb-storage.js';
-import { createClassicArtManifest } from './assets/classic-manifest.js';
+import { createClassicArtManifest, createClassicAudioManifest } from './assets/classic-manifest.js';
 
 const catalog = createClassicCatalog();
 const engine = createGameEngine({ catalog, seed: 20261206 });
 const host = createPluginHost(engine);
-const audioHandle = createAudioPlugin();
+const audioHandle = createAudioPlugin(createClassicAudioManifest());
 const storage = createIndexedDbStorage();
 
 function formatTime(ts: number): string {
@@ -175,12 +175,27 @@ function App(): React.ReactElement {
 
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: '10px 14px', position: 'relative' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <strong style={{ fontSize: 16, letterSpacing: '0.02em', color: '#F2EDE4' }}>超苦逼冒险者</strong>
           <span style={{ fontSize: 11.5, color: '#A69C8E' }}>经典生存复刻</span>
-          <span style={{ fontSize: 11, color: '#A69C8E', background: '#1E1C19', border: '1px solid #36312B', padding: '2px 7px', borderRadius: 999, fontFamily: 'monospace' }}>{versionBadge}</span>
-          <a href={`${baseUrl}legacy/`} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#FDE68A', textDecoration: 'none', background: '#272420', border: '1px solid #36312B', padding: '3px 8px', borderRadius: 6 }}>原版 v0.32 ↗</a>
+          <a
+            href={`${baseUrl}sync-log.html`}
+            target="_blank"
+            rel="noreferrer"
+            title="查看同步与版本更新日志"
+            style={{ fontSize: 11, color: '#A69C8E', textDecoration: 'none', background: '#1E1C19', border: '1px solid #36312B', padding: '2px 8px', borderRadius: 999, fontFamily: 'monospace' }}
+          >
+            {versionBadge} · 日志 ↗
+          </a>
+          <a
+            href={`${baseUrl}legacy/`}
+            target="_blank"
+            rel="noreferrer"
+            style={{ fontSize: 12, color: '#FDE68A', textDecoration: 'none', background: '#272420', border: '1px solid #36312B', padding: '3px 8px', borderRadius: 6 }}
+          >
+            原版 v0.32 ↗
+          </a>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {toast && (

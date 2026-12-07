@@ -120,6 +120,8 @@ function formatEventLog(ev: DomainEvent): LogEntry | null {
         tone: 'danger',
       };
     }
+    case 'ELITE_ENCOUNTERED':
+      return { text: `⚠️ 精英怪物「${ev.monsterName}」突然乱入！击败将获得丰厚战利品！`, tone: 'danger' };
     case 'COMBAT_STARTED':
       return { text: `⚔️ 遭遇敌人：${ev.monsterName}`, tone: 'warn' };
     case 'COMBAT_HIT':
@@ -318,7 +320,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         <div className="kr2d-tabs desktop-only" style={{ justifyContent: 'space-between', alignItems: 'center', padding: '6px 12px' }}>
           <div style={{ fontSize: 12.5, fontWeight: 600, color: '#F2EDE4' }}>
             {vm.battle
-              ? `⚔️ 遭遇战斗：${vm.battle.monsterName ?? '敌人'}`
+              ? `${vm.battle.isElite ? '⚡ 精英乱入：' : '⚔️ 遭遇战斗：'}${vm.battle.monsterName ?? '敌人'}`
               : vm.dungeon.active
                 ? `🕯️ 古老地牢 · 第 ${vm.dungeon.stairCount}/${vm.dungeon.maxFloor} 层`
                 : vm.scene.current === 'place'
@@ -1348,6 +1350,95 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           )}
         </div>
       </aside>
+
+      {vm.dead && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 60,
+            background: 'rgba(8, 7, 6, 0.84)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: 'min(440px, 100%)',
+              background: '#1C1917',
+              border: '1px solid #7F1D1D',
+              borderRadius: 12,
+              padding: 20,
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.72)',
+              color: '#F2EDE4',
+            }}
+          >
+            <div style={{ fontSize: 18, fontWeight: 800, color: '#FCA5A5', marginBottom: 4 }}>
+              ☠️ 冒险终结 · 旅途复盘
+            </div>
+            <div style={{ fontSize: 12.5, color: '#A69C8E', marginBottom: 14 }}>
+              你的冒险在荒野的寒夜与硝烟中画上了句号。
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 8,
+                marginBottom: 16,
+                padding: 12,
+                borderRadius: 8,
+                background: '#141210',
+                border: '1px solid #36312B',
+                fontSize: 12.5,
+              }}
+            >
+              <div>存活天数：<strong style={{ color: '#FDE68A' }}>第 {vm.clock.day} 日</strong></div>
+              <div>当前周目：<strong style={{ color: '#C4B5FD' }}>第 {vm.generation + 1} 周目</strong></div>
+              <div>
+                阵亡原因：
+                <strong style={{ color: '#F87171' }}>
+                  {vm.deathCause === 'starvation'
+                    ? '饥饿力竭'
+                    : vm.deathCause === 'dehydration'
+                      ? '严重脱水'
+                      : vm.deathCause === 'hypothermia'
+                        ? '失温冻毙'
+                        : vm.deathCause === 'insanity'
+                          ? '理智崩溃'
+                          : vm.deathCause?.startsWith('combat:')
+                            ? '战死沙场'
+                            : '精疲力竭'}
+                </strong>
+              </div>
+              <div>最深地牢：<strong style={{ color: '#38BDF8' }}>第 {vm.dungeon.deepest}/{vm.dungeon.maxFloor} 层</strong></div>
+              <div>已完成奇遇：<strong style={{ color: '#4ADE80' }}>{vm.eventStats.completed}/{vm.eventStats.total}</strong></div>
+              <div>魔王难度：<strong style={{ color: '#FB923C' }}>Lv.{vm.reincarnation.maouLevel}</strong></div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              {vm.reincarnation.canReincarnate && (
+                <button
+                  type="button"
+                  className="kr2d-btn primary"
+                  style={{ padding: '7px 14px', fontSize: 12.5 }}
+                  onClick={() => dispatchWithFeedback({ type: 'REINCARNATE' }, '开启转生轮回')}
+                >
+                  转生继承（第 {vm.generation + 2} 周目）
+                </button>
+              )}
+              <button
+                type="button"
+                className="kr2d-btn"
+                style={{ padding: '7px 14px', fontSize: 12.5 }}
+                onClick={() => dispatchWithFeedback({ type: 'REINCARNATE', keepItemIds: [], keepSkillIds: [] }, '重新开始冒险')}
+              >
+                重新开始
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <nav className="kr2d-mobile-nav" aria-label="移动端底部导航">
         <button type="button" className={`kr2d-mbtn ${vm.scene.current === 'home' && !outboundMap && sideTab === 'actions' ? 'active' : ''}`} onClick={() => { setOutboundMap(false); setSideTab('actions'); }}>⛺ 营地</button>

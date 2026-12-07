@@ -1,3 +1,4 @@
+import { createAudioManifest, type AudioManifestPort } from '@kubition/plugin-audio';
 import { createAssetManifest, type AssetManifestPort } from '@kubition/plugin-renderer-2d';
 
 function resolveAssetUrl(assetPath: string): string {
@@ -61,5 +62,43 @@ export function createClassicArtManifest(): AssetManifestPort {
       creeper: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_creeper.jpg') },
       woodMan: { spriteUrl: resolveAssetUrl('/assets/sprites/monster_creeper.jpg'), tint: 0xfcd34d },
     },
+  });
+}
+
+export function createClassicAudioManifest(): AudioManifestPort {
+  return createAudioManifest({
+    eventMap: {
+      BUILDING_CHANGED: resolveAssetUrl('/assets/audio/build.ogg'),
+      BUILDING_UPGRADED: resolveAssetUrl('/assets/audio/build.ogg'),
+      SCENE_CHANGED: resolveAssetUrl('/assets/audio/door.ogg'),
+      ACTION_REJECTED: resolveAssetUrl('/assets/audio/door_closed.ogg'),
+      GROUND_LOOT_TAKEN: resolveAssetUrl('/assets/audio/pickall.ogg'),
+      ITEM_GAINED: resolveAssetUrl('/assets/audio/pick.ogg'),
+      ITEMS_TRANSFERRED: resolveAssetUrl('/assets/audio/all_in.ogg'),
+      TRADE_EXECUTED: resolveAssetUrl('/assets/audio/exchange.ogg'),
+      ELITE_ENCOUNTERED: resolveAssetUrl('/assets/audio/bell.ogg'),
+      ROBBER_RAIDED: resolveAssetUrl('/assets/audio/bell.ogg'),
+      DUNGEON_LOOT_FOUND: resolveAssetUrl('/assets/audio/open.ogg'),
+      REINCARNATED: resolveAssetUrl('/assets/audio/scroll.ogg'),
+      SKILL_LEARNED: resolveAssetUrl('/assets/audio/scroll.ogg'),
+      QUICK_WEAPONS_UPDATED: resolveAssetUrl('/assets/audio/wear.ogg'),
+      WELL_DRAWN: resolveAssetUrl('/assets/audio/drink.ogg'),
+      FARM_HARVESTED: resolveAssetUrl('/assets/audio/eat.ogg'),
+    },
+    extraUrls: [
+      resolveAssetUrl('/assets/audio/all_in.ogg'),
+      resolveAssetUrl('/assets/audio/bell.ogg'),
+      resolveAssetUrl('/assets/audio/build.ogg'),
+      resolveAssetUrl('/assets/audio/door.ogg'),
+      resolveAssetUrl('/assets/audio/door_closed.ogg'),
+      resolveAssetUrl('/assets/audio/drink.ogg'),
+      resolveAssetUrl('/assets/audio/eat.ogg'),
+      resolveAssetUrl('/assets/audio/exchange.ogg'),
+      resolveAssetUrl('/assets/audio/open.ogg'),
+      resolveAssetUrl('/assets/audio/pick.ogg'),
+      resolveAssetUrl('/assets/audio/pickall.ogg'),
+      resolveAssetUrl('/assets/audio/scroll.ogg'),
+      resolveAssetUrl('/assets/audio/wear.ogg'),
+    ],
   });
 }

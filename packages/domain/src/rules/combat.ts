@@ -16,13 +16,23 @@ export function startCombat(
   if (!mst) return { ok: false, errorCode: 'UNKNOWN_MONSTER', nextState: state, events: [] };
 
   const bossMode = isBoss || monsterId === catalog.initialLoadout.bossMonsterId;
+  const eliteId = catalog.initialLoadout.elitePrefixId;
+  const upperChance = catalog.balance.UPPER_CHANCE ?? 0.1;
   let prefixId: string | null = null;
+  let isElite = false;
+
   if (forcedPrefixId !== undefined) {
     prefixId = forcedPrefixId;
+    isElite = Boolean(eliteId && forcedPrefixId === eliteId);
   } else if (!bossMode) {
-    const prefixes = catalog.listPrefixIds().filter((p) => p !== 'upper');
-    if (prefixes.length > 0 && rng.next() < 0.35) {
-      prefixId = prefixes[rng.int(0, prefixes.length - 1)] ?? null;
+    if (eliteId && catalog.getPrefix(eliteId) && rng.next() < upperChance) {
+      prefixId = eliteId;
+      isElite = true;
+    } else {
+      const prefixes = catalog.listPrefixIds().filter((p) => p !== eliteId);
+      if (prefixes.length > 0 && rng.next() < 0.35) {
+        prefixId = prefixes[rng.int(0, prefixes.length - 1)] ?? null;
+      }
     }
   }
 
@@ -30,8 +40,10 @@ export function startCombat(
   const buff = prefix?.buff ?? 0;
   const baseHp = bossMode ? Math.max(mst.maxHp, 300 * (state.maouLevel + 1)) : mst.maxHp;
   const baseDmg = bossMode ? Math.max(mst.damage, 25 * (state.maouLevel + 1)) : mst.damage;
-  const maxHp = Math.round(baseHp * (prefixId === 'fat' || prefixId === 'def' ? 1 + buff : 1));
-  const damage = Math.round(baseDmg * (prefixId === 'atk' ? 1 + buff : 1));
+  const eliteHpMul = isElite ? 1.5 : 1;
+  const eliteDmgMul = isElite ? 1.35 : 1;
+  const maxHp = Math.round(baseHp * eliteHpMul * (prefixId === 'fat' || prefixId === 'def' ? 1 + buff : 1));
+  const damage = Math.round(baseDmg * eliteDmgMul * (prefixId === 'atk' ? 1 + buff : 1));
   const monsterName = bossMode && state.maouLevel > 0 ? `${mst.name} Lv.${state.maouLevel + 1}` : `${prefix?.name ?? ''}${mst.name}`;
   const range = mst.range ?? 10;
   const chaseChance = mst.chaseChance ?? 0.3;
@@ -54,16 +66,22 @@ export function startCombat(
       monsterPoisonTurns: 0,
       monsterPoisonDmg: 0,
       isBoss: bossMode,
+      isElite,
     },
   };
+
+  const startEvents: DomainEvent[] = [
+    { type: 'SCENE_CHANGED', from: state.scene.current, to: 'battle', placeId: state.scene.placeId },
+    { type: 'COMBAT_STARTED', monsterId, prefixId, monsterName, isElite },
+  ];
+  if (isElite && prefixId) {
+    startEvents.push({ type: 'ELITE_ENCOUNTERED', monsterId, monsterName, prefixId });
+  }
 
   return {
     ok: true,
     nextState,
-    events: [
-      { type: 'SCENE_CHANGED', from: state.scene.current, to: 'battle', placeId: state.scene.placeId },
-      { type: 'COMBAT_STARTED', monsterId, prefixId, monsterName },
-    ],
+    events: startEvents,
   };
 }
 
@@ -76,7 +94,7 @@ function finalizeVictory(
   const mstId = cur.battle.monsterId!;
   const mstDef = catalog.getMonster(mstId);
   const luckyLvl = cur.player.skills.lucky ?? 0;
-  const lootMul = 1 + luckyLvl * 0.5;
+  const lootMul = (1 + luckyLvl * 0.5) * (cur.battle.isElite ? 1.6 : 1);
   const loot: Record<string, number> = {};
   for (const [k, v] of Object.entries(mstDef?.reward ?? {})) {
     loot[k] = Math.max(1, Math.round(v * lootMul));

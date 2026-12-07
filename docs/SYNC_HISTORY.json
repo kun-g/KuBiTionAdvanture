@@ -1,0 +1,61 @@
+{
+  "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
+  "entries": [
+    {
+      "version": "v0.1.5",
+      "release": "kubition-m10-final-parity.zip",
+      "syncedAt": "2026-12-07T07:31:00Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/8",
+      "notes": "M10 最终复刻抛光：接入 13 个原版 .ogg 音效资源与音频清单，新增 sync-log.html 与 Google Drive 实时同步日志"
+    },
+    {
+      "version": "v0.1.4",
+      "release": "kubition-m9-expedition-feel.zip",
+      "syncedAt": "2026-12-07T06:20:47Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/7",
+      "notes": "M9 探索手感与体验优化（自动守护进程同步）"
+    },
+    {
+      "version": "v0.1.3",
+      "release": "kubition-m8-full-parity.zip",
+      "syncedAt": "2026-12-07T06:14:15Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/6",
+      "notes": "M7+M8 完整复刻：自动存档/多槽位菜单、新增 5 张透明 PNG 建筑精灵（共 18 张）、原版 legacy 存档增强"
+    },
+    {
+      "version": "v0.1.2",
+      "release": "kubition-m6-parity-phase2.zip",
+      "syncedAt": "2026-12-07T05:08:17Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/5",
+      "notes": "M6 玩法复刻第二阶段（自动守护进程同步）"
+    },
+    {
+      "version": "v0.1.1",
+      "release": "kubition-m5-parity-phase1.zip",
+      "syncedAt": "2026-12-07T04:57:46Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/4",
+      "notes": "M5 玩法复刻第一阶段，起用补丁版本号递增规范"
+    },
+    {
+      "version": "v0.1.0",
+      "release": "kubition-m4-ux-progression.zip",
+      "syncedAt": "2026-12-07T04:43:11Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/3",
+      "notes": "M4 进度与 UX 更新：透明 PNG 建筑精灵与羊皮纸大地图背景"
+    },
+    {
+      "version": "v0.1.0",
+      "release": "kubition-m3-art-kit.zip",
+      "syncedAt": "2026-12-07T03:36:32Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/2",
+      "notes": "M3 美术资源包（12 张压缩优化版画精灵）"
+    },
+    {
+      "version": "v0.1.0",
+      "release": "kubition-m3-full-sdp.zip",
+      "syncedAt": "2026-12-07T03:32:11Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/1",
+      "notes": "初始化 M3 TypeScript 重制版与 GitHub Actions CI/CD + GitHub Pages 自动部署"
+    }
+  ]
+}
