@@ -1663,7 +1663,27 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                                       ))}
                                     </div>
                                     <div style={{ fontSize: 11, color: '#C4BCB0', lineHeight: 1.35 }}>
-                                      {r.desc || '普通生存成品。'}
+                                      <div>{r.desc || '普通生存成品。'}</div>
+                                      {r.outputBadges.length > 0 && (
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 }}>
+                                          {r.outputBadges.slice(0, 4).map((b, bi) => (
+                                            <span
+                                              key={`${r.recipeKey}-ob-${bi}`}
+                                              style={{
+                                                fontSize: 9.5,
+                                                fontWeight: 700,
+                                                padding: '0.5px 5px',
+                                                borderRadius: 999,
+                                                background: '#1C1814',
+                                                border: `1px solid ${b.tone === 'pos' ? '#166534' : b.tone === 'neg' ? '#991B1B' : '#4A4238'}`,
+                                                color: b.tone === 'pos' ? '#4ADE80' : b.tone === 'neg' ? '#F87171' : '#FDE68A',
+                                              }}
+                                            >
+                                              {b.label}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
                                     </div>
                                     <span style={{ fontSize: 10.5, fontWeight: 700, color: r.maxCraftable > 0 ? '#4ADE80' : '#78716C', whiteSpace: 'nowrap' }}>
                                       {!r.unlocked ? '未解锁' : r.maxCraftable > 0 ? `可造 ${r.maxCraftable}` : '缺料'}
@@ -1687,11 +1707,38 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                                 }}
                               >
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                     <span style={{ fontSize: 11, color: '#A69C8E' }}>清单</span>
+                                    {artManifest.resolveItemIcon(activeRec.id) && (
+                                      <img
+                                        src={artManifest.resolveItemIcon(activeRec.id)}
+                                        alt={activeRec.name}
+                                        style={{ width: 22, height: 22, objectFit: 'contain', flexShrink: 0 }}
+                                      />
+                                    )}
                                     <strong style={{ fontSize: 13, color: '#FDE68A' }}>
                                       {activeRec.name}{activeRec.yieldAmount > 1 ? ` (每次×${activeRec.yieldAmount})` : ''}
                                     </strong>
+                                    {activeRec.outputBadges.length > 0 && (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                        {activeRec.outputBadges.map((b, bi) => (
+                                          <span
+                                            key={`active-ob-${bi}`}
+                                            style={{
+                                              fontSize: 10,
+                                              fontWeight: 700,
+                                              padding: '1px 6px',
+                                              borderRadius: 999,
+                                              background: '#1E1A16',
+                                              border: `1px solid ${b.tone === 'pos' ? '#166534' : b.tone === 'neg' ? '#991B1B' : '#574636'}`,
+                                              color: b.tone === 'pos' ? '#4ADE80' : b.tone === 'neg' ? '#F87171' : '#FDE68A',
+                                            }}
+                                          >
+                                            {b.label}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                                     <span style={{ fontSize: 11, color: '#A69C8E', marginRight: 2 }}>个数</span>

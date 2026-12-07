@@ -57,12 +57,18 @@ export interface ActionView {
   readonly timeCostHours?: number;
 }
 
+export interface StatBadgeView {
+  readonly label: string;
+  readonly tone: 'pos' | 'neg' | 'neutral';
+}
+
 export interface StudioRecipeView {
   readonly id: string;
   readonly recipeKey: string;
   readonly recipeIndex?: number;
   readonly name: string;
   readonly desc: string;
+  readonly outputBadges: readonly StatBadgeView[];
   readonly yieldAmount: number;
   readonly maxCraftable: number;
   readonly station: 'make' | 'alchemy' | 'magic' | 'science' | 'cook';
@@ -481,6 +487,118 @@ function computePlaceResourceSummary(placeDef: CatalogPlaceDef, catalog: Content
     .join(' · ');
 }
 
+function buildItemStatPills(
+  def: ReturnType<ContentCatalogPort['getItem']>,
+  opts?: { readonly durable?: number; readonly maxDurable?: number; readonly includeValue?: boolean }
+): readonly StatBadgeView[] {
+  if (!def) return [];
+  const pills: StatBadgeView[] = [];
+  const d = def as unknown as Record<string, unknown>;
+  const eff = def.effect;
+  if (eff) {
+    const effMap: Array<[string, string]> = [
+      ['hp', t('vital.hp')],
+      ['full', t('vital.full')],
+      ['moist', t('vital.moist')],
+      ['ps', t('vital.ps')],
+      ['san', t('vital.san')],
+      ['temp', t('vital.temp')],
+    ];
+    for (const [ek, elbl] of effMap) {
+      const val = eff[ek];
+      if (typeof val === 'number' && val !== 0) {
+        pills.push({
+          label: `${elbl}:${val > 0 ? `+${val}` : val}`,
+          tone: ek === 'temp' ? 'neutral' : val > 0 ? 'pos' : 'neg',
+        });
+      }
+    }
+  }
+  if (typeof def.damage === 'number' && def.damage > 0) {
+    pills.push({ label: `伤害:${def.damage}`, tone: 'neutral' });
+  }
+  if (typeof def.range === 'number' && def.range > 0) {
+    pills.push({ label: `射程:${def.range}`, tone: 'neutral' });
+  }
+  const maxDur = opts?.maxDurable ?? def.durable;
+  if (typeof maxDur === 'number' && maxDur > 0) {
+    pills.push({
+      label: opts?.durable !== undefined ? `耐久:${opts.durable}/${maxDur}` : `耐久:${maxDur}`,
+      tone: 'neutral',
+    });
+  }
+  if (typeof d.dmgMul === 'number' && d.dmgMul !== 1) {
+    if (d.dmgMul < 1) {
+      pills.push({ label: `减伤:${Math.round((1 - d.dmgMul) * 100)}%`, tone: 'pos' });
+    } else {
+      pills.push({ label: `承伤:${Math.round(d.dmgMul * 100)}%`, tone: 'neg' });
+    }
+  }
+  if (typeof def.tempBuff === 'number' && def.tempBuff !== 0) {
+    pills.push({
+      label: `${def.tempBuff > 0 ? '保暖' : '降温'}:${def.tempBuff > 0 ? `+${def.tempBuff}` : def.tempBuff}`,
+      tone: def.tempBuff > 0 ? 'pos' : 'neutral',
+    });
+  }
+  if (typeof def.tempDownMul === 'number' && def.tempDownMul < 1) {
+    pills.push({ label: `抗寒:${Math.round((1 - def.tempDownMul) * 100)}%`, tone: 'pos' });
+  }
+  if (typeof def.tempUpMul === 'number' && def.tempUpMul < 1) {
+    pills.push({ label: `隔热:${Math.round((1 - def.tempUpMul) * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.block === 'number' && d.block > 0) {
+    pills.push({ label: `格挡:${Math.round(d.block * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.frozen === 'number' && d.frozen > 0) {
+    pills.push({ label: `冻结:${Math.round(d.frozen * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.frozenArm === 'number' && d.frozenArm > 0) {
+    pills.push({ label: `冰甲:${Math.round(d.frozenArm * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.fear === 'number' && d.fear > 0) {
+    pills.push({ label: `恐惧:${Math.round(d.fear * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.meleeMul === 'number' && d.meleeMul > 0) {
+    pills.push({ label: `近战:+${Math.round(d.meleeMul * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.shootMul === 'number' && d.shootMul > 0) {
+    pills.push({ label: `射击:+${Math.round(d.shootMul * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.magicMul === 'number' && d.magicMul > 0) {
+    pills.push({ label: `魔法:+${Math.round(d.magicMul * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.moveFaster === 'number' && d.moveFaster < 1) {
+    pills.push({ label: `移速:+${Math.round((1 - d.moveFaster) * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.collectSpeed === 'number' && d.collectSpeed < 1) {
+    pills.push({ label: `采集提速:${Math.round((1 - d.collectSpeed) * 100)}%`, tone: 'pos' });
+  }
+  if (typeof d.agileInc === 'number' && d.agileInc !== 0) {
+    pills.push({ label: `射程优势:${d.agileInc > 0 ? `+${d.agileInc}` : d.agileInc}`, tone: d.agileInc > 0 ? 'pos' : 'neg' });
+  }
+  if (def.rec) {
+    const recMap: Record<string, string> = {
+      hp: t('vital.hp'),
+      full: t('vital.full'),
+      moist: t('vital.moist'),
+      ps: t('vital.ps'),
+      san: t('vital.san'),
+    };
+    for (const [rk, rval] of Object.entries(def.rec)) {
+      if (typeof rval === 'number' && rval !== 0) {
+        pills.push({
+          label: `${recMap[rk] ?? rk}:${rval > 0 ? `+${rval}` : rval}/h`,
+          tone: rval > 0 ? 'pos' : 'neg',
+        });
+      }
+    }
+  }
+  if (opts?.includeValue && typeof def.value === 'number' && def.value > 0 && pills.length < 5) {
+    pills.push({ label: `价值:${def.value}`, tone: 'neutral' });
+  }
+  return pills;
+}
+
 function projectContainerItems(
   rawItems: Readonly<Record<string, number>>,
   state: WorldState,
@@ -529,58 +647,7 @@ function projectContainerItems(
           if (tp === 'quest') return '任务';
           return '材料';
         })(),
-        statPills: (() => {
-          const pills: Array<{ readonly label: string; readonly tone: 'pos' | 'neg' | 'neutral' }> = [];
-          const eff = def?.effect;
-          if (eff) {
-            const effMap: Array<[string, string]> = [
-              ['hp', t('vital.hp')],
-              ['full', t('vital.full')],
-              ['moist', t('vital.moist')],
-              ['ps', t('vital.ps')],
-              ['san', t('vital.san')],
-            ];
-            for (const [ek, elbl] of effMap) {
-              const val = eff[ek];
-              if (typeof val === 'number' && val !== 0) {
-                pills.push({ label: `${elbl}:${val > 0 ? `+${val}` : val}`, tone: val > 0 ? 'pos' : 'neg' });
-              }
-            }
-          }
-          if (typeof def?.damage === 'number' && def.damage > 0) {
-            pills.push({ label: `伤害:${def.damage}`, tone: 'neutral' });
-          }
-          if (typeof def?.range === 'number' && def.range > 0) {
-            pills.push({ label: `射程:${def.range}`, tone: 'neutral' });
-          }
-          if (typeof maxDurable === 'number' && maxDurable > 0) {
-            pills.push({ label: `耐久:${durable ?? maxDurable}/${maxDurable}`, tone: 'neutral' });
-          }
-          if (typeof def?.tempBuff === 'number' && def.tempBuff !== 0) {
-            pills.push({
-              label: `${def.tempBuff > 0 ? '保暖' : '降温'}:${def.tempBuff > 0 ? `+${def.tempBuff}` : def.tempBuff}`,
-              tone: def.tempBuff > 0 ? 'pos' : 'neutral',
-            });
-          }
-          if (def?.rec) {
-            const recMap: Record<string, string> = {
-              hp: t('vital.hp'),
-              full: t('vital.full'),
-              moist: t('vital.moist'),
-              ps: t('vital.ps'),
-              san: t('vital.san'),
-            };
-            for (const [rk, rval] of Object.entries(def.rec)) {
-              if (typeof rval === 'number' && rval !== 0) {
-                pills.push({
-                  label: `${recMap[rk] ?? rk}:${rval > 0 ? `+${rval}` : rval}/h`,
-                  tone: rval > 0 ? 'pos' : 'neg',
-                });
-              }
-            }
-          }
-          return pills;
-        })(),
+        statPills: buildItemStatPills(def, { durable, maxDurable }),
         tradeValue:
           itemId === catalog.initialLoadout.tradeCouponItemId
             ? (def?.value ?? 30)
@@ -995,6 +1062,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         recipeKey: `${station}:${id}`,
         name: itemDef?.name ?? id,
         desc: itemDef?.desc ?? '',
+        outputBadges: buildItemStatPills(itemDef, { includeValue: true }),
         yieldAmount: def?.amount ?? 1,
         maxCraftable: computeMaxCraftable(req, state.scene.current === 'home' && unlocked),
         station,
@@ -1022,6 +1090,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       recipeKey: `science:${id}`,
       name: def?.name ?? itemDef?.name ?? id,
       desc: itemDef?.desc ?? '',
+      outputBadges: [],
       yieldAmount: 1,
       maxCraftable: canExec ? 1 : 0,
       station: 'science',
@@ -1047,6 +1116,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       recipeIndex: idx,
       name: itemDef?.name ?? r.name,
       desc: itemDef?.desc ?? '',
+      outputBadges: buildItemStatPills(itemDef, { includeValue: true }),
       yieldAmount: 1,
       maxCraftable: computeMaxCraftable(req, state.scene.current === 'home'),
       station: 'cook',
