@@ -60,8 +60,8 @@ describe('M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Sub
     expect(stageSrc).toContain('new ResizeObserver');
     expect(stageSrc).toContain('Math.max(viewW / tw, viewH / th)');
     expect(stageSrc).toContain('(b) => manifest.hasBuildingSlot(b.buildingId) && (b.owned || (b.unlocked && b.role !== \'cooker\'))');
-    expect(stageSrc).toContain('plotWrap.alpha = 0.35;');
-    expect(stageSrc).toContain('hoverPill.visible = false;');
+    expect(stageSrc).toContain('plotSign.alpha = 0.85;');
+    expect(stageSrc).toContain('hoverBorder.visible = false;');
     expect(stageSrc).toContain('.sort((a, b) => a.vis.y - b.vis.y)');
 
     // Verify prerequisite-locked buildings are NOT unlocked on a fresh game (so no premature ground plots)

@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.35",
+      "release": "kubition-m43-academy-and-special-books.zip",
+      "syncedAt": "2026-12-07T14:40:09.085Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/40",
+      "notes": "M26: Full-Bleed RPG Bag Cells, Full-Height Sub-Views, Pure Tripod Cooker & Clean Camp Canvas；M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Subtle Plots & Tripod Cooker Cache-Bust；M37: 24 Explore Food, Core Material & Quest Item Transparent PNG Icons (198 Total)；M43: Academy Dedicated Skill Panel (upgradePlace), Special Skill Books/Essences & 12 Icons (211 Total)"
+    },
+    {
       "version": "v0.1.34",
       "release": "kubition-m41-soft-fireglow-and-clean-outline.zip",
       "syncedAt": "2026-12-07T14:29:20.994Z",

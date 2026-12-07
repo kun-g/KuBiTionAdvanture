@@ -295,27 +295,29 @@ export function createPixiStage(
       btn.y = viewH / 2;
       btn.eventMode = 'static';
       btn.cursor = 'pointer';
-      btn.alpha = 0.62;
+      btn.alpha = 0.88;
 
       const bg = new pixi!.Graphics();
-      bg.circle(0, 0, 16)
-        .fill({ color: 0x12100d, alpha: 0.72 })
-        .stroke({ color: 0x574636, width: 1.2 });
+      bg.circle(0, 0, 18)
+        .fill({ color: 0x14110e, alpha: 0.88 })
+        .stroke({ color: 0xd4a359, width: 1.6 });
       btn.addChild(bg);
 
       const chevron = new pixi!.Graphics();
       if (dir < 0) {
-        chevron.moveTo(3, -6).lineTo(-4, 0).lineTo(3, 6).stroke({ color: 0xfde68a, width: 2, cap: 'round', join: 'round' });
+        chevron.moveTo(3.5, -6.5).lineTo(-4.5, 0).lineTo(3.5, 6.5).stroke({ color: 0xfef08a, width: 2.4, cap: 'round', join: 'round' });
       } else {
-        chevron.moveTo(-3, -6).lineTo(4, 0).lineTo(-3, 6).stroke({ color: 0xfde68a, width: 2, cap: 'round', join: 'round' });
+        chevron.moveTo(-3.5, -6.5).lineTo(4.5, 0).lineTo(-3.5, 6.5).stroke({ color: 0xfef08a, width: 2.4, cap: 'round', join: 'round' });
       }
       btn.addChild(chevron);
 
       btn.on('pointerover', () => {
-        btn.alpha = 0.96;
+        btn.alpha = 1.0;
+        btn.scale.set(1.06);
       });
       btn.on('pointerout', () => {
-        btn.alpha = 0.62;
+        btn.alpha = 0.88;
+        btn.scale.set(1);
       });
       btn.on('pointertap', (ev) => {
         ev.stopPropagation();
@@ -618,17 +620,17 @@ export function createPixiStage(
         txt.y = 32;
         node.addChild(txt);
       } else {
-        // Low-profile ground foundation / wooden stake marker blended into grass (alpha ≈ 0.35 at rest, reveals label on hover)
-        const plotW = Math.round(38 * depthScale * vpScale);
+        // Restrained but clearly legible unbuilt plot foundation + default dark-wood signboard (alpha 0.85 at rest, 1.0 + gold border on hover)
+        const plotW = Math.round(42 * depthScale * vpScale);
         const plotH = Math.round(14 * depthScale * vpScale);
         const plotWrap = new pixi!.Container();
-        plotWrap.alpha = 0.35;
+        plotWrap.alpha = 0.72;
 
         const plot = new pixi!.Graphics();
         plot
           .roundRect(-plotW / 2, -plotH / 2 + 10, plotW, plotH, 4)
-          .fill({ color: 0x141210, alpha: 0.38 })
-          .stroke({ color: b.canBuild ? 0xd4a359 : 0x7c7060, width: 1.1 });
+          .fill({ color: 0x14110e, alpha: 0.52 })
+          .stroke({ color: b.canBuild ? 0xf6c86e : 0xa89b84, width: 1.2 });
         const stakeCoords: Array<[number, number]> = [
           [-plotW / 2 + 2, -plotH / 2 + 10],
           [plotW / 2 - 2, -plotH / 2 + 10],
@@ -636,52 +638,65 @@ export function createPixiStage(
           [plotW / 2 - 2, plotH / 2 + 10],
         ];
         for (const [sx, sy] of stakeCoords) {
-          plot.rect(sx - 1.5, sy - 6, 3, 7).fill({ color: 0x8c7355, alpha: 0.9 });
+          plot.rect(sx - 1.5, sy - 6, 3, 7).fill({ color: 0xa68a64, alpha: 0.95 });
         }
         plotWrap.addChild(plot);
+        node.addChild(plotWrap);
+
+        // Always-visible compact dark translucent wooden signboard (alpha 0.85)
+        const plotSign = new pixi!.Container();
+        plotSign.alpha = 0.85;
+        plotSign.y = -10;
+        const labelText = `+ ${b.name}`;
+        const dotPad = b.canBuild ? 12 : 0;
+        const pillW = Math.max(68, labelText.length * 10.5 + 18 + dotPad);
+        const pillBg = new pixi!.Graphics();
+        pillBg
+          .roundRect(-pillW / 2, -10, pillW, 20, 7)
+          .fill({ color: 0x14110e, alpha: 0.78 })
+          .stroke({ color: b.canBuild ? 0xf6c86e : 0xb8aa94, width: b.canBuild ? 1.3 : 1.0 });
+        plotSign.addChild(pillBg);
+
+        const hoverBorder = new pixi!.Graphics();
+        hoverBorder
+          .roundRect(-pillW / 2, -10, pillW, 20, 7)
+          .stroke({ color: 0xf6c86e, width: 1.6 });
+        hoverBorder.visible = false;
+        plotSign.addChild(hoverBorder);
 
         if (b.canBuild) {
           const beacon = new pixi!.Graphics();
-          beacon.circle(0, 10, 5.5).fill({ color: 0xfde68a, alpha: 0.28 });
-          beacon.circle(0, 10, 2.4).fill({ color: 0xfef08a, alpha: 0.92 });
-          plotWrap.addChild(beacon);
+          beacon.label = 'plot_build_beacon';
+          beacon.circle(-pillW / 2 + 9, 0, 4.8).fill({ color: 0xf6c86e, alpha: 0.32 });
+          beacon.circle(-pillW / 2 + 9, 0, 2.3).fill({ color: 0xfef08a, alpha: 0.96 });
+          plotSign.addChild(beacon);
         }
-        node.addChild(plotWrap);
 
-        // Hover-only name pill
-        const hoverPill = new pixi!.Container();
-        hoverPill.visible = false;
-        hoverPill.y = -12;
-        const labelText = b.canBuild ? `可建 · ${b.name}` : `+ ${b.name}`;
-        const pillW = Math.max(76, labelText.length * 11 + 16);
-        const pillBg = new pixi!.Graphics();
-        pillBg
-          .roundRect(-pillW / 2, -10, pillW, 20, 9)
-          .fill({ color: 0x12100d, alpha: 0.92 })
-          .stroke({ color: b.canBuild ? 0xf59e0b : 0x6b6052, width: 1.1 });
-        hoverPill.addChild(pillBg);
-        const hoverTxt = new pixi!.Text({
+        const signTxt = new pixi!.Text({
           resolution: dpr,
           text: labelText,
           style: new pixi!.TextStyle({
             fontFamily: 'Inter, system-ui, sans-serif',
             fontSize: 10.5,
-            fill: b.canBuild ? 0xfde68a : 0xe7e0d4,
+            fill: b.canBuild ? 0xfde68a : 0xe7dfd2,
             fontWeight: '600',
           }),
         });
-        hoverTxt.anchor.set(0.5);
-        hoverPill.addChild(hoverTxt);
-        node.addChild(hoverPill);
+        signTxt.anchor.set(0.5);
+        signTxt.x = b.canBuild ? 5 : 0;
+        plotSign.addChild(signTxt);
+        node.addChild(plotSign);
 
-        node.hitArea = new pixi!.Rectangle(-plotW / 2 - 10, -14, plotW + 20, plotH + 34);
+        node.hitArea = new pixi!.Rectangle(-Math.max(plotW, pillW) / 2 - 8, -24, Math.max(plotW, pillW) + 16, plotH + 46);
         node.on('pointerover', () => {
-          plotWrap.alpha = 0.92;
-          hoverPill.visible = true;
+          plotWrap.alpha = 1.0;
+          plotSign.alpha = 1.0;
+          hoverBorder.visible = true;
         });
         node.on('pointerout', () => {
-          plotWrap.alpha = 0.35;
-          hoverPill.visible = false;
+          plotWrap.alpha = 0.72;
+          plotSign.alpha = 0.85;
+          hoverBorder.visible = false;
         });
       }
 
@@ -1332,6 +1347,13 @@ export function createPixiStage(
           const glow = rootLayer?.getChildByLabel('campfire_glow');
           if (glow) {
             glow.alpha = 0.80 + Math.sin(firePhase) * 0.14 + Math.sin(firePhase * 2.3) * 0.06;
+          }
+          if (rootLayer) {
+            const beaconPulse = 0.58 + Math.sin(firePhase * 0.85) * 0.38;
+            for (const child of rootLayer.children) {
+              const beacon = (child as Container).getChildByLabel?.('plot_build_beacon', true);
+              if (beacon) beacon.alpha = beaconPulse;
+            }
           }
           const compass = rootLayer?.getChildByLabel('map_compass_ring', true);
           if (compass) {
