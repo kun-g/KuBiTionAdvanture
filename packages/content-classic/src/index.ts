@@ -38,6 +38,7 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
       starterOwnedBuildings: ['build'],
       starterVisitedPlaces: [],
       defaultPatrolMonsterId: 'robber_1',
+      unarmedWeaponId: 'noWeapon',
       defaultExplorePlaceId: null,
       robberClueItemId: 'traces',
       campTrapBuildingId: 'trap',

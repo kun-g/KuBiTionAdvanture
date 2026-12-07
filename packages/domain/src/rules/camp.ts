@@ -146,7 +146,7 @@ export function buildOrUpgrade(
     { type: 'BUILDING_CHANGED', buildingId, newLevel: nextLevel },
   ];
 
-  const timed = advanceTime(cur, def.timeNeed ?? 4, catalog);
+  const timed = advanceTime(cur, def.timeNeed ?? catalog.balance.DEFAULT_BUILD_TIME ?? 4, catalog);
   return { ok: true, nextState: timed.nextState, events: [...events, ...timed.events] };
 }
 
@@ -179,7 +179,7 @@ export function craftItem(
   const passives = computePassiveBonuses(consumed.nextState, catalog);
   const yieldCount = (def.amount ?? 1) * n;
   const added = addItemsToBox(consumed.nextState, 'bag', { [recipeId]: yieldCount });
-  const craftHours = Math.max(0.1, Math.round((def.timeNeed ?? 1) * n * passives.makeSpeedMul * 100) / 100);
+  const craftHours = Math.max(0.1, Math.round((def.timeNeed ?? catalog.balance.DEFAULT_CRAFT_TIME ?? 1) * n * passives.makeSpeedMul * 100) / 100);
   const timed = advanceTime(added.nextState, craftHours, catalog);
   return {
     ok: true,
@@ -251,7 +251,7 @@ export function researchScience(
       skills: { ...consumed.nextState.player.skills, [scienceId]: 1 },
     },
   };
-  const timed = advanceTime(nextState, def.timeNeed ?? 2, catalog);
+  const timed = advanceTime(nextState, def.timeNeed ?? catalog.balance.DEFAULT_SCIENCE_TIME ?? 2, catalog);
   return {
     ok: true,
     nextState: timed.nextState,

@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.31",
+      "release": "kubition-m38-zero-hardcoding-audit.zip",
+      "syncedAt": "2026-12-07T13:16:55.161Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/36",
+      "notes": "M38: Zero Residual Hardcoding Audit (Renderer IDs, i18n Consolidation, Balance Fallbacks & noWeapon)"
+    },
+    {
       "version": "v0.1.30",
       "release": "kubition-m37-explore-quest-icons.zip",
       "syncedAt": "2026-12-07T13:08:18.071Z",

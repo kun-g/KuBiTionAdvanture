@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { t, type BagItemView, type DomainEvent, type GameCommand, type GameViewModel, type PluginContext } from '@kubition/application';
+import { getSeasonLabel, t, type BagItemView, type DomainEvent, type GameCommand, type GameViewModel, type PluginContext } from '@kubition/application';
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
 import { formatEventLog, type LogEntry } from './log-formatter.js';
@@ -15,12 +15,7 @@ type CampSubTab = 'build' | 'upgrade' | 'farm' | 'trap' | 'alco' | 'utility';
 
 
 
-const SEASON_LABELS: Record<GameViewModel['clock']['season'], string> = {
-  spring: '春',
-  summer: '夏',
-  autumn: '秋',
-  winter: '冬',
-};
+
 
 const LOG_COLORS: Record<LogEntry['tone'], string> = {
   info: '#D6CFC2',
@@ -451,7 +446,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         <div className="kr2d-vitals">
           <div className="kr2d-clock">
             <span title={`精确时间：${String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00`}>
-              {SEASON_LABELS[vm.clock.season]} · 第 {vm.clock.day} 日 {vm.clock.timeOfDayLabel} · {vm.scene.placeName}
+              {getSeasonLabel(vm.clock.season)} · 第 {vm.clock.day} 日 {vm.clock.timeOfDayLabel} · {vm.scene.placeName}
             </span>
             <span className="kr2d-pill">
               {vm.clock.isNight ? '🌙' : '☀️'} {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00 · {vm.clock.weather.label}
@@ -740,7 +735,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                               setTrampModalOpen(true);
                             }}
                           >
-                            {artManifest.resolveNpcPortrait('tramp') && <img src={artManifest.resolveNpcPortrait('tramp')!} alt="流浪汉" style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover', verticalAlign: 'middle', marginRight: 5 }} />}饥饿的流浪汉 ({vm.placeExploration.tramp.foodValue}/{vm.placeExploration.tramp.targetValue})
+                            {(() => { const url = artManifest.resolveNpcPortrait(vm.placeExploration.tramp.npcPortraitId ?? undefined); return url ? <img src={url} alt="流浪汉" style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover', verticalAlign: 'middle', marginRight: 5 }} /> : null; })()}饥饿的流浪汉 ({vm.placeExploration.tramp.foodValue}/{vm.placeExploration.tramp.targetValue})
                           </button>
                         )}
                         {vm.thief.atTheftPlace && vm.thief.unlocked && (
@@ -755,7 +750,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           </button>
                         )}
                         {vm.events
-                          .filter((e) => (e.forever || !e.experienced) && e.interactionType !== 'tramp')
+                          .filter((e) => (e.forever || !e.experienced) && e.eventId !== vm.placeExploration.tramp.eventId)
                           .slice(0, 8)
                           .map((ev) => {
                             const npcUrl = artManifest.resolveNpcPortrait(ev.npcPortraitId);

@@ -809,8 +809,9 @@ export function createPixiStage(
       drawNode(p.placeId, p.name, sub, mapX(raw.x), mapY(raw.y), raw.color, vm.scene.placeId === p.placeId, p.isNew);
     });
     if (vm.market.unlocked) {
-      const townIdx = unlockedPlaces.findIndex((p) => p.placeId === 'town');
-      const anchorRaw = townIdx >= 0 ? manifest.resolvePlace('town', townIdx + 1) : { x: homeRaw.x + 110, y: homeRaw.y - 30 };
+      const anchorId = vm.market.anchorPlaceId;
+      const anchorIdx = anchorId ? unlockedPlaces.findIndex((p) => p.placeId === anchorId) : -1;
+      const anchorRaw = anchorIdx >= 0 && anchorId ? manifest.resolvePlace(anchorId, anchorIdx + 1) : { x: homeRaw.x + 110, y: homeRaw.y - 30 };
       const mx = Math.min(viewW - 60, mapX(anchorRaw.x) + 86);
       const my = Math.max(60, mapY(anchorRaw.y) - 26);
       drawNode('__market__', '集市', '以物易物', mx, my, 0xf59e0b, false, true);

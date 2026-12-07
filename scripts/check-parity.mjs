@@ -110,6 +110,24 @@ if (runtimeCode.includes('SLEEP_TIER_LABELS') || runtimeCode.includes('毛皮床
 if (/\bb\.level\b/.test(renderer2dSrc)) {
   errors.push(`renderer-2d must use data-driven b.displayLabel / b.upgradeLevel instead of static b.level`);
 }
+if (/['"]town['"]/.test(renderer2dSrc) || /['"]tramp['"]/.test(renderer2dSrc)) {
+  errors.push(`renderer-2d must not hardcode classic content IDs ('town' / 'tramp'); read from ViewModel metadata`);
+}
+if (renderer2dSrc.includes('SEASON_LABELS')) {
+  errors.push(`renderer-2d must not redefine SEASON_LABELS; use getSeasonLabel() from @kubition/application`);
+}
+const domainAndAppNoI18n =
+  collectTsSource(path.join(ROOT, 'packages', 'domain', 'src')) +
+  fs.readdirSync(path.join(ROOT, 'packages', 'application', 'src'))
+    .filter((f) => f.endsWith('.ts') && f !== 'i18n.ts')
+    .map((f) => fs.readFileSync(path.join(ROOT, 'packages', 'application', 'src', f), 'utf8'))
+    .join('\n');
+if (/damage\s*\?\?\s*12\b/.test(domainAndAppNoI18n) || /range\s*\?\?\s*5\b/.test(domainAndAppNoI18n)) {
+  errors.push(`domain/application must not use magic weapon fallbacks (damage ?? 12 / range ?? 5); read noWeapon / balance.json`);
+}
+if (/\[\s*['"][\u4e00-\u9fa5]+['"]\s*,\s*['"][\u4e00-\u9fa5]+['"]\s*,\s*['"][\u4e00-\u9fa5]+['"]/.test(domainAndAppNoI18n)) {
+  errors.push(`domain/application (non-i18n) must not define hardcoded Chinese string literal arrays; move to packages/application/src/i18n.ts`);
+}
 
 if (errors.length > 0) {
   console.error('check-parity FAILED:\n' + errors.map((e) => `  - ${e}`).join('\n'));

@@ -1,16 +1,11 @@
-import { t, translateErrorCode, type DomainEvent, type Season } from '@kubition/application';
+import { getSeasonLabel, t, translateErrorCode, type DomainEvent } from '@kubition/application';
 
 export interface LogEntry {
   readonly text: string;
   readonly tone: 'info' | 'gain' | 'warn' | 'danger' | 'system';
 }
 
-const SEASON_LABELS: Record<Season, string> = {
-  spring: '春',
-  summer: '夏',
-  autumn: '秋',
-  winter: '冬',
-};
+
 
 const DEATH_CAUSE_LABELS: Record<string, string> = {
   starvation: '饥荒',
@@ -83,7 +78,7 @@ export function formatEventLog(
         tone: 'info',
       };
     case 'SEASON_CHANGED':
-      return { text: `季节更替：${SEASON_LABELS[ev.from]} → ${SEASON_LABELS[ev.to]}`, tone: 'system' };
+      return { text: `季节更替：${getSeasonLabel(ev.from)} → ${getSeasonLabel(ev.to)}`, tone: 'system' };
     case 'ITEM_GAINED':
       return { text: t('log.itemGained', { name: resolveName(ev.itemId, nameLookup), count: ev.count }), tone: 'gain' };
     case 'ITEM_CONSUMED':
