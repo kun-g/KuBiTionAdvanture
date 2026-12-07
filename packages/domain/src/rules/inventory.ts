@@ -1,5 +1,5 @@
 import { ALL_EQUIP_SLOTS, type DomainCatalogView, type DomainEvent, type EquipSlot, type PassiveBonuses, type WorldState } from '../state/world-state.js';
-import { clampVital } from './time.js';
+import { clampVital, getMaxState } from './time.js';
 
 export function getAccessibleBoxIds(state: WorldState): readonly string[] {
   const atHome =
@@ -362,7 +362,6 @@ export function useConsumableItem(
   const consumed = consumeRequiredItems(state, { [itemId]: 1 });
   if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
 
-  const max = catalog.balance.MAX_STATE;
   const eff = def.effect ?? {};
   const fullGain = eff.full ?? 0;
   const moistGain = eff.moist ?? 0;
@@ -374,11 +373,11 @@ export function useConsumableItem(
   const prev = consumed.nextState.player.vitals;
   const nextVitals = {
     ...prev,
-    hp: clampVital(prev.hp + hpGain, max),
-    full: clampVital(prev.full + fullGain, max),
-    moist: clampVital(prev.moist + moistGain, max),
-    ps: clampVital(prev.ps + psGain, max),
-    san: clampVital(prev.san + sanGain, max),
+    hp: clampVital(prev.hp + hpGain, getMaxState(consumed.nextState, 'hp', catalog)),
+    full: clampVital(prev.full + fullGain, getMaxState(consumed.nextState, 'full', catalog)),
+    moist: clampVital(prev.moist + moistGain, getMaxState(consumed.nextState, 'moist', catalog)),
+    ps: clampVital(prev.ps + psGain, getMaxState(consumed.nextState, 'ps', catalog)),
+    san: clampVital(prev.san + sanGain, getMaxState(consumed.nextState, 'san', catalog)),
     temp: Math.round((prev.temp + tempDelta) * 100) / 100,
   };
 

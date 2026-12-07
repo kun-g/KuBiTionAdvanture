@@ -35,3 +35,4 @@ export function createRenderer2DPlugin(options?: { readonly manifest?: AssetMani
 }
 
 export { formatEventLog, type LogEntry } from './hud/log-formatter.js';
+export { COOKER_VFX_PROFILES, resolveCookerVfxProfile, computeCookerAnchorPoint, type CookerVfxMode, type CookerVfxProfile } from './canvas/cooker-vfx.js';

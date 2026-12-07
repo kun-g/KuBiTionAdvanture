@@ -467,12 +467,27 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             </span>
           </div>
           <div className="kr2d-bars">
-            {([[t('vital.hp'), v.hp], [t('vital.full'), v.full], [t('vital.moist'), v.moist], [t('vital.ps'), v.ps], [t('vital.san'), v.san]] as const).map(([lbl, val]) => (
-              <div className="kr2d-vital" key={lbl}>
-                <div className="kr2d-vital-row"><span>{lbl}</span><strong>{Math.round(val)}</strong></div>
-                <div className="kr2d-track"><div className="kr2d-fill" style={{ width: `${Math.min(100, val)}%`, background: vitalColor(val) }} /></div>
-              </div>
-            ))}
+            {([
+              [t('vital.hp'), v.hp, vm.player.maxVitals.hp],
+              [t('vital.full'), v.full, vm.player.maxVitals.full],
+              [t('vital.moist'), v.moist, vm.player.maxVitals.moist],
+              [t('vital.ps'), v.ps, vm.player.maxVitals.ps],
+              [t('vital.san'), v.san, vm.player.maxVitals.san],
+            ] as const).map(([lbl, val, maxVal]) => {
+              const pct = Math.max(0, Math.min(100, (val / Math.max(1, maxVal)) * 100));
+              return (
+                <div className="kr2d-vital" key={lbl}>
+                  <div className="kr2d-vital-row">
+                    <span>{lbl}</span>
+                    <strong>
+                      {Math.round(val)}
+                      {maxVal > 100 && <span style={{ opacity: 0.65, fontSize: 10.5, fontWeight: 500 }}> / {Math.round(maxVal)}</span>}
+                    </strong>
+                  </div>
+                  <div className="kr2d-track"><div className="kr2d-fill" style={{ width: `${pct}%`, background: vitalColor(pct) }} /></div>
+                </div>
+              );
+            })}
           </div>
         </div>
 

@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.37",
+      "release": "kubition-m46-cooker-tiered-vfx-particles.zip",
+      "syncedAt": "2026-12-07T15:59:43.178Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/42",
+      "notes": "M45: Academy 16 Skills Real Effects, Dynamic getMaxState & Fast Staged Boot；M46: Tiered Central Bonfire & Cooker VFX Particles (Anti-Clipping)"
+    },
+    {
       "version": "v0.1.36",
       "release": "kubition-m44-equip-slots-and-character-panel.zip",
       "syncedAt": "2026-12-07T14:53:07.838Z",
