@@ -14,6 +14,15 @@ const ZH_CN = {
   'ui.sleepDesc': '回复体力、生命与精神',
   'ui.toiletShower': '淋浴（回精神）',
   'ui.sleepFloor': '地板',
+  'season.spring': '春',
+  'season.summer': '夏',
+  'season.autumn': '秋',
+  'season.winter': '冬',
+  'res.tier.0': '很少',
+  'res.tier.1': '较少',
+  'res.tier.2': '一般',
+  'res.tier.3': '较多',
+  'res.tier.4': '大量',
   'ui.trampHint': '（每次施舍回复精神；饮品按 0.5 折算；满 50 解锁银溪镇）',
   'ui.sanityCollapse': '精神崩溃',
   'ui.insufficientSan': '精神不足',
@@ -133,6 +142,15 @@ const EN_US: Partial<Record<I18nKey, string>> = {
   'ui.sleepDesc': 'Restore Stamina, HP & Spirit',
   'ui.toiletShower': 'Shower (Restore Spirit)',
   'ui.sleepFloor': 'Floor',
+  'season.spring': 'Spring',
+  'season.summer': 'Summer',
+  'season.autumn': 'Autumn',
+  'season.winter': 'Winter',
+  'res.tier.0': 'Scarce',
+  'res.tier.1': 'Low',
+  'res.tier.2': 'Moderate',
+  'res.tier.3': 'Plentiful',
+  'res.tier.4': 'Abundant',
   'ui.sanityCollapse': 'Spirit Collapse',
   'ui.insufficientSan': 'Insufficient Spirit',
   'ui.actionRejectedFallback': 'Requirements not met',
@@ -175,6 +193,15 @@ export function t(
   return template.replace(/\{(\w+)\}/g, (_, k: string) =>
     params[k] !== undefined ? String(params[k]) : `{${k}}`
   );
+}
+
+export function getSeasonLabel(season: 'spring' | 'summer' | 'autumn' | 'winter', locale: Locale = activeLocale): string {
+  return t(`season.${season}` as I18nKey, undefined, locale);
+}
+
+export function getResourceTierLabel(tierIndex: number, locale: Locale = activeLocale): string {
+  const clamped = Math.max(0, Math.min(4, Math.floor(tierIndex)));
+  return t(`res.tier.${clamped}` as I18nKey, undefined, locale);
 }
 
 export function translateErrorCode(code: string, locale: Locale = activeLocale): string {

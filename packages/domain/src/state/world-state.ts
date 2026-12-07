@@ -409,6 +409,17 @@ export interface DomainCatalogView {
     readonly BAG_BASE_SIZE?: number;
     readonly BIG_BOX_BASE_SIZE?: number;
     readonly TRADE_MUL?: number;
+    readonly DEFAULT_BUILD_TIME?: number;
+    readonly DEFAULT_CRAFT_TIME?: number;
+    readonly DEFAULT_SCIENCE_TIME?: number;
+    readonly DEFAULT_TRAVEL_TIME?: number;
+    readonly DEFAULT_EQUIP_DURABLE?: number;
+    readonly DEFAULT_TRAP_CHANCE?: number;
+    readonly FLEE_CHASE_CAP?: number;
+    readonly DEFAULT_MONSTER_RANGE?: number;
+    readonly DEFAULT_THROW_DAMAGE?: number;
+    readonly DEFAULT_UNARMED_DAMAGE?: number;
+    readonly DEFAULT_UNARMED_RANGE?: number;
   };
   readonly initialLoadout: {
     readonly starterBagItems: Readonly<Record<string, number>>;
@@ -444,6 +455,7 @@ export interface DomainCatalogView {
     readonly heatedBedScienceId?: string;
     readonly fuelItemId?: string;
     readonly elitePrefixId?: string;
+    readonly unarmedWeaponId?: string | null;
   };
   getItem(id: string): {
     readonly name: string;

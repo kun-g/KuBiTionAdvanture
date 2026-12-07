@@ -134,7 +134,7 @@ export function createGameEngine(options: {
           baseEvents.push({ type: 'SCENE_CHANGED', from, to: 'home', placeId: null });
           if (from === 'place' && prevPlaceId) {
             const pDef = catalog.getPlace(prevPlaceId);
-            const returnHours = computeTravelTime(movedHome, pDef?.timeNeed ?? 1, catalog);
+            const returnHours = computeTravelTime(movedHome, pDef?.timeNeed ?? catalog.balance.DEFAULT_TRAVEL_TIME ?? 1, catalog);
             const timed = advanceTime(movedHome, returnHours, catalog);
             nextState = timed.nextState;
             events = [...baseEvents, ...timed.events];
@@ -162,7 +162,7 @@ export function createGameEngine(options: {
               },
             },
           };
-          const travelHours = computeTravelTime(state, placeDef.timeNeed ?? 1, catalog);
+          const travelHours = computeTravelTime(state, placeDef.timeNeed ?? catalog.balance.DEFAULT_TRAVEL_TIME ?? 1, catalog);
           const timed = advanceTime(moved, travelHours, catalog);
           nextState = timed.nextState;
           events = [

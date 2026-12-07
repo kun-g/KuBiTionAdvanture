@@ -174,6 +174,17 @@ export const BalanceSchema = z.object({
   BAG_BASE_SIZE: z.number().positive().optional(),
   BIG_BOX_BASE_SIZE: z.number().positive().optional(),
   TRADE_MUL: z.number().positive().optional(),
+  DEFAULT_BUILD_TIME: z.number().positive().optional(),
+  DEFAULT_CRAFT_TIME: z.number().positive().optional(),
+  DEFAULT_SCIENCE_TIME: z.number().positive().optional(),
+  DEFAULT_TRAVEL_TIME: z.number().positive().optional(),
+  DEFAULT_EQUIP_DURABLE: z.number().positive().optional(),
+  DEFAULT_TRAP_CHANCE: z.number().nonnegative().optional(),
+  FLEE_CHASE_CAP: z.number().min(0).max(1).optional(),
+  DEFAULT_MONSTER_RANGE: z.number().nonnegative().optional(),
+  DEFAULT_THROW_DAMAGE: z.number().positive().optional(),
+  DEFAULT_UNARMED_DAMAGE: z.number().nonnegative().optional(),
+  DEFAULT_UNARMED_RANGE: z.number().nonnegative().optional(),
 }).passthrough();
 
 export const ClassicBundleSchema = z.object({

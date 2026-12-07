@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { t, getResourceTierLabel } from './i18n.js';
 import {
   computeBodyTemperature,
   computeEnvTemperature,
@@ -387,6 +387,8 @@ export interface GameViewModel {
     readonly huntPsCost: number;
     readonly hasTramp: boolean;
     readonly tramp: {
+      readonly eventId: string | null;
+      readonly npcPortraitId: string | null;
       readonly foodValue: number;
       readonly targetValue: number;
       readonly unlockedTown: boolean;
@@ -431,6 +433,7 @@ export interface GameViewModel {
   readonly nameLookup: Readonly<Record<string, string>>;
   readonly market: {
     readonly unlocked: boolean;
+    readonly anchorPlaceId: string | null;
     readonly tradeMul: number;
     readonly trades: ReadonlyArray<{
       readonly tradeId: string;
@@ -456,11 +459,10 @@ function mapReqList(state: WorldState, req: Readonly<Record<string, number>>, ca
 }
 
 function amountToRichness(amount: number): string {
-  const tiers = ['很少', '较少', '一般', '较多', '大量'];
-  for (let i = 0; i < tiers.length - 1; i++) {
-    if (amount < i * 10 + 10) return tiers[i]!;
+  for (let i = 0; i < 4; i++) {
+    if (amount < i * 10 + 10) return getResourceTierLabel(i);
   }
-  return tiers[tiers.length - 1]!;
+  return getResourceTierLabel(4);
 }
 
 function computePlaceResourceSummary(placeDef: CatalogPlaceDef, catalog: ContentCatalogPort): string {
@@ -740,7 +742,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         buildingId,
         name: def.name,
         desc: def.desc ?? '',
-        timeNeed: def.timeNeed ?? 4,
+        timeNeed: def.timeNeed ?? catalog.balance.DEFAULT_BUILD_TIME ?? 4,
         requirements: mapReqList(state, req, catalog),
         owned: bState.owned,
         level: bState.level,
@@ -778,7 +780,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
           upgradeId: nextId,
           name: catalog.getItem(nextId)?.name ?? nextId,
           desc: catalog.getItem(nextId)?.desc ?? '设施升级',
-          timeNeed: nextDef.timeNeed ?? 4,
+          timeNeed: nextDef.timeNeed ?? catalog.balance.DEFAULT_BUILD_TIME ?? 4,
           requirements: mapReqList(state, nextDef.require ?? {}, catalog),
           canUpgrade:
             state.scene.current === 'home' &&
@@ -884,7 +886,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       slots: fac.traps.map((t) => {
         const tdef = catalog.getTrap?.(t.trapId);
         const trapName = formatTrapDisplayName(t.trapId, tdef);
-        const isSentry = (tdef?.chance ?? 0.2) <= 0;
+        const isSentry = (tdef?.chance ?? catalog.balance.DEFAULT_TRAP_CHANCE ?? 0.2) <= 0;
         const safeElapsed = Math.max(0, t.elapsedHours % TRAP_CYCLE_HOURS);
         const remainingHours = t.triggered || isSentry
           ? 0
@@ -915,7 +917,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         .map((trapId) => {
           const tdef = catalog.getTrap!(trapId)!;
           const req = tdef.require ?? {};
-          const isSentry = (tdef.chance ?? 0.2) <= 0;
+          const isSentry = (tdef.chance ?? catalog.balance.DEFAULT_TRAP_CHANCE ?? 0.2) <= 0;
           const effChance = isSentry ? 0 : Math.min(1, Math.max(0.05, tdef.chance + passives.trapChanceBonus));
           const yields = Object.entries(tdef.itemGet)
             .filter(([, count]) => count > 0)
@@ -1028,7 +1030,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       visited,
       unlocked,
       isNew: unlocked && !visited,
-      timeNeed: computeTravelTime(state, def.timeNeed ?? 1, catalog),
+      timeNeed: computeTravelTime(state, def.timeNeed ?? catalog.balance.DEFAULT_TRAVEL_TIME ?? 1, catalog),
       resourceSummary: computePlaceResourceSummary(def, catalog),
       isDungeonEntry: def.entry === 'dungeon',
     };
@@ -1068,7 +1070,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         maxCraftable: computeMaxCraftable(req, state.scene.current === 'home' && unlocked),
         station,
         requirements: mapReqList(state, req, catalog),
-        timeCostHours: Math.max(0.1, Math.round((def?.timeNeed ?? 1) * passives.makeSpeedMul * 100) / 100),
+        timeCostHours: Math.max(0.1, Math.round((def?.timeNeed ?? catalog.balance.DEFAULT_CRAFT_TIME ?? 1) * passives.makeSpeedMul * 100) / 100),
         unlocked,
         canExecute: canExec,
         disabledReason: state.scene.current !== 'home' ? '需返回营地' : !scienceOk ? '需解锁前置科技' : !eventOk ? '需完成前置事件' : !matsOk ? '材料不足' : undefined,
@@ -1096,7 +1098,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       maxCraftable: canExec ? 1 : 0,
       station: 'science',
       requirements: mapReqList(state, req, catalog),
-      timeCostHours: def?.timeNeed ?? 2,
+      timeCostHours: def?.timeNeed ?? catalog.balance.DEFAULT_SCIENCE_TIME ?? 2,
       unlocked,
       completed,
       canExecute: canExec,
@@ -1184,7 +1186,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     const poisonInfo = (state.battle.monsterPoisonTurns ?? 0) > 0 ? ` · 中毒剩余 ${state.battle.monsterPoisonTurns} 回合` : '';
     availableActions.push(
       { id: 'combat-attack', label: '武器攻击', subLabel: `当前距离 ${dist}${poisonInfo}`, command: { type: 'COMBAT_ACTION', action: 'attack' }, enabled: true },
-      { id: 'combat-flee', label: '逃跑 (1h)', subLabel: `怪物追击率 ${Math.round(Math.min(0.75, state.battle.chaseChance ?? 0) * 100)}%`, command: { type: 'COMBAT_ACTION', action: 'flee' }, enabled: true, timeCostHours: 1 }
+      { id: 'combat-flee', label: '逃跑 (1h)', subLabel: `怪物追击率 ${Math.round(Math.min(catalog.balance.FLEE_CHASE_CAP ?? 0.75, state.battle.chaseChance ?? 0) * 100)}%`, command: { type: 'COMBAT_ACTION', action: 'flee' }, enabled: true, timeCostHours: 1 }
     );
     // In-combat quick items: healing potions, throwables (durable===1), and poisons
     for (const item of bagItems) {
@@ -1332,8 +1334,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         itemId,
         name: def.name,
         weaponType: def.weaponType ?? 'melee',
-        damage: def.damage ?? 12,
-        range: (def.range ?? 5) + (state.player.skills.agile ?? 0),
+        damage: def.damage ?? (catalog.initialLoadout.unarmedWeaponId ? catalog.getItem(catalog.initialLoadout.unarmedWeaponId)?.damage : undefined) ?? catalog.balance.DEFAULT_UNARMED_DAMAGE ?? 4,
+        range: (def.range ?? (catalog.initialLoadout.unarmedWeaponId ? catalog.getItem(catalog.initialLoadout.unarmedWeaponId)?.range : undefined) ?? catalog.balance.DEFAULT_UNARMED_RANGE ?? 0) + (state.player.skills.agile ?? 0),
         bulletName,
         hasAmmo,
         pinned: pinnedSet.has(itemId),
@@ -1367,7 +1369,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
 
   const timeOfDayLabel = describeTimeOfDay(state.time.hour);
   const activePlaceDef = state.scene.current === 'place' && state.scene.placeId ? catalog.getPlace(state.scene.placeId) : undefined;
-  const returnHomeHours = activePlaceDef ? computeTravelTime(state, activePlaceDef.timeNeed ?? 1, catalog) : 0;
+  const returnHomeHours = activePlaceDef ? computeTravelTime(state, activePlaceDef.timeNeed ?? catalog.balance.DEFAULT_TRAVEL_TIME ?? 1, catalog) : 0;
 
   const groundLoot = Object.entries(state.groundLoot ?? {})
     .filter(([, count]) => count > 0)
@@ -1475,6 +1477,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     huntPsCost: 8,
     hasTramp,
     tramp: {
+      eventId: catalog.initialLoadout.trampEventId ?? null,
+      npcPortraitId: catalog.initialLoadout.trampEventId ?? null,
       foodValue: trampFoodValue,
       targetValue: 50,
       unlockedTown: trampUnlockedTown,
@@ -1627,6 +1631,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         .filter((x): x is NonNullable<typeof x> => x !== null);
       return {
         unlocked,
+        anchorPlaceId: catalog.initialLoadout.tradePlaceId ?? null,
         tradeMul: catalog.balance.TRADE_MUL ?? 0.75,
         trades: list,
       };

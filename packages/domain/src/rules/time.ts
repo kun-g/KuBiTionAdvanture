@@ -234,7 +234,7 @@ function advanceFacilitiesAndTrades(
   const traps = fac.traps.map((t) => {
     if (t.triggered) return t;
     const def = catalog.getTrap?.(t.trapId);
-    const baseChance = def?.chance ?? 0.2;
+    const baseChance = def?.chance ?? catalog.balance.DEFAULT_TRAP_CHANCE ?? 0.2;
     if (baseChance <= 0) {
       // Sentry / anti-robber trap: stays armed in sentry mode, never triggers a hunting catch
       const elapsedHours = Math.round((t.elapsedHours + hours) * 100) / 100;

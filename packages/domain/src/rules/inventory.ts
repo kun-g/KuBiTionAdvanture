@@ -421,7 +421,7 @@ export function equipItem(
   const passives = computePassiveBonuses(state, catalog);
   const nextDurable = { ...state.player.durable };
   if (nextDurable[itemId] === undefined) {
-    nextDurable[itemId] = (def.durable ?? 30) + passives.durableBonus;
+    nextDurable[itemId] = (def.durable ?? catalog.balance.DEFAULT_EQUIP_DURABLE ?? 30) + passives.durableBonus;
   }
   return {
     ok: true,

@@ -45,7 +45,7 @@ export function startCombat(
   const maxHp = Math.round(baseHp * eliteHpMul * (prefixId === 'fat' || prefixId === 'def' ? 1 + buff : 1));
   const damage = Math.round(baseDmg * eliteDmgMul * (prefixId === 'atk' ? 1 + buff : 1));
   const monsterName = bossMode && state.maouLevel > 0 ? `${mst.name} Lv.${state.maouLevel + 1}` : `${prefix?.name ?? ''}${mst.name}`;
-  const range = mst.range ?? 10;
+  const range = mst.range ?? catalog.balance.DEFAULT_MONSTER_RANGE ?? 10;
   const chaseChance = mst.chaseChance ?? 0.3;
 
   const nextState: WorldState = {
@@ -202,7 +202,8 @@ export function resolveCombatAction(
 
   if (action === 'flee') {
     const chase = state.battle.chaseChance ?? 0;
-    const fleeBlocked = chase > 0 && rng.next() < Math.min(0.75, chase);
+    const fleeChaseCap = catalog.balance.FLEE_CHASE_CAP ?? 0.75;
+    const fleeBlocked = chase > 0 && rng.next() < Math.min(fleeChaseCap, chase);
     if (fleeBlocked) {
       const chaseDmg = Math.max(1, Math.round(state.battle.monsterDamage * dmgTakenMul));
       const nextHp = clampVital(state.player.vitals.hp - chaseDmg, catalog.balance.MAX_STATE);
@@ -282,7 +283,7 @@ export function resolveCombatAction(
       if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
       cur = consumed.nextState;
       events.push(...consumed.events);
-      const throwDmg = Math.max(1, itemDef.damage ?? 20);
+      const throwDmg = Math.max(1, itemDef.damage ?? catalog.balance.DEFAULT_THROW_DAMAGE ?? 20);
       nextMstHp = Math.max(0, nextMstHp - throwDmg);
       events.push({ type: 'COMBAT_HIT', actor: 'player', damage: throwDmg, remainingHp: nextMstHp });
     } else {
@@ -319,9 +320,13 @@ export function resolveCombatAction(
         };
       }
     }
-    const weaponDef = weaponId ? catalog.getItem(weaponId) : undefined;
+    const unarmedDef = catalog.initialLoadout.unarmedWeaponId
+      ? catalog.getItem(catalog.initialLoadout.unarmedWeaponId)
+      : undefined;
+    const weaponDef = (weaponId ? catalog.getItem(weaponId) : undefined) ?? unarmedDef;
     const wType = weaponDef?.weaponType ?? 'melee';
-    const effectiveRange = (weaponDef?.range ?? 5) + (cur.player.skills.agile ?? 0);
+    const baseRange = weaponDef?.range ?? unarmedDef?.range ?? catalog.balance.DEFAULT_UNARMED_RANGE ?? 0;
+    const effectiveRange = baseRange + (cur.player.skills.agile ?? 0);
 
     // Ammo check & consumption for ranged weapons
     if (weaponDef?.bullet) {
@@ -511,9 +516,13 @@ export function computeSingleWeaponDamage(
   weaponId: string | null,
   catalog: DomainCatalogView
 ): { readonly damage: number; readonly range: number; readonly canAttack: boolean; readonly disabledReason?: string } {
-  const weaponDef = weaponId ? catalog.getItem(weaponId) : undefined;
+  const unarmedDef = catalog.initialLoadout.unarmedWeaponId
+    ? catalog.getItem(catalog.initialLoadout.unarmedWeaponId)
+    : undefined;
+  const weaponDef = (weaponId ? catalog.getItem(weaponId) : undefined) ?? unarmedDef;
   const wType = weaponDef?.weaponType ?? 'melee';
-  const effectiveRange = (weaponDef?.range ?? 5) + (state.player.skills.agile ?? 0);
+  const baseRange = weaponDef?.range ?? unarmedDef?.range ?? catalog.balance.DEFAULT_UNARMED_RANGE ?? 0;
+  const effectiveRange = baseRange + (state.player.skills.agile ?? 0);
   if (weaponDef?.bullet && getTotalItemCount(state, weaponDef.bullet) < 1) {
     return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '弹药不足' };
   }
@@ -540,7 +549,7 @@ export function computeSingleWeaponDamage(
     }
   }
 
-  let basePlayerDmg = weaponDef?.damage ?? 12;
+  let basePlayerDmg = weaponDef?.damage ?? unarmedDef?.damage ?? catalog.balance.DEFAULT_UNARMED_DAMAGE ?? 4;
   if (typeof weaponDef?.curse === 'number' && weaponDef.curse !== 0) {
     basePlayerDmg += (state.battle.monsterMaxHp ?? 0) * weaponDef.curse;
   }
@@ -580,7 +589,8 @@ export function getCombatActionPreview(
   const monsterDmg = Math.max(1, Math.round(state.battle.monsterDamage * dmgTakenMul));
   const monsterRange = Math.max(1, state.battle.monsterRange ?? 10);
   const chase = state.battle.chaseChance ?? 0;
-  const fleeSuccessPct = Math.round((1 - Math.min(0.75, Math.max(0, chase))) * 100);
+  const fleeChaseCap = catalog.balance.FLEE_CHASE_CAP ?? 0.75;
+  const fleeSuccessPct = Math.round((1 - Math.min(fleeChaseCap, Math.max(0, chase))) * 100);
 
   const slots: Array<string | null> =
     weaponIds && weaponIds.length > 0

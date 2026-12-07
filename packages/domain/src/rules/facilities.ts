@@ -64,7 +64,7 @@ export function upgradeBuildingChain(
     },
   };
 
-  const timed = advanceTime(cur, def.timeNeed ?? 4, catalog);
+  const timed = advanceTime(cur, def.timeNeed ?? catalog.balance.DEFAULT_BUILD_TIME ?? 4, catalog);
   return {
     ok: true,
     nextState: timed.nextState,
@@ -114,7 +114,7 @@ export function plantCrop(
     ...consumed.nextState,
     facilities: { ...getFacilities(consumed.nextState), farm: [...fac.farm, plot] },
   };
-  const timed = advanceTime(cur, def.timeNeed ?? 1, catalog);
+  const timed = advanceTime(cur, def.timeNeed ?? catalog.balance.DEFAULT_CRAFT_TIME ?? 1, catalog);
   return {
     ok: true,
     nextState: timed.nextState,
@@ -274,7 +274,7 @@ export function startBrewing(
     ...consumed.nextState,
     facilities: { ...getFacilities(consumed.nextState), alco: [...fac.alco, slot] },
   };
-  const timed = advanceTime(cur, def.timeNeed ?? 1, catalog);
+  const timed = advanceTime(cur, def.timeNeed ?? catalog.balance.DEFAULT_CRAFT_TIME ?? 1, catalog);
   return {
     ok: true,
     nextState: timed.nextState,
@@ -825,7 +825,7 @@ export function normalizeWorldState(state: WorldState, catalog: DomainCatalogVie
     const healedTraps = fac.traps.map((t) => {
       if (t.triggered) return t;
       const def = catalog.getTrap?.(t.trapId);
-      const baseChance = def?.chance ?? 0.2;
+      const baseChance = def?.chance ?? catalog.balance.DEFAULT_TRAP_CHANCE ?? 0.2;
       if (!Number.isFinite(t.elapsedHours) || t.elapsedHours < 0) {
         trapsChanged = true;
         return { ...t, elapsedHours: 0 };
