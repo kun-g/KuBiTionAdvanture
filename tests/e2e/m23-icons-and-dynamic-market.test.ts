@@ -37,7 +37,7 @@ describe('M23: Bag Corner Badge Polish, 28 Item Icons & Dynamic Visiting Market 
     );
     expect(uiSrc).toContain('{item.count > 1 && <span className="kr2d-bag-count">×{item.count}</span>}');
     expect(cssSrc).toContain('right: 3px;');
-    expect(cssSrc).toContain('bottom: 5px;');
+    expect(cssSrc).toContain('top: 3px;');
   });
 
   it('Scenario M23-2: Market displays dynamic visiting subset (2-4 merchants), departs immediately after deal, and rotates next day', () => {

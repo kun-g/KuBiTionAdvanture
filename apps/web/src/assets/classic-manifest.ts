@@ -32,7 +32,7 @@ export function createClassicArtManifest(): AssetManifestPort {
       makeTable: { x: 565, y: 298, color: 0xa16207, shape: 'bench', spriteUrl: resolveAssetUrl('/assets/sprites/building_makeTable.png') },
       magicTable: { x: 515, y: 392, color: 0x9333ea, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/sprites/building_magicTable.png') },
       bigBox: { x: 652, y: 382, color: 0x7c2d12, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/sprites/building_bigBox.png') },
-      cooker: { x: 380, y: 362, color: 0xd97706, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/sprites/building_cooker.png') },
+      cooker: { x: 380, y: 356, color: 0xd97706, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/sprites/building_cooker.png') },
       well: { x: 460, y: 332, color: 0x38bdf8, shape: 'box', spriteUrl: resolveAssetUrl('/assets/sprites/building_well.png') },
       farm: { x: 96, y: 242, color: 0x65a30d, shape: 'box', spriteUrl: resolveAssetUrl('/assets/sprites/building_farm.png') },
       alco: { x: 662, y: 242, color: 0xb45309, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/sprites/building_alco.png') },

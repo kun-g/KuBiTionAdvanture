@@ -509,18 +509,34 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                 <button
                   type="button"
                   className={`kr2d-btn ${activeFacilityId === '__build__' ? 'primary' : ''}`}
-                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  style={{ padding: '4px 11px', fontSize: 12, position: 'relative' }}
                   onClick={() => {
                     if (activeFacilityId === '__build__') {
                       setActiveFacilityId(null);
                     } else {
                       setHighlightedBuildId(null);
                       setOutboundMap(false);
+                      setMarketOpen(false);
                       setActiveFacilityId('__build__');
                     }
                   }}
                 >
                   {activeFacilityId === '__build__' ? '返回营地' : '建造'}
+                  {activeFacilityId !== '__build__' && vm.camp.some((b) => !b.owned && b.canBuild) && (
+                    <span
+                      title="有可建造的新设施"
+                      style={{
+                        position: 'absolute',
+                        top: -2,
+                        right: -2,
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: '#F59E0B',
+                        boxShadow: '0 0 5px #F59E0B',
+                      }}
+                    />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -549,7 +565,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         </div>
 
         <div className="kr2d-stage-wrap">
-          <div className="kr2d-canvas-frame">
+          <div className={`kr2d-canvas-frame ${(marketOpen || activeFacilityId) ? 'subview-open' : ''}`}>
             <div ref={canvasHostRef} style={{ width: '100%', height: '100%' }} />
             {vm.scene.current === 'place' && !vm.battle && !vm.dungeon.active && (
               <div
@@ -1094,18 +1110,20 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                 <div
                   style={{
                     position: 'absolute',
-                    inset: 10,
+                    inset: 8,
                     zIndex: 8,
-                    background: 'rgba(20, 18, 15, 0.95)',
+                    background: 'rgba(20, 18, 15, 0.96)',
                     border: '1px solid #574636',
                     borderRadius: 10,
                     padding: 14,
-                    overflowY: 'auto',
+                    overflow: 'hidden',
+                    display: 'flex',
+                    flexDirection: 'column',
                     color: '#F2EDE4',
                     backdropFilter: 'blur(4px)',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B', flexShrink: 0 }}>
                     <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>
                       🔨 营地建造（待建 {vm.camp.filter((b) => !b.owned).length} 项）
                     </strong>
@@ -1124,7 +1142,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       营地全部基础设施均已建造完成！
                     </div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
                       {buildList.map((b, idx) => {
                         const vis = artManifest.resolveBuilding(b.buildingId, idx);
                         const isHi = highlightedBuildId === b.buildingId;
@@ -1154,7 +1172,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             <div style={{ fontSize: 11, lineHeight: 1.35 }}>
                               {b.requirements.map((q) => (
                                 <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6, display: 'inline-block' }}>
-                                  {q.name} {q.have}/{q.need}
+                                  {q.name} 需{q.need}/有{q.have}
                                 </span>
                               ))}
                               {!b.unlocked && b.prereqLabel && (
@@ -1201,7 +1219,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           <div style={{ fontSize: 11, marginTop: 2 }}>
                             {upgradeChain.nextUpgrade.requirements.map((q) => (
                               <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
-                                {q.name} {q.have}/{q.need}
+                                {q.name} 需{q.need}/有{q.have}
                               </span>
                             ))}
                           </div>
@@ -1431,7 +1449,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       ))}
                       {vm.facilities.farm.crops.map((c) => (
                         <div className="kr2d-row" key={c.cropId}>
-                          <div style={{ fontSize: 12 }}>播种 {c.name} ({c.timeMax}h) · {c.requirements.map((q) => `${q.name} ${q.have}/${q.need}`).join(' ')}</div>
+                          <div style={{ fontSize: 12 }}>播种 {c.name} ({c.timeMax}h) · {c.requirements.map((q) => `${q.name} 需${q.need}/有${q.have}`).join(' ')}</div>
                           <button type="button" className={`kr2d-btn ${c.canPlant ? 'primary' : ''}`} disabled={!c.canPlant} onClick={() => dispatchWithFeedback({ type: 'PLANT_CROP', cropId: c.cropId }, `播种 ${c.name}`)}>播种</button>
                         </div>
                       ))}
@@ -1451,7 +1469,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       ))}
                       {vm.facilities.traps.recipes.map((t) => (
                         <div className="kr2d-row" key={t.trapId}>
-                          <div style={{ fontSize: 12 }}>布设 {t.name} · {t.requirements.map((q) => `${q.name} ${q.have}/${q.need}`).join(' ')}</div>
+                          <div style={{ fontSize: 12 }}>布设 {t.name} · {t.requirements.map((q) => `${q.name} 需${q.need}/有${q.have}`).join(' ')}</div>
                           <button type="button" className={`kr2d-btn ${t.canSet ? 'primary' : ''}`} disabled={!t.canSet} onClick={() => dispatchWithFeedback({ type: 'SET_TRAP', trapId: t.trapId }, '布设陷阱')}>布设</button>
                         </div>
                       ))}
@@ -1471,7 +1489,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       ))}
                       {vm.facilities.alco.recipes.map((r) => (
                         <div className="kr2d-row" key={r.recipeId}>
-                          <div style={{ fontSize: 12 }}>酿造 {r.name} ({r.timeMax}h) · {r.requirements.map((q) => `${q.name} ${q.have}/${q.need}`).join(' ')}</div>
+                          <div style={{ fontSize: 12 }}>酿造 {r.name} ({r.timeMax}h) · {r.requirements.map((q) => `${q.name} 需${q.need}/有${q.have}`).join(' ')}</div>
                           <button type="button" className={`kr2d-btn ${r.canStart ? 'primary' : ''}`} disabled={!r.canStart} onClick={() => dispatchWithFeedback({ type: 'START_BREWING', recipeId: r.recipeId }, `酿造 ${r.name}`)}>酿造</button>
                         </div>
                       ))}
@@ -1669,7 +1687,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                                 <div style={{ fontSize: 11 }}>
                                   {r.requirements.map((q) => (
                                     <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
-                                      {q.name} {q.have}/{q.need}
+                                      {q.name} 需{q.need}/有{q.have}
                                     </span>
                                   ))}
                                 </div>
@@ -2212,7 +2230,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>
                         {r.requirements.map((q) => (
                           <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
-                            {q.name} {q.have}/{q.need}
+                            {q.name} 需{q.need}/有{q.have}
                           </span>
                         ))}
                         {r.requirements.length === 0 && '无材料消耗'}
@@ -2283,7 +2301,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                         <div style={{ fontSize: 11, marginTop: 3 }}>
                           {b.requirements.map((q) => (
                             <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
-                              {q.name} {q.have}/{q.need}
+                              {q.name} 需{q.need}/有{q.have}
                             </span>
                           ))}
                         </div>
@@ -2316,7 +2334,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                         <div style={{ fontSize: 11, marginTop: 2 }}>
                           {u.nextUpgrade.requirements.map((q) => (
                             <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
-                              {q.name} {q.have}/{q.need}
+                              {q.name} 需{q.need}/有{q.have}
                             </span>
                           ))}
                         </div>
@@ -2368,7 +2386,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           <div style={{ fontSize: 11 }}>
                             {c.requirements.map((q) => (
                               <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
-                                {q.name} {q.have}/{q.need}
+                                {q.name} 需{q.need}/有{q.have}
                               </span>
                             ))}
                           </div>
@@ -2417,7 +2435,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           <div style={{ fontSize: 11 }}>
                             {r.requirements.map((q) => (
                               <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
-                                {q.name} {q.have}/{q.need}
+                                {q.name} 需{q.need}/有{q.have}
                               </span>
                             ))}
                           </div>
@@ -2466,7 +2484,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           <div style={{ fontSize: 11 }}>
                             {r.requirements.map((q) => (
                               <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
-                                {q.name} {q.have}/{q.need}
+                                {q.name} 需{q.need}/有{q.have}
                               </span>
                             ))}
                           </div>
