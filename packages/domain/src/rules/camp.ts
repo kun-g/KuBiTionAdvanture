@@ -6,7 +6,7 @@ import {
   type WorldState,
 } from '../state/world-state.js';
 import { startCombat } from './combat.js';
-import { addItemsToBox, computePassiveBonuses, consumeRequiredItems } from './inventory.js';
+import { addItemsToBox, computePassiveBonuses, consumeItemDurability, consumeRequiredItems, getTotalItemCount } from './inventory.js';
 import { advanceTime, clampVital } from './time.js';
 
 export function collectResource(
@@ -37,6 +37,19 @@ export function collectResource(
   if (state.player.vitals.ps < psCost) {
     return { ok: false, errorCode: 'INSUFFICIENT_STAMINA', nextState: state, events: [] };
   }
+  const requiredTools: string[] = [];
+  for (const [reqKey, reqVal] of Object.entries(resDef.require ?? {})) {
+    if (reqKey === 'ps' || !reqVal) continue;
+    const toolDef = catalog.getItem(reqKey);
+    if (toolDef) {
+      if (getTotalItemCount(state, reqKey) < 1) {
+        return { ok: false, errorCode: 'MISSING_TOOL', nextState: state, events: [] };
+      }
+      if (toolDef.durable && toolDef.durable > 0) {
+        requiredTools.push(reqKey);
+      }
+    }
+  }
 
   const gained: Record<string, number> = {};
   for (const [itemId, amt] of Object.entries(resDef.things)) {
@@ -66,10 +79,16 @@ export function collectResource(
     nextGroundLoot[itemId] = (nextGroundLoot[itemId] ?? 0) + amt;
   }
   cur = { ...cur, groundLoot: nextGroundLoot };
+  const toolEvents: DomainEvent[] = [];
+  for (const toolId of requiredTools) {
+    const worn = consumeItemDurability(cur, toolId, count, catalog);
+    cur = worn.nextState;
+    toolEvents.push(...worn.events);
+  }
   const timeSpent = Math.max(0.1, Math.round(resDef.timeNeed * count * passives.collectCostMul * 100) / 100);
   const timed = advanceTime(cur, timeSpent, catalog);
   let nextState = timed.nextState;
-  const events: DomainEvent[] = [{ type: 'GROUND_LOOT_ADDED', items: gained }, ...timed.events];
+  const events: DomainEvent[] = [{ type: 'GROUND_LOOT_ADDED', items: gained }, ...toolEvents, ...timed.events];
 
   // Organic wild encounter roll based on place's monster pool
   if (rng && !nextState.dead && !nextState.battle.active && placeDef.mst) {
@@ -144,7 +163,10 @@ export function craftItem(
   if (def.event && !state.events[def.event]?.experienced) {
     return { ok: false, errorCode: 'EVENT_LOCKED', nextState: state, events: [] };
   }
-  const n = Math.max(1, Math.floor(count));
+  if (!Number.isFinite(count) || Math.floor(count) < 1) {
+    return { ok: false, errorCode: 'INVALID_COUNT', nextState: state, events: [] };
+  }
+  const n = Math.floor(count);
   const totalReq: Record<string, number> = {};
   for (const [k, v] of Object.entries(def.require ?? {})) totalReq[k] = v * n;
 
@@ -166,21 +188,26 @@ export function craftItem(
 export function cookRecipe(
   state: WorldState,
   outputItemId: string,
-  catalog: DomainCatalogView
+  catalog: DomainCatalogView,
+  count = 1
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const recipe = catalog.getCookRecipes().find((r) => r.name === outputItemId);
   if (!recipe) return { ok: false, errorCode: 'UNKNOWN_COOK_RECIPE', nextState: state, events: [] };
+  if (!Number.isFinite(count) || Math.floor(count) < 1) {
+    return { ok: false, errorCode: 'INVALID_COUNT', nextState: state, events: [] };
+  }
+  const n = Math.floor(count);
 
   const req: Record<string, number> = {};
-  for (const ing of recipe.require) req[ing] = (req[ing] ?? 0) + 1;
+  for (const ing of recipe.require) req[ing] = (req[ing] ?? 0) + n;
 
   const consumed = consumeRequiredItems(state, req);
   if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
 
-  const added = addItemsToBox(consumed.nextState, 'bag', { [outputItemId]: 1 });
+  const added = addItemsToBox(consumed.nextState, 'bag', { [outputItemId]: n });
   const passives = computePassiveBonuses(added.nextState, catalog);
-  const cookHours = Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * passives.cookSpeedMul * 100) / 100);
+  const cookHours = Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * n * passives.cookSpeedMul * 100) / 100);
   const timed = advanceTime(added.nextState, cookHours, catalog);
   return {
     ok: true,
@@ -224,31 +251,65 @@ export function researchScience(
   };
 }
 
+const SLEEP_TIER_LABELS = ['地板', '木床', '凉席', '毛皮床', '羽绒床'] as const;
+
 export function previewSleepRecovery(
   state: WorldState,
   hours: number,
   catalog: DomainCatalogView
-): { readonly hours: number; readonly ps: number; readonly hp: number; readonly san: number; readonly sleepBonus: number; readonly tierLabel: string } {
+): {
+  readonly hours: number;
+  readonly ps: number;
+  readonly hp: number;
+  readonly san: number;
+  readonly sleepBonus: number;
+  readonly tierLevel: number;
+  readonly tierLabel: string;
+  readonly isWinter: boolean;
+  readonly hasHeatedBed: boolean;
+  readonly fuelItemId?: string;
+  readonly fuelNeed: number;
+  readonly fuelHave: number;
+  readonly canSleep: boolean;
+  readonly disabledReason?: string;
+} {
   const h = Math.max(1, Math.min(12, Math.floor(hours)));
-  const passives = computePassiveBonuses(state, catalog);
   const ownedUpgrades = state.buildingUpgrades?.sleepPlaceUpdate ?? [];
-  const sleepOwned = Object.entries(state.buildings).some(
-    ([bid, bst]) => bst.owned && bid.toLowerCase().includes('sleep')
-  );
-  const sleepBonus = Math.round((sleepOwned ? 1.3 : 1.0) * passives.sleepBonusMul * 100) / 100;
-  const lastUpgradeId = ownedUpgrades[ownedUpgrades.length - 1];
-  const tierLabel = lastUpgradeId
-    ? (catalog.getItem(lastUpgradeId)?.name ?? lastUpgradeId)
-    : sleepOwned
-      ? '简易床铺'
-      : '地板';
+  const tierLevel = Math.min(SLEEP_TIER_LABELS.length - 1, ownedUpgrades.length);
+  const sleepBonus = 1 + tierLevel * 0.5;
+  const tierLabel = SLEEP_TIER_LABELS[tierLevel] ?? '地板';
+  const isWinter = state.season === 'winter';
+  const heatedBedId = catalog.initialLoadout.heatedBedScienceId;
+  const fuelItemId = catalog.initialLoadout.fuelItemId;
+  const hasHeatedBed = Boolean(heatedBedId && state.player.skills[heatedBedId]);
+  const fuelNeed = isWinter && hasHeatedBed && fuelItemId ? h : 0;
+  const fuelHave = fuelItemId ? getTotalItemCount(state, fuelItemId) : 0;
+  const canSleep =
+    state.scene.current === 'home' &&
+    (!isWinter || (hasHeatedBed && fuelHave >= fuelNeed));
+  const disabledReason =
+    state.scene.current !== 'home'
+      ? '需返回营地'
+      : isWinter && !hasHeatedBed
+        ? '冬季睡觉需要先研发 [火炕]'
+        : isWinter && fuelHave < fuelNeed
+          ? `冬季生火燃料不足（需要 ${catalog.getItem(fuelItemId ?? '')?.name ?? '木头'} ${fuelHave}/${fuelNeed}）`
+          : undefined;
   return {
     hours: h,
-    ps: Math.round(h * 10 * sleepBonus),
-    hp: Math.round(h * 3 * sleepBonus),
-    san: Math.round(h * 4 * sleepBonus),
+    ps: Math.floor(h * 10 * sleepBonus),
+    hp: Math.floor(h * 0.5 * sleepBonus),
+    san: Math.floor(h * 0.5 * sleepBonus),
     sleepBonus,
+    tierLevel,
     tierLabel,
+    isWinter,
+    hasHeatedBed,
+    ...(fuelItemId ? { fuelItemId } : {}),
+    fuelNeed,
+    fuelHave,
+    canSleep,
+    ...(disabledReason ? { disabledReason } : {}),
   };
 }
 
@@ -259,19 +320,35 @@ export function sleepAtCamp(
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const h = Math.max(1, Math.min(12, Math.floor(hours)));
-  const max = catalog.balance.MAX_STATE;
-  const timed = advanceTime(state, h, catalog);
-  if (timed.nextState.dead) {
-    return { ok: true, nextState: timed.nextState, events: timed.events };
+  const preview = previewSleepRecovery(state, h, catalog);
+  if (preview.isWinter && !preview.hasHeatedBed) {
+    return { ok: false, errorCode: 'WINTER_REQUIRES_HEATED_BED', nextState: state, events: [] };
   }
-  const passives = computePassiveBonuses(state, catalog);
-  const sleepBonus = (state.buildings.sleepPlace?.owned ? 1.3 : 1.0) * passives.sleepBonusMul;
+
+  let cur = state;
+  const fuelEvents: DomainEvent[] = [];
+  if (preview.isWinter && preview.fuelNeed > 0 && preview.fuelItemId) {
+    const consumed = consumeRequiredItems(cur, { [preview.fuelItemId]: preview.fuelNeed });
+    if (!consumed.ok) {
+      return { ok: false, errorCode: 'INSUFFICIENT_FUEL', nextState: state, events: [] };
+    }
+    cur = consumed.nextState;
+    fuelEvents.push(...consumed.events);
+  }
+
+  const max = catalog.balance.MAX_STATE;
+  const timed = advanceTime(cur, h, catalog);
+  if (timed.nextState.dead) {
+    return { ok: true, nextState: timed.nextState, events: [...fuelEvents, ...timed.events] };
+  }
   const prev = timed.nextState.player.vitals;
+  const tempGain = preview.isWinter && preview.hasHeatedBed ? 10 : 0;
   const nextVitals = {
     ...prev,
-    ps: clampVital(prev.ps + h * 10 * sleepBonus, max),
-    hp: clampVital(prev.hp + h * 3 * sleepBonus, max),
-    san: clampVital(prev.san + h * 4 * sleepBonus, max),
+    ps: clampVital(prev.ps + preview.ps, max),
+    hp: clampVital(prev.hp + preview.hp, max),
+    san: clampVital(prev.san + preview.san, max),
+    temp: tempGain > 0 ? Math.min(40, prev.temp + tempGain) : prev.temp,
   };
   return {
     ok: true,
@@ -280,6 +357,7 @@ export function sleepAtCamp(
       player: { ...timed.nextState.player, vitals: nextVitals },
     },
     events: [
+      ...fuelEvents,
       ...timed.events,
       {
         type: 'VITALS_CHANGED',
@@ -287,6 +365,7 @@ export function sleepAtCamp(
           ps: nextVitals.ps - prev.ps,
           hp: nextVitals.hp - prev.hp,
           san: nextVitals.san - prev.san,
+          ...(tempGain > 0 ? { temp: nextVitals.temp - prev.temp } : {}),
         },
         reason: 'sleep',
       },

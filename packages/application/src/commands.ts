@@ -5,7 +5,7 @@ export type GameCommand =
   | { readonly type: 'RETURN_HOME' }
   | { readonly type: 'COLLECT_RESOURCE'; readonly placeId: string; readonly resourceId: string; readonly times?: number }
   | { readonly type: 'CRAFT_ITEM'; readonly station: 'make' | 'alchemy' | 'magic'; readonly recipeId: string; readonly count?: number }
-  | { readonly type: 'COOK_RECIPE'; readonly outputItemId: string }
+  | { readonly type: 'COOK_RECIPE'; readonly outputItemId: string; readonly count?: number }
   | { readonly type: 'RESEARCH_SCIENCE'; readonly scienceId: string }
   | { readonly type: 'LEARN_SKILL'; readonly skillId: string }
   | { readonly type: 'BUILD_OR_UPGRADE'; readonly buildingId: string }

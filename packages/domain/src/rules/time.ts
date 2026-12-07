@@ -260,10 +260,7 @@ function resolveDailyRobberCheck(
   const trapId = catalog.initialLoadout.campTrapBuildingId;
   const hasTrap = Boolean(trapId && state.buildings[trapId]?.owned);
   const defenseLevel = passives.lockBonusDays + (hasTrap ? 1 : 0);
-  const secSciId = catalog.initialLoadout.securityBoxScienceId;
-  const secLevel = secSciId ? (state.player.skills[secSciId] ?? 0) : 0;
-  const baseStole = (catalog.balance.STOLE ?? 0.3) * Math.pow(0.9, secLevel);
-  const theftRatio = Math.max(0.05, baseStole - defenseLevel * 0.06);
+  const theftRatio = computeRobberTheftRatio(state, catalog);
 
   const equippedIds = new Set(Object.values(state.player.equip).filter((x): x is string => Boolean(x)));
   const protectedSet = new Set(state.protectedItems ?? []);
@@ -469,4 +466,12 @@ export function advanceTime(
   }
 
   return { nextState, events };
+}
+
+export function computeRobberTheftRatio(state: WorldState, catalog: DomainCatalogView): number {
+  const passives = computePassiveBonuses(state, catalog);
+  const secSciId = catalog.initialLoadout.securityBoxScienceId;
+  const secLevel = Math.max(passives.securityBoxLevel, secSciId ? (state.player.skills[secSciId] ?? 0) : 0);
+  const baseStole = (catalog.balance.STOLE ?? 0.3) * Math.pow(0.9, secLevel);
+  return Math.round(baseStole * 10000) / 10000;
 }

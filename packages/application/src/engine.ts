@@ -296,7 +296,7 @@ export function createGameEngine(options: {
           break;
         }
         case 'COOK_RECIPE': {
-          const res = cookRecipe(state, command.outputItemId, catalog);
+          const res = cookRecipe(state, command.outputItemId, catalog, command.count ?? 1);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'COOK_FAILED');
           nextState = res.nextState;
           events = res.events;

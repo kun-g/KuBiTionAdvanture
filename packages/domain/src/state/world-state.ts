@@ -235,6 +235,7 @@ export type DomainEvent =
   | { readonly type: 'GROUND_LOOT_CLEARED'; readonly discarded: Readonly<Record<string, number>> }
   | { readonly type: 'ITEMS_TRANSFERRED'; readonly fromBox: string; readonly toBox: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'DURABILITY_CHANGED'; readonly itemId: string; readonly remaining: number }
+  | { readonly type: 'ITEM_BROKEN'; readonly itemId: string; readonly name: string; readonly slot?: EquipSlot; readonly replacedWithSpare: boolean }
   | { readonly type: 'BUILDING_CHANGED'; readonly buildingId: string; readonly newLevel: number }
   | { readonly type: 'BUILDING_UPGRADED'; readonly chainId: string; readonly upgradeId: string; readonly level: number }
   | { readonly type: 'FARM_PLANTED'; readonly slotId: string; readonly cropId: string }
@@ -358,6 +359,7 @@ export interface PassiveBonuses {
   readonly makeSpeedMul: number;
   readonly cookSpeedMul: number;
   readonly lockBonusDays: number;
+  readonly securityBoxLevel: number;
   readonly durableBonus: number;
   readonly farmSlotCap: number;
   readonly trapSlotCap: number;
@@ -421,6 +423,8 @@ export interface DomainCatalogView {
     readonly factions?: readonly FactionCatalogDef[];
     readonly thiefConfig?: ThiefCatalogConfig;
     readonly securityBoxScienceId?: string;
+    readonly heatedBedScienceId?: string;
+    readonly fuelItemId?: string;
     readonly elitePrefixId?: string;
   };
   getItem(id: string): {

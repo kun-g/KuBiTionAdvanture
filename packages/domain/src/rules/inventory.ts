@@ -35,6 +35,7 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
   let collectDecCount = 0;
   let makeSpeedCount = 0;
   let lockBonusDays = 0;
+  let securityBoxLevel = 0;
   let durableBonus = 0;
   let farmSlotBonus = 0;
   let trapSlotBonus = 0;
@@ -53,6 +54,7 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
     else if (def.type === 'collectDec') collectDecCount += 1;
     else if (def.type === 'makeSpeed') makeSpeedCount += 1;
     else if (def.type === 'lockUpdate') lockBonusDays += 1;
+    else if (def.type === 'securityBox') securityBoxLevel += 1;
     else if (def.type === 'durableUpdate') durableBonus += 5;
     else if (def.type === 'farmSizeBonus') farmSlotBonus += 1;
     else if (def.type === 'trapSizeBonus') trapSlotBonus += 1;
@@ -86,6 +88,7 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
     makeSpeedMul: Math.max(0.25, Math.round(Math.pow(makeMulBase, makeSpeedCount) * 1000) / 1000),
     cookSpeedMul: Math.max(0.25, Math.round(Math.pow(cookMulBase, cookerLvl) * 1000) / 1000),
     lockBonusDays,
+    securityBoxLevel,
     durableBonus,
     farmSlotCap: 2 + farmSlotBonus,
     trapSlotCap: 2 + trapSlotBonus,
@@ -484,5 +487,96 @@ export function dropBagItem(
       },
     },
     events: [{ type: 'ITEM_DROPPED', boxId: 'bag', itemId, count: dropQty }],
+  };
+}
+
+export function consumeItemDurability(
+  state: WorldState,
+  itemId: string,
+  amount: number,
+  catalog: DomainCatalogView
+): { readonly nextState: WorldState; readonly events: DomainEvent[]; readonly broken: boolean } {
+  const def = catalog.getItem(itemId);
+  if (!def || !def.durable || def.durable <= 0 || amount <= 0) {
+    return { nextState: state, events: [], broken: false };
+  }
+  const passives = computePassiveBonuses(state, catalog);
+  const fullDurable = def.durable + passives.durableBonus;
+  const current = state.player.durable[itemId] ?? fullDurable;
+  const nextVal = current - amount;
+  const events: DomainEvent[] = [
+    { type: 'DURABILITY_CHANGED', itemId, remaining: Math.max(0, nextVal) },
+  ];
+
+  if (nextVal > 0) {
+    return {
+      nextState: {
+        ...state,
+        player: {
+          ...state.player,
+          durable: { ...state.player.durable, [itemId]: nextVal },
+        },
+      },
+      events,
+      broken: false,
+    };
+  }
+
+  // Durability reached <= 0: deduct 1 unit from bag (fallback bigBox)
+  const containers: Record<string, { items: Record<string, number>; capacity: number; isDone?: boolean }> = {};
+  for (const [k, v] of Object.entries(state.containers)) {
+    containers[k] = { ...v, items: { ...v.items } };
+  }
+  const deductOrder: Array<'bag' | 'bigBox'> = ['bag', 'bigBox'];
+  for (const boxId of deductOrder) {
+    const box = containers[boxId];
+    if (!box) continue;
+    const have = box.items[itemId] ?? 0;
+    if (have > 0) {
+      if (have <= 1) delete box.items[itemId];
+      else box.items[itemId] = have - 1;
+      events.push({ type: 'ITEM_CONSUMED', boxId, itemId, count: 1 });
+      break;
+    }
+  }
+
+  const remainingTotal = Object.values(containers).reduce((sum, b) => sum + (b.items[itemId] ?? 0), 0);
+  const nextDurable: Record<string, number> = { ...state.player.durable };
+  const nextEquip = { ...state.player.equip };
+  let unequippedSlot: EquipSlot | undefined;
+
+  if (remainingTotal > 0) {
+    // Spare unit exists: reset to full durability (including durableUpdate bonus)
+    nextDurable[itemId] = fullDurable;
+  } else {
+    delete nextDurable[itemId];
+    for (const slot of ['head', 'body', 'foot', 'hand'] as const) {
+      if (nextEquip[slot] === itemId) {
+        nextEquip[slot] = null;
+        unequippedSlot = slot;
+      }
+    }
+  }
+
+  events.push({
+    type: 'ITEM_BROKEN',
+    itemId,
+    name: def.name,
+    ...(unequippedSlot ? { slot: unequippedSlot } : {}),
+    replacedWithSpare: remainingTotal > 0,
+  });
+
+  return {
+    nextState: {
+      ...state,
+      containers,
+      player: {
+        ...state.player,
+        equip: nextEquip,
+        durable: nextDurable,
+      },
+    },
+    events,
+    broken: true,
   };
 }

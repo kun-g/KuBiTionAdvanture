@@ -728,24 +728,76 @@ export function toggleSecurityItem(
 }
 
 export function normalizeWorldState(state: WorldState, catalog: DomainCatalogView): WorldState {
+  let cur = state;
+
+  // 1. Self-heal Tramp legacy save divergence
   const trampEvId = catalog.initialLoadout.trampEventId;
   const tradePlaceId = catalog.initialLoadout.tradePlaceId;
-  const tp = state.townProgress ?? { trampFoodCount: 0, trampFoodValue: 0, townEventLevel: 0 };
+  const tp = cur.townProgress ?? { trampFoodCount: 0, trampFoodValue: 0, townEventLevel: 0 };
   const trampDone = Boolean(
-    (trampEvId && state.events[trampEvId]?.experienced) ||
+    (trampEvId && cur.events[trampEvId]?.experienced) ||
     (tp.trampFoodValue ?? 0) >= 50 ||
-    (tradePlaceId && state.places[tradePlaceId]?.visited)
+    (tradePlaceId && cur.places[tradePlaceId]?.visited)
   );
-  if (!trampDone) return state;
-  const nextEvents =
-    trampEvId && !state.events[trampEvId]?.experienced
-      ? { ...state.events, [trampEvId]: { experienced: true } }
-      : state.events;
-  const nextFoodValue = Math.max(50, tp.trampFoodValue ?? 0);
-  if (nextEvents === state.events && nextFoodValue === tp.trampFoodValue) return state;
-  return {
-    ...state,
-    events: nextEvents,
-    townProgress: { ...tp, trampFoodValue: nextFoodValue },
-  };
+  if (trampDone) {
+    const nextEvents =
+      trampEvId && !cur.events[trampEvId]?.experienced
+        ? { ...cur.events, [trampEvId]: { experienced: true } }
+        : cur.events;
+    const nextFoodValue = Math.max(50, tp.trampFoodValue ?? 0);
+    if (nextEvents !== cur.events || nextFoodValue !== tp.trampFoodValue) {
+      cur = {
+        ...cur,
+        events: nextEvents,
+        townProgress: { ...tp, trampFoodValue: nextFoodValue },
+      };
+    }
+  }
+
+  // 2. Self-heal legacy saves with broken/zero-durability residual items (durable <= 0)
+  const brokenEntries = Object.entries(cur.player.durable).filter(([, v]) => v <= 0);
+  if (brokenEntries.length > 0) {
+    const nextDurable: Record<string, number> = { ...cur.player.durable };
+    const nextEquip = { ...cur.player.equip };
+    const containers: Record<string, { items: Record<string, number>; capacity: number; isDone?: boolean }> = {};
+    for (const [k, v] of Object.entries(cur.containers)) {
+      containers[k] = { ...v, items: { ...v.items } };
+    }
+    const passives = computePassiveBonuses(cur, catalog);
+
+    for (const [itemId] of brokenEntries) {
+      for (const boxId of ['bag', 'bigBox'] as const) {
+        const box = containers[boxId];
+        if (!box) continue;
+        const have = box.items[itemId] ?? 0;
+        if (have > 0) {
+          if (have <= 1) delete box.items[itemId];
+          else box.items[itemId] = have - 1;
+          break;
+        }
+      }
+      const remaining = Object.values(containers).reduce((sum, b) => sum + (b.items[itemId] ?? 0), 0);
+      const def = catalog.getItem(itemId);
+      if (remaining > 0 && def?.durable && def.durable > 0) {
+        nextDurable[itemId] = def.durable + passives.durableBonus;
+      } else {
+        delete nextDurable[itemId];
+        for (const slot of ['head', 'body', 'foot', 'hand'] as const) {
+          if (nextEquip[slot] === itemId) nextEquip[slot] = null;
+        }
+      }
+    }
+
+    cur = {
+      ...cur,
+      containers,
+      player: {
+        ...cur.player,
+        equip: nextEquip,
+        durable: nextDurable,
+      },
+    };
+  }
+
+  return cur;
 }

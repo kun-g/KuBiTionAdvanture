@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.11",
+      "release": "kubition-m18-durability-build-sleep-parity.zip",
+      "syncedAt": "2026-12-07T09:33:54.621Z",
+      "prUrl": "",
+      "notes": "自动同步上线"
+    },
+    {
       "version": "v0.1.10",
       "release": "kubition-m16-bag-craft-science-fixes.zip",
       "syncedAt": "2026-12-07T09:06:55.737Z",

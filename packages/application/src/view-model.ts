@@ -56,6 +56,9 @@ export interface ActionView {
 export interface StudioRecipeView {
   readonly id: string;
   readonly name: string;
+  readonly desc: string;
+  readonly yieldAmount: number;
+  readonly maxCraftable: number;
   readonly station: 'make' | 'alchemy' | 'magic' | 'science' | 'cook';
   readonly requirements: readonly RequirementView[];
   readonly timeCostHours: number;
@@ -156,6 +159,8 @@ export interface BagItemView {
   readonly type: string;
   readonly count: number;
   readonly canUse: boolean;
+  readonly canEquip: boolean;
+  readonly equipSlot?: 'head' | 'body' | 'foot' | 'hand';
   readonly equipType?: string;
   readonly equipped: boolean;
   readonly durable?: number;
@@ -371,11 +376,18 @@ export interface GameViewModel {
     readonly canCollect: boolean;
   }>;
   readonly sleepSummary: {
+    readonly tierLevel: number;
     readonly tierLabel: string;
     readonly sleepBonus: number;
     readonly perHourPs: number;
     readonly perHourHp: number;
     readonly perHourSan: number;
+    readonly isWinter: boolean;
+    readonly hasHeatedBed: boolean;
+    readonly fuelItemName: string;
+    readonly fuelHave: number;
+    readonly canSleep: boolean;
+    readonly disabledReason?: string;
   };
   readonly securityBox: {
     readonly protectedItems: readonly string[];
@@ -450,6 +462,13 @@ function projectContainerItems(
         type: def?.type ?? 'met',
         count,
         canUse: Boolean(def?.canUse || restoreTags.length > 0),
+        canEquip: Boolean(def?.equipType || def?.type === 'weapon' || def?.type === 'tool' || def?.type === 'equip'),
+        equipSlot:
+          def?.equipType === 'head' || def?.equipType === 'body' || def?.equipType === 'foot'
+            ? def.equipType
+            : Boolean(def?.equipType || def?.type === 'weapon' || def?.type === 'tool' || def?.type === 'equip')
+              ? 'hand'
+              : undefined,
         equipType: def?.equipType,
         equipped: equippedIds.has(itemId),
         durable,
@@ -734,22 +753,39 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
 
   const unlockedPlaces = allPlaces.filter((p) => p.unlocked);
 
+  const computeMaxCraftable = (req: Readonly<Record<string, number>>, allowed: boolean): number => {
+    if (!allowed) return 0;
+    const entries = Object.entries(req).filter(([, need]) => need > 0);
+    if (entries.length === 0) return 99;
+    let maxN = Number.POSITIVE_INFINITY;
+    for (const [itemId, need] of entries) {
+      const have = getTotalItemCount(state, itemId);
+      maxN = Math.min(maxN, Math.floor(have / need));
+    }
+    return Number.isFinite(maxN) ? Math.max(0, maxN) : 0;
+  };
+
   const buildStationList = (station: 'make' | 'alchemy' | 'magic'): StudioRecipeView[] =>
     catalog.listRecipeIds(station).map((id) => {
       const def = catalog.getRecipe(station, id);
+      const itemDef = catalog.getItem(id);
       const req = def?.require ?? {};
       const scienceOk = !def?.science || Boolean(state.player.skills[def.science]);
       const eventOk = !def?.event || Boolean(state.events[def.event]?.experienced);
       const unlocked = scienceOk && eventOk;
       const matsOk = hasRequiredItems(state, req);
+      const canExec = state.scene.current === 'home' && unlocked && matsOk;
       return {
         id,
-        name: catalog.getItem(id)?.name ?? id,
+        name: itemDef?.name ?? id,
+        desc: itemDef?.desc ?? '',
+        yieldAmount: def?.amount ?? 1,
+        maxCraftable: computeMaxCraftable(req, state.scene.current === 'home' && unlocked),
         station,
         requirements: mapReqList(state, req, catalog),
         timeCostHours: Math.max(0.1, Math.round((def?.timeNeed ?? 1) * passives.makeSpeedMul * 100) / 100),
         unlocked,
-        canExecute: state.scene.current === 'home' && unlocked && matsOk,
+        canExecute: canExec,
         disabledReason: state.scene.current !== 'home' ? '需返回营地' : !scienceOk ? '需解锁前置科技' : !eventOk ? '需完成前置事件' : !matsOk ? '材料不足' : undefined,
         command: { type: 'CRAFT_ITEM', station, recipeId: id, count: 1 },
       };
@@ -757,40 +793,50 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
 
   const scienceList: StudioRecipeView[] = catalog.listScienceIds().map((id) => {
     const def = catalog.getScience(id);
+    const itemDef = catalog.getItem(id);
     const req = def?.require ?? {};
     const completed = Boolean(state.player.skills[id]);
     const sciOk = !def?.science || Boolean(state.player.skills[def.science]);
     const bldOk = !def?.building || Boolean(state.buildings[def.building]?.owned);
     const unlocked = sciOk && bldOk;
     const matsOk = hasRequiredItems(state, req);
+    const canExec = state.scene.current === 'home' && !completed && unlocked && matsOk;
     return {
       id,
-      name: def?.name ?? catalog.getItem(id)?.name ?? id,
+      name: def?.name ?? itemDef?.name ?? id,
+      desc: itemDef?.desc ?? '',
+      yieldAmount: 1,
+      maxCraftable: canExec ? 1 : 0,
       station: 'science',
       requirements: mapReqList(state, req, catalog),
       timeCostHours: def?.timeNeed ?? 2,
       unlocked,
       completed,
-      canExecute: state.scene.current === 'home' && !completed && unlocked && matsOk,
+      canExecute: canExec,
       disabledReason: completed ? '已研发' : state.scene.current !== 'home' ? '需返回营地' : !bldOk ? '需建造前置建筑' : !sciOk ? '需前置科技' : !matsOk ? '材料不足' : undefined,
       command: { type: 'RESEARCH_SCIENCE', scienceId: id },
     };
   });
 
   const cookList: StudioRecipeView[] = catalog.getCookRecipes().map((r) => {
+    const itemDef = catalog.getItem(r.name);
     const req: Record<string, number> = {};
     for (const ing of r.require) req[ing] = (req[ing] ?? 0) + 1;
     const matsOk = hasRequiredItems(state, req);
+    const canExec = state.scene.current === 'home' && matsOk;
     return {
       id: r.name,
-      name: catalog.getItem(r.name)?.name ?? r.name,
+      name: itemDef?.name ?? r.name,
+      desc: itemDef?.desc ?? '',
+      yieldAmount: 1,
+      maxCraftable: computeMaxCraftable(req, state.scene.current === 'home'),
       station: 'cook',
       requirements: mapReqList(state, req, catalog),
       timeCostHours: Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * passives.cookSpeedMul * 100) / 100),
       unlocked: true,
-      canExecute: state.scene.current === 'home' && matsOk,
+      canExecute: canExec,
       disabledReason: state.scene.current !== 'home' ? '需返回营地' : matsOk ? undefined : '食材不足',
-      command: { type: 'COOK_RECIPE', outputItemId: r.name },
+      command: { type: 'COOK_RECIPE', outputItemId: r.name, count: 1 },
     };
   });
 
@@ -1144,11 +1190,18 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
 
   const sleep1h = previewSleepRecovery(state, 1, catalog);
   const sleepSummary = {
+    tierLevel: sleep1h.tierLevel,
     tierLabel: sleep1h.tierLabel,
     sleepBonus: sleep1h.sleepBonus,
     perHourPs: sleep1h.ps,
     perHourHp: sleep1h.hp,
     perHourSan: sleep1h.san,
+    isWinter: sleep1h.isWinter,
+    hasHeatedBed: sleep1h.hasHeatedBed,
+    fuelItemName: catalog.getItem(sleep1h.fuelItemId ?? '')?.name ?? '木头',
+    fuelHave: sleep1h.fuelHave,
+    canSleep: sleep1h.canSleep,
+    ...(sleep1h.disabledReason ? { disabledReason: sleep1h.disabledReason } : {}),
   };
 
   const canReincarnate = Boolean(
