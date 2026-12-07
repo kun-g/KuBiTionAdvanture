@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createGameEngine, createPluginHost } from '@kubition/application';
+import {
+  AUTOSAVE_SLOT_ID,
+  createAutosaveController,
+  createGameEngine,
+  createPluginHost,
+} from '@kubition/application';
 import { createClassicCatalog } from '@kubition/content-classic';
 import { createAgentAutopilotPlugin } from '@kubition/plugin-agent-autopilot';
 import { createAiNarratorPlugin } from '@kubition/plugin-ai-narrator';
@@ -16,19 +21,32 @@ const host = createPluginHost(engine);
 const audioHandle = createAudioPlugin();
 const storage = createIndexedDbStorage();
 
+function formatTime(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
 function App(): React.ReactElement {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [rendererMode, setRendererMode] = useState<'2d' | 'text'>('2d');
   const [muted, setMuted] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [agentEnabled, setAgentEnabled] = useState(false);
   const [narratorEnabled, setNarratorEnabled] = useState(false);
-  const [status, setStatus] = useState('M3：PixiJS v8 暗黑版画精灵 + 可选 Agent/AI 插件就绪');
+  const [toast, setToast] = useState<string | null>(null);
+  const [lastAutosavedAt, setLastAutosavedAt] = useState<number | null>(null);
   const [latestNarration, setLatestNarration] = useState('');
   const [saveCode, setSaveCode] = useState('');
 
+  const showToast = (msg: string): void => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
   const agentRef = useRef(
     createAgentAutopilotPlugin({
-      onInterrupt: (reason) => setStatus(`⚠️ Agent 托管触发人工接管：${reason}`),
+      onInterrupt: (reason) => showToast(`托管触发人工接管：${reason}`),
     })
   );
   const narratorRef = useRef(
@@ -36,6 +54,41 @@ function App(): React.ReactElement {
       onEntry: (line) => setLatestNarration(line),
     })
   );
+
+  // Startup auto-restore + 300ms debounced autosave + visibilitychange/pagehide flush
+  useEffect(() => {
+    const autosave = createAutosaveController({
+      engine,
+      storage,
+      slotId: AUTOSAVE_SLOT_ID,
+      debounceMs: 300,
+      onSaved: (ts) => setLastAutosavedAt(ts),
+    });
+
+    void autosave.restore().then((res) => {
+      if (res.status === 'restored') {
+        showToast('已自动恢复上次游戏进度');
+      } else if (res.status === 'corrupted') {
+        showToast('自动存档已损坏，已安全开启新档');
+      }
+    });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') void autosave.flushNow();
+    };
+    const handlePageHide = () => {
+      void autosave.flushNow();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      void autosave.flushNow();
+      autosave.destroy();
+    };
+  }, []);
 
   useEffect(() => {
     void host.mount(audioHandle.plugin);
@@ -72,28 +125,47 @@ function App(): React.ReactElement {
 
   function runAgentStep(): void {
     const out = agentRef.current.stepOnce();
-    setStatus(`Agent 托管：${out.status} (${out.reason})`);
+    showToast(`托管执行：${out.status} (${out.reason})`);
   }
 
-  async function handleSave(): Promise<void> {
-    await storage.save('slot-1', engine.getState());
+  async function handleSave(slot = 'slot-1'): Promise<void> {
+    await storage.save(slot, engine.getState());
     setSaveCode(storage.exportJson(engine.getState()));
-    setStatus('已保存到 IndexedDB 并导出 JSON 存档码');
+    showToast(`已保存至 ${slot} 并生成 JSON 存档码`);
   }
 
-  async function handleLoad(): Promise<void> {
+  async function handleLoad(slot = 'slot-1'): Promise<void> {
     if (saveCode.trim()) {
-      engine.loadState(storage.importJson(saveCode));
-      setStatus('已从 JSON 存档码恢复状态');
+      try {
+        engine.loadState(storage.importJson(saveCode));
+        await storage.save(AUTOSAVE_SLOT_ID, engine.getState());
+        showToast('已从 JSON 存档码恢复进度');
+        setMenuOpen(false);
+      } catch {
+        showToast('存档码格式无效，无法恢复');
+      }
       return;
     }
-    const loaded = await storage.load('slot-1');
+    const loaded = await storage.load(slot);
     if (loaded) {
       engine.loadState(loaded);
-      setStatus('已从 IndexedDB 恢复槽位 1');
+      await storage.save(AUTOSAVE_SLOT_ID, loaded);
+      showToast(`已从 ${slot} 恢复进度`);
+      setMenuOpen(false);
     } else {
-      setStatus('未找到本地存档');
+      showToast(`未找到 ${slot} 本地存档`);
     }
+  }
+
+  async function handleNewGame(): Promise<void> {
+    const freshEngine = createGameEngine({ catalog, seed: Date.now() & 0x7fffffff });
+    const freshState = freshEngine.getState();
+    engine.loadState(freshState);
+    await storage.save(AUTOSAVE_SLOT_ID, freshState);
+    setLastAutosavedAt(Date.now());
+    setConfirmReset(false);
+    setMenuOpen(false);
+    showToast('已重置并开启全新冒险');
   }
 
   const baseUrl = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
@@ -102,10 +174,11 @@ function App(): React.ReactElement {
   const versionBadge = gitSha ? `v${appVersion} (${gitSha})` : appVersion;
 
   return (
-    <div style={{ maxWidth: 1180, margin: '0 auto', padding: '14px 16px' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+    <div style={{ maxWidth: 1180, margin: '0 auto', padding: '10px 14px', position: 'relative' }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 16 }}>超苦逼冒险者 · TypeScript 重制版</strong>
+          <strong style={{ fontSize: 16, letterSpacing: '0.02em', color: '#F2EDE4' }}>超苦逼冒险者</strong>
+          <span style={{ fontSize: 11.5, color: '#A69C8E' }}>经典生存复刻</span>
           <span style={{ fontSize: 11, color: '#A69C8E', background: '#1E1C19', border: '1px solid #36312B', padding: '2px 7px', borderRadius: 999, fontFamily: 'monospace' }}>
             {versionBadge}
           </span>
@@ -118,42 +191,210 @@ function App(): React.ReactElement {
             原版 v0.32 ↗
           </a>
         </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => setRendererMode(rendererMode === '2d' ? 'text' : '2d')} style={{ padding: '6px 11px', background: '#2DD4BF', color: '#0D1412', fontWeight: 700, border: 'none', borderRadius: 6, cursor: 'pointer' }}>
-            {rendererMode === '2d' ? '切复古文字' : '切 2D 图形'}
-          </button>
-          <button type="button" onClick={() => setAgentEnabled(!agentEnabled)} style={{ padding: '6px 10px', background: agentEnabled ? '#4F46E5' : '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer' }}>
-            {agentEnabled ? '🤖 托管已挂载' : '🤖 挂载托管'}
-          </button>
-          {agentEnabled && (
-            <button type="button" onClick={runAgentStep} style={{ padding: '6px 10px', background: '#D95D24', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer' }}>
-              托管走一步
-            </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {toast && (
+            <span style={{ fontSize: 11.5, color: '#FDE68A', background: '#26201B', border: '1px solid #574636', padding: '4px 10px', borderRadius: 999 }}>
+              {toast}
+            </span>
           )}
-          <button type="button" onClick={() => setNarratorEnabled(!narratorEnabled)} style={{ padding: '6px 10px', background: narratorEnabled ? '#0D9488' : '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer' }}>
-            {narratorEnabled ? '📖 叙事开' : '📖 叙事关'}
+          <button
+            type="button"
+            onClick={() => { setMenuOpen(true); setConfirmReset(false); }}
+            style={{
+              padding: '6px 12px',
+              background: '#24201C',
+              color: '#F2EDE4',
+              border: '1px solid #3E372F',
+              borderRadius: 7,
+              fontSize: 12.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            ⚙️ 菜单 / 设置
           </button>
-          <button type="button" onClick={toggleMute} style={{ padding: '6px 9px', background: '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer' }}>
-            {muted ? '🔇' : '🔊'}
-          </button>
-          <button type="button" onClick={() => void handleSave()} style={{ padding: '6px 11px', background: '#D95D24', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer' }}>存档</button>
-          <button type="button" onClick={() => void handleLoad()} style={{ padding: '6px 11px', background: '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer' }}>读档</button>
         </div>
       </header>
-      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 8 }}>{status}</div>
+
       {narratorEnabled && latestNarration && (
-        <div style={{ fontSize: 12.5, color: '#FDE68A', background: '#1E1C19', borderLeft: '3px solid #D95D24', padding: '7px 12px', marginBottom: 10, borderRadius: 4 }}>
+        <div style={{ fontSize: 12.5, color: '#FDE68A', background: '#1E1C19', borderLeft: '3px solid #D95D24', padding: '7px 12px', marginBottom: 8, borderRadius: 4 }}>
           {latestNarration}
         </div>
       )}
+
       <div ref={mountRef} />
-      <textarea
-        value={saveCode}
-        onChange={(e) => setSaveCode(e.target.value)}
-        placeholder="在此粘贴或复制 JSON 存档码..."
-        rows={2}
-        style={{ width: '100%', marginTop: 12, background: '#1E1C19', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 8, padding: 8, fontFamily: 'monospace', fontSize: 11 }}
-      />
+
+      {menuOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="游戏菜单与设置"
+          onClick={() => setMenuOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(10, 9, 8, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 80,
+            padding: 16,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              background: '#1C1916',
+              color: '#F2EDE4',
+              border: '1px solid #443C33',
+              borderRadius: 12,
+              padding: 18,
+              boxShadow: '0 20px 50px rgba(0,0,0,0.6)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, borderBottom: '1px solid #36312B', paddingBottom: 10 }}>
+              <strong style={{ fontSize: 15 }}>菜单与设置</strong>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                style={{ background: 'transparent', border: 'none', color: '#A69C8E', fontSize: 16, cursor: 'pointer' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontSize: 12, color: '#2DD4BF', background: '#141210', padding: '7px 10px', borderRadius: 6, border: '1px solid #2C2824' }}>
+                自动存档已启用 · {lastAutosavedAt ? `最近保存于 ${formatTime(lastAutosavedAt)}` : '待首次操作后自动保存'}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 13 }}>画面模式</span>
+                <button
+                  type="button"
+                  onClick={() => setRendererMode(rendererMode === '2d' ? 'text' : '2d')}
+                  style={{ padding: '5px 11px', background: '#2DD4BF', color: '#0D1412', fontWeight: 700, border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                >
+                  {rendererMode === '2d' ? '切换为复古文字' : '切换为 2D 版画'}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 13 }}>游戏音效</span>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  style={{ padding: '5px 11px', background: '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                >
+                  {muted ? '🔇 已静音' : '🔊 已开启'}
+                </button>
+              </div>
+
+              <div style={{ borderTop: '1px solid #36312B', paddingTop: 12 }}>
+                <div style={{ fontSize: 12.5, color: '#A69C8E', marginBottom: 8 }}>手动存档槽位与 JSON 存档码</div>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => void handleSave('slot-1')}
+                    style={{ flex: 1, padding: '6px 8px', background: '#D95D24', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
+                  >
+                    存至槽位 1
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoad('slot-1')}
+                    style={{ flex: 1, padding: '6px 8px', background: '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
+                  >
+                    读取槽位 1 / 存档码
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSave('slot-2')}
+                    style={{ padding: '6px 8px', background: '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                  >
+                    存槽位 2
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoad('slot-2')}
+                    style={{ padding: '6px 8px', background: '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                  >
+                    读槽位 2
+                  </button>
+                </div>
+                <textarea
+                  value={saveCode}
+                  onChange={(e) => setSaveCode(e.target.value)}
+                  placeholder="可在此复制或粘贴 JSON 存档码..."
+                  rows={2}
+                  style={{ width: '100%', boxSizing: 'border-box', background: '#141210', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, padding: 8, fontFamily: 'monospace', fontSize: 11 }}
+                />
+              </div>
+
+              <div style={{ borderTop: '1px solid #36312B', paddingTop: 12 }}>
+                {!confirmReset ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    style={{ width: '100%', padding: '7px 10px', background: '#2A1918', color: '#FCA5A5', border: '1px solid #7F1D1D', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12.5 }}
+                  >
+                    新建存档 / 重置进度
+                  </button>
+                ) : (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, color: '#FCA5A5', flex: 1 }}>确定清空当前自动存档并重新开始？</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleNewGame()}
+                      style={{ padding: '6px 10px', background: '#DC2626', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
+                    >
+                      确认重置
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      style={{ padding: '6px 10px', background: '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                    >
+                      取消
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ borderTop: '1px solid #36312B', paddingTop: 12 }}>
+                <div style={{ fontSize: 12.5, color: '#A69C8E', marginBottom: 8 }}>实验性扩展插件</div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setAgentEnabled(!agentEnabled)}
+                    style={{ padding: '6px 10px', background: agentEnabled ? '#4F46E5' : '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                  >
+                    {agentEnabled ? '🤖 托管已挂载' : '🤖 挂载托管'}
+                  </button>
+                  {agentEnabled && (
+                    <button
+                      type="button"
+                      onClick={runAgentStep}
+                      style={{ padding: '6px 10px', background: '#D95D24', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                    >
+                      托管走一步
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setNarratorEnabled(!narratorEnabled)}
+                    style={{ padding: '6px 10px', background: narratorEnabled ? '#0D9488' : '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                  >
+                    {narratorEnabled ? '📖 叙事开' : '📖 叙事关'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

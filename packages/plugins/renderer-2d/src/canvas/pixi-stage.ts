@@ -36,6 +36,7 @@ export function createPixiStage(
   let currentVm: GameViewModel | null = null;
   let currentTab: VisualTab = 'camp';
   const snowflakes: Array<{ gfx: Graphics; vy: number; vx: number }> = [];
+  let activeWeatherMode = '';
   const embers: EmberParticle[] = [];
   let firePhase = 0;
   let emberSeed = 13;
@@ -148,8 +149,8 @@ export function createPixiStage(
     rootLayer.addChild(glow);
 
     // Temperature capsule badge positioned cleanly below the stone firepit
-    const tempText = `营地篝火 · ${vm.clock.envTemp}°C`;
-    const pillW = 148;
+    const tempText = `营地篝火 · ${vm.clock.envTemp}°C · ${vm.clock.weather.label}`;
+    const pillW = 196;
     const pillH = 24;
     const pillY = 442;
     const pill = new pixi.Graphics();
@@ -523,22 +524,45 @@ export function createPixiStage(
     rootLayer.addChild(mHp);
   }
 
-  function syncSnow(enabled: boolean): void {
+  function syncWeatherParticles(enabled: boolean, weatherType: string, isWinter: boolean): void {
     if (!particleLayer || !pixi) return;
-    if (!enabled) {
-      clearContainer(particleLayer);
-      snowflakes.length = 0;
-      return;
-    }
-    if (snowflakes.length === 0) {
-      for (let i = 0; i < 24; i++) {
-        const gfx = new pixi.Graphics();
-        gfx.circle(0, 0, (i % 3) + 1.4).fill({ color: 0xffffff, alpha: 0.75 });
-        gfx.x = (i * 53) % W;
-        gfx.y = (i * 37) % H;
-        particleLayer.addChild(gfx);
-        snowflakes.push({ gfx, vy: 0.6 + (i % 3) * 0.4, vx: -0.25 + (i % 2) * 0.5 });
+    const mode = !enabled
+      ? 'none'
+      : weatherType === 'rain'
+        ? 'rain'
+        : weatherType === 'wind'
+          ? 'wind'
+          : weatherType === 'cold_snap' || isWinter
+            ? 'snow'
+            : weatherType === 'heatwave'
+              ? 'heatwave'
+              : 'none';
+
+    if (mode === activeWeatherMode) return;
+    activeWeatherMode = mode;
+    clearContainer(particleLayer);
+    snowflakes.length = 0;
+    if (mode === 'none') return;
+
+    const count = mode === 'rain' ? 38 : mode === 'wind' ? 22 : mode === 'snow' ? 28 : 16;
+    for (let i = 0; i < count; i++) {
+      const gfx = new pixi.Graphics();
+      if (mode === 'rain') {
+        gfx.moveTo(0, 0).lineTo(-3, 12).stroke({ color: 0x93c5fd, width: 1.2, alpha: 0.55 });
+        snowflakes.push({ gfx, vy: 4.5 + (i % 3) * 1.4, vx: -1.4 });
+      } else if (mode === 'wind') {
+        gfx.moveTo(0, 0).lineTo(18 + (i % 3) * 8, 1.5).stroke({ color: 0xd6cfc2, width: 1.1, alpha: 0.35 });
+        snowflakes.push({ gfx, vy: 0.25, vx: 3.4 + (i % 3) * 1.1 });
+      } else if (mode === 'heatwave') {
+        gfx.circle(0, 0, 1.4 + (i % 2) * 0.8).fill({ color: 0xfdba74, alpha: 0.32 });
+        snowflakes.push({ gfx, vy: -(0.45 + (i % 3) * 0.25), vx: (i % 2 === 0 ? 0.2 : -0.2) });
+      } else {
+        gfx.circle(0, 0, (i % 3) + 1.4).fill({ color: 0xffffff, alpha: 0.78 });
+        snowflakes.push({ gfx, vy: 0.7 + (i % 3) * 0.45, vx: -0.4 + (i % 2) * 0.65 });
       }
+      gfx.x = (i * 53) % W;
+      gfx.y = (i * 37) % H;
+      particleLayer.addChild(gfx);
     }
   }
 
@@ -551,7 +575,7 @@ export function createPixiStage(
     else if (activeTab === 'map') drawMap(currentVm);
     else drawCamp(currentVm);
     syncEmbers(activeTab === 'camp');
-    syncSnow(activeTab === 'camp' && currentVm.clock.season === 'winter');
+    syncWeatherParticles(activeTab === 'camp', currentVm.clock.weather.type, currentVm.clock.season === 'winter');
   }
 
   return {
@@ -607,6 +631,7 @@ export function createPixiStage(
             f.gfx.y += f.vy;
             f.gfx.x += f.vx;
             if (f.gfx.y > H) f.gfx.y = -4;
+            if (f.gfx.y < -6) f.gfx.y = H + 2;
             if (f.gfx.x > W) f.gfx.x = 0;
             if (f.gfx.x < 0) f.gfx.x = W;
           }

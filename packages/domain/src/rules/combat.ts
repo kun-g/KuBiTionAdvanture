@@ -1,7 +1,7 @@
 import type { RandomPort } from '../prng.js';
-import type { DomainCatalogView, DomainEvent, WorldState } from '../state/world-state.js';
+import type { DomainCatalogView, DomainEvent, ReincarnationRecord, WorldState } from '../state/world-state.js';
 import { createInitialWorldState } from '../state/world-state.js';
-import { addItemsToBox } from './inventory.js';
+import { addItemsToBox, consumeRequiredItems, getTotalItemCount, useConsumableItem } from './inventory.js';
 import { advanceTime, clampVital } from './time.js';
 
 export function startCombat(
@@ -9,15 +9,17 @@ export function startCombat(
   monsterId: string,
   catalog: DomainCatalogView,
   rng: RandomPort,
-  forcedPrefixId?: string | null
+  forcedPrefixId?: string | null,
+  isBoss = false
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   const mst = catalog.getMonster(monsterId);
   if (!mst) return { ok: false, errorCode: 'UNKNOWN_MONSTER', nextState: state, events: [] };
 
+  const bossMode = isBoss || monsterId === catalog.initialLoadout.bossMonsterId;
   let prefixId: string | null = null;
   if (forcedPrefixId !== undefined) {
     prefixId = forcedPrefixId;
-  } else {
+  } else if (!bossMode) {
     const prefixes = catalog.listPrefixIds().filter((p) => p !== 'upper');
     if (prefixes.length > 0 && rng.next() < 0.35) {
       prefixId = prefixes[rng.int(0, prefixes.length - 1)] ?? null;
@@ -26,9 +28,13 @@ export function startCombat(
 
   const prefix = prefixId ? catalog.getPrefix(prefixId) : undefined;
   const buff = prefix?.buff ?? 0;
-  const maxHp = Math.round(mst.maxHp * (prefixId === 'fat' || prefixId === 'def' ? 1 + buff : 1));
-  const damage = Math.round(mst.damage * (prefixId === 'atk' ? 1 + buff : 1));
-  const monsterName = `${prefix?.name ?? ''}${mst.name}`;
+  const baseHp = bossMode ? Math.max(mst.maxHp, 300 * (state.maouLevel + 1)) : mst.maxHp;
+  const baseDmg = bossMode ? Math.max(mst.damage, 25 * (state.maouLevel + 1)) : mst.damage;
+  const maxHp = Math.round(baseHp * (prefixId === 'fat' || prefixId === 'def' ? 1 + buff : 1));
+  const damage = Math.round(baseDmg * (prefixId === 'atk' ? 1 + buff : 1));
+  const monsterName = bossMode && state.maouLevel > 0 ? `${mst.name} Lv.${state.maouLevel + 1}` : `${prefix?.name ?? ''}${mst.name}`;
+  const range = mst.range ?? 10;
+  const chaseChance = mst.chaseChance ?? 0.3;
 
   const nextState: WorldState = {
     ...state,
@@ -42,6 +48,12 @@ export function startCombat(
       monsterHp: maxHp,
       monsterMaxHp: maxHp,
       monsterDamage: damage,
+      distance: range,
+      monsterRange: range,
+      chaseChance,
+      monsterPoisonTurns: 0,
+      monsterPoisonDmg: 0,
+      isBoss: bossMode,
     },
   };
 
@@ -55,17 +67,133 @@ export function startCombat(
   };
 }
 
+function finalizeVictory(
+  cur: WorldState,
+  catalog: DomainCatalogView,
+  rng: RandomPort,
+  events: DomainEvent[]
+): { readonly ok: true; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const mstId = cur.battle.monsterId!;
+  const mstDef = catalog.getMonster(mstId);
+  const luckyLvl = cur.player.skills.lucky ?? 0;
+  const lootMul = 1 + luckyLvl * 0.5;
+  const loot: Record<string, number> = {};
+  for (const [k, v] of Object.entries(mstDef?.reward ?? {})) {
+    loot[k] = Math.max(1, Math.round(v * lootMul));
+  }
+  for (const [itemId, chance] of Object.entries(mstDef?.chanceGet ?? {})) {
+    if (rng.next() < chance) loot[itemId] = (loot[itemId] ?? 0) + 1;
+  }
+
+  const added = addItemsToBox(cur, 'bag', loot);
+  let nextVitals = added.nextState.player.vitals;
+  const max = catalog.balance.MAX_STATE;
+  if (cur.player.skills.blood) {
+    nextVitals = { ...nextVitals, hp: clampVital(nextVitals.hp + max * 0.2, max) };
+  }
+  if (cur.player.skills.absorb) {
+    nextVitals = { ...nextVitals, san: clampVital(nextVitals.san + max * 0.2, max) };
+  }
+
+  const bossVictory = Boolean(cur.battle.isBoss);
+  const nextMaouLevel = bossVictory ? cur.maouLevel + 1 : cur.maouLevel;
+  const bossEvents: DomainEvent[] = bossVictory
+    ? [{ type: 'BOSS_DEFEATED', maouLevel: nextMaouLevel, monsterName: cur.battle.monsterName ?? mstId }]
+    : [];
+
+  const finalState: WorldState = {
+    ...added.nextState,
+    rngState: rng.getState(),
+    maouLevel: nextMaouLevel,
+    player: { ...added.nextState.player, vitals: nextVitals },
+    scene: { current: 'home', placeId: null, activeEventId: null },
+    battle: { ...cur.battle, active: false },
+  };
+
+  return {
+    ok: true,
+    nextState: finalState,
+    events: [
+      ...events,
+      ...added.events,
+      ...bossEvents,
+      { type: 'COMBAT_ENDED', outcome: 'victory', loot },
+      { type: 'SCENE_CHANGED', from: 'battle', to: 'home', placeId: null },
+    ],
+  };
+}
+
+export function setQuickWeapons(
+  state: WorldState,
+  weaponIds: readonly string[],
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const unique: string[] = [];
+  for (const wid of weaponIds) {
+    if (unique.includes(wid)) continue;
+    const def = catalog.getItem(wid);
+    if (!def || def.type !== 'weapon') {
+      return { ok: false, errorCode: 'INVALID_WEAPON', nextState: state, events: [] };
+    }
+    unique.push(wid);
+    if (unique.length >= 3) break;
+  }
+  return {
+    ok: true,
+    nextState: {
+      ...state,
+      player: { ...state.player, quickWeapons: unique },
+    },
+    events: [{ type: 'QUICK_WEAPONS_UPDATED', weaponIds: unique }],
+  };
+}
+
 export function resolveCombatAction(
   state: WorldState,
-  action: 'attack' | 'flee',
+  action: 'attack' | 'flee' | 'use_item',
   catalog: DomainCatalogView,
-  rng: RandomPort
+  rng: RandomPort,
+  itemId?: string,
+  weaponIdOverride?: string
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   if (!state.battle.active || !state.battle.monsterId) {
     return { ok: false, errorCode: 'NOT_IN_COMBAT', nextState: state, events: [] };
   }
 
+  const defLvl = state.player.skills.def ?? 0;
+  const dmgTakenMul = Math.pow(0.9, defLvl);
+
   if (action === 'flee') {
+    const chase = state.battle.chaseChance ?? 0;
+    const fleeBlocked = chase > 0 && rng.next() < Math.min(0.75, chase);
+    if (fleeBlocked) {
+      const chaseDmg = Math.max(1, Math.round(state.battle.monsterDamage * dmgTakenMul));
+      const nextHp = clampVital(state.player.vitals.hp - chaseDmg, catalog.balance.MAX_STATE);
+      const dead = nextHp <= 0;
+      const failEvents: DomainEvent[] = [
+        { type: 'COMBAT_FLEE_FAILED', monsterName: state.battle.monsterName ?? state.battle.monsterId, chaseDamage: chaseDmg },
+        { type: 'COMBAT_HIT', actor: 'monster', damage: chaseDmg, remainingHp: nextHp },
+      ];
+      if (dead) {
+        failEvents.push(
+          { type: 'COMBAT_ENDED', outcome: 'defeat' },
+          { type: 'PLAYER_DIED', cause: `combat:${state.battle.monsterId}`, day: state.time.day }
+        );
+      }
+      return {
+        ok: true,
+        nextState: {
+          ...state,
+          rngState: rng.getState(),
+          dead,
+          deathCause: dead ? `combat:${state.battle.monsterId}` : state.deathCause,
+          battle: dead ? { ...state.battle, active: false } : state.battle,
+          player: { ...state.player, vitals: { ...state.player.vitals, hp: nextHp } },
+        },
+        events: failEvents,
+      };
+    }
+
     const timed = advanceTime(
       {
         ...state,
@@ -88,62 +216,177 @@ export function resolveCombatAction(
   }
 
   const events: DomainEvent[] = [];
-  const weaponId = state.player.equip.hand;
-  const weaponDef = weaponId ? catalog.getItem(weaponId) : undefined;
-  const basePlayerDmg = weaponDef?.damage ?? 12;
-  const defMult = state.battle.prefixId === 'def' ? 0.8 : 1.0;
-  const playerDmg = Math.max(1, Math.round(basePlayerDmg * defMult));
+  let cur: WorldState = { ...state, rngState: rng.getState() };
+  let nextMstHp = cur.battle.monsterHp;
+  let nextDist = cur.battle.distance ?? cur.battle.monsterRange ?? 10;
+  let poisonTurns = cur.battle.monsterPoisonTurns ?? 0;
+  let poisonDmg = cur.battle.monsterPoisonDmg ?? 0;
 
-  const nextMstHp = Math.max(0, state.battle.monsterHp - playerDmg);
-  events.push({ type: 'COMBAT_HIT', actor: 'player', damage: playerDmg, remainingHp: nextMstHp });
+  if (action === 'use_item') {
+    if (!itemId) return { ok: false, errorCode: 'MISSING_ITEM_ID', nextState: state, events: [] };
+    const itemDef = catalog.getItem(itemId);
+    if (!itemDef) return { ok: false, errorCode: 'UNKNOWN_ITEM', nextState: state, events: [] };
+    if (getTotalItemCount(cur, itemId) < 1) {
+      return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
+    }
 
-  const nextDurable = { ...state.player.durable };
-  if (weaponId && nextDurable[weaponId] !== undefined) {
-    nextDurable[weaponId] = Math.max(0, nextDurable[weaponId]! - 1);
-    events.push({ type: 'DURABILITY_CHANGED', itemId: weaponId, remaining: nextDurable[weaponId]! });
+    if (itemDef.type === 'poizon' && (itemDef.effect?.hp ?? 0) < 0) {
+      // Apply poison DoT to monster
+      const consumed = consumeRequiredItems(cur, { [itemId]: 1 });
+      if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
+      cur = consumed.nextState;
+      events.push(...consumed.events);
+      poisonTurns = 3;
+      poisonDmg = Math.max(5, Math.abs(itemDef.effect!.hp!));
+    } else if (itemDef.type === 'weapon' && itemDef.durable === 1) {
+      // Throwable combat item (e.g. flying knife / bomb)
+      const consumed = consumeRequiredItems(cur, { [itemId]: 1 });
+      if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
+      cur = consumed.nextState;
+      events.push(...consumed.events);
+      const throwDmg = Math.max(1, itemDef.damage ?? 20);
+      nextMstHp = Math.max(0, nextMstHp - throwDmg);
+      events.push({ type: 'COMBAT_HIT', actor: 'player', damage: throwDmg, remainingHp: nextMstHp });
+    } else {
+      // Healing / recovery potion in combat
+      const used = useConsumableItem(cur, itemId, catalog);
+      if (!used.ok) return { ok: false, errorCode: used.errorCode ?? 'USE_FAILED', nextState: state, events: [] };
+      cur = used.nextState;
+      events.push(...used.events);
+    }
+  } else {
+    // Standard weapon attack with range, ammo, magic cost, and academy skill multipliers
+    let weaponId = cur.player.equip.hand;
+    if (weaponIdOverride) {
+      const overrideDef = catalog.getItem(weaponIdOverride);
+      if (!overrideDef || overrideDef.type !== 'weapon') {
+        return { ok: false, errorCode: 'INVALID_WEAPON', nextState: state, events: [] };
+      }
+      if (getTotalItemCount(cur, weaponIdOverride) < 1 && cur.player.equip.hand !== weaponIdOverride) {
+        return { ok: false, errorCode: 'WEAPON_NOT_OWNED', nextState: state, events: [] };
+      }
+      weaponId = weaponIdOverride;
+      if (cur.player.equip.hand !== weaponIdOverride) {
+        const nextDurable = { ...cur.player.durable };
+        if (overrideDef.durable && nextDurable[weaponIdOverride] === undefined) {
+          nextDurable[weaponIdOverride] = overrideDef.durable;
+        }
+        cur = {
+          ...cur,
+          player: {
+            ...cur.player,
+            equip: { ...cur.player.equip, hand: weaponIdOverride },
+            durable: nextDurable,
+          },
+        };
+      }
+    }
+    const weaponDef = weaponId ? catalog.getItem(weaponId) : undefined;
+    const wType = weaponDef?.weaponType ?? 'melee';
+    const effectiveRange = (weaponDef?.range ?? 5) + (cur.player.skills.agile ?? 0);
+
+    // Ammo check & consumption for ranged weapons
+    if (weaponDef?.bullet) {
+      const ammoConsumed = consumeRequiredItems(cur, { [weaponDef.bullet]: 1 });
+      if (!ammoConsumed.ok) {
+        return { ok: false, errorCode: 'OUT_OF_AMMO', nextState: state, events: [] };
+      }
+      cur = ammoConsumed.nextState;
+      events.push(...ammoConsumed.events);
+    }
+
+    // Magic sanity cost
+    if (wType === 'magic' && weaponDef?.require?.san) {
+      const sanCost = weaponDef.require.san;
+      if (cur.player.vitals.san < sanCost) {
+        return { ok: false, errorCode: 'INSUFFICIENT_SANITY', nextState: state, events: [] };
+      }
+      cur = {
+        ...cur,
+        player: {
+          ...cur.player,
+          vitals: { ...cur.player.vitals, san: clampVital(cur.player.vitals.san - sanCost, catalog.balance.MAX_STATE) },
+        },
+      };
+    }
+
+    // Close distance automatically if out of weapon range
+    if (nextDist > effectiveRange) {
+      nextDist = Math.max(0, nextDist - 12);
+      events.push({ type: 'COMBAT_MOVED', actor: 'player', distance: nextDist });
+    }
+
+    if (nextDist <= effectiveRange) {
+      const basePlayerDmg = weaponDef?.damage ?? 12;
+      const skillMul =
+        (wType === 'shoot'
+          ? 1 + (cur.player.skills.shoot ?? 0) * 0.15
+          : wType === 'magic'
+            ? 1 + (cur.player.skills.magic ?? 0) * 0.15
+            : 1 + (cur.player.skills.melee ?? 0) * 0.15) *
+        (1 + (cur.player.skills.fighter ?? 0));
+      const defMult = cur.battle.prefixId === 'def' ? 0.8 : 1.0;
+      const playerDmg = Math.max(1, Math.round(basePlayerDmg * skillMul * defMult));
+
+      nextMstHp = Math.max(0, nextMstHp - playerDmg);
+      events.push({ type: 'COMBAT_HIT', actor: 'player', damage: playerDmg, remainingHp: nextMstHp });
+
+      const nextDurable = { ...cur.player.durable };
+      if (weaponId && nextDurable[weaponId] !== undefined) {
+        nextDurable[weaponId] = Math.max(0, nextDurable[weaponId]! - 1);
+        events.push({ type: 'DURABILITY_CHANGED', itemId: weaponId, remaining: nextDurable[weaponId]! });
+        cur = { ...cur, player: { ...cur.player, durable: nextDurable } };
+      }
+    }
   }
 
-  let cur: WorldState = {
-    ...state,
+  // Apply active poison DoT tick on monster
+  if (nextMstHp > 0 && poisonTurns > 0) {
+    nextMstHp = Math.max(0, nextMstHp - poisonDmg);
+    poisonTurns -= 1;
+    events.push({
+      type: 'COMBAT_STATUS_TICK',
+      target: 'monster',
+      status: 'poison',
+      damage: poisonDmg,
+      remainingHp: nextMstHp,
+      turnsLeft: poisonTurns,
+    });
+  }
+
+  cur = {
+    ...cur,
     rngState: rng.getState(),
-    player: { ...state.player, durable: nextDurable },
-    battle: { ...state.battle, monsterHp: nextMstHp },
+    battle: {
+      ...cur.battle,
+      monsterHp: nextMstHp,
+      distance: nextDist,
+      monsterPoisonTurns: poisonTurns,
+      monsterPoisonDmg: poisonDmg,
+    },
   };
 
   if (nextMstHp <= 0) {
-    const mstDef = catalog.getMonster(state.battle.monsterId);
-    const loot: Record<string, number> = { ...(mstDef?.reward ?? {}) };
-    for (const [itemId, chance] of Object.entries(mstDef?.chanceGet ?? {})) {
-      if (rng.next() < chance) loot[itemId] = (loot[itemId] ?? 0) + 1;
-    }
-    const added = addItemsToBox(cur, 'bag', loot);
-    cur = {
-      ...added.nextState,
-      rngState: rng.getState(),
-      scene: { current: 'home', placeId: null, activeEventId: null },
-      battle: { ...cur.battle, active: false },
-    };
-    return {
-      ok: true,
-      nextState: cur,
-      events: [
-        ...events,
-        ...added.events,
-        { type: 'COMBAT_ENDED', outcome: 'victory', loot },
-        { type: 'SCENE_CHANGED', from: 'battle', to: 'home', placeId: null },
-      ],
-    };
+    return finalizeVictory(cur, catalog, rng, events);
   }
 
-  // Monster counter-attack
-  const mstDmg = Math.max(1, state.battle.monsterDamage);
+  // Monster counter-attack (if within monster range; otherwise monster closes in)
+  const mstRange = cur.battle.monsterRange ?? 10;
+  if (nextDist > mstRange) {
+    nextDist = Math.max(0, nextDist - 8);
+    cur = { ...cur, battle: { ...cur.battle, distance: nextDist } };
+    events.push({ type: 'COMBAT_MOVED', actor: 'monster', distance: nextDist });
+    return { ok: true, nextState: cur, events };
+  }
+
+  const mstDmg = Math.max(1, Math.round(cur.battle.monsterDamage * dmgTakenMul));
   const nextPlayerHp = clampVital(cur.player.vitals.hp - mstDmg, catalog.balance.MAX_STATE);
   events.push({ type: 'COMBAT_HIT', actor: 'monster', damage: mstDmg, remainingHp: nextPlayerHp });
 
   const dead = nextPlayerHp <= 0;
   if (dead) {
     events.push({ type: 'COMBAT_ENDED', outcome: 'defeat' });
-    events.push({ type: 'PLAYER_DIED', cause: `combat:${state.battle.monsterId}`, day: cur.time.day });
+    events.push({ type: 'PLAYER_DIED', cause: `combat:${cur.battle.monsterId}`, day: cur.time.day });
   }
 
   return {
@@ -151,7 +394,7 @@ export function resolveCombatAction(
     nextState: {
       ...cur,
       dead,
-      deathCause: dead ? `combat:${state.battle.monsterId}` : cur.deathCause,
+      deathCause: dead ? `combat:${cur.battle.monsterId}` : cur.deathCause,
       battle: dead ? { ...cur.battle, active: false } : cur.battle,
       player: {
         ...cur.player,
@@ -164,15 +407,63 @@ export function resolveCombatAction(
 
 export function reincarnateWorld(
   state: WorldState,
-  catalog: DomainCatalogView
+  catalog: DomainCatalogView,
+  legacy?: { readonly keepItemIds?: readonly string[]; readonly keepSkillIds?: readonly string[] }
 ): { readonly nextState: WorldState; readonly events: DomainEvent[] } {
   const nextGen = state.generation + 1;
   const fresh = createInitialWorldState(state.seed + nextGen, catalog, {
     generation: nextGen,
     startSeason: state.startSeason,
   });
+
+  const keepLimit = catalog.initialLoadout.reincarnationKeepLimit ?? 3;
+  const keptItems: Record<string, number> = { ...(fresh.containers.bag?.items ?? {}) };
+  const keptItemIds: string[] = [];
+
+  for (const itemId of (legacy?.keepItemIds ?? []).slice(0, keepLimit)) {
+    const ownedCount = getTotalItemCount(state, itemId);
+    if (ownedCount > 0) {
+      keptItems[itemId] = (keptItems[itemId] ?? 0) + ownedCount;
+      keptItemIds.push(itemId);
+    }
+  }
+
+  // Always preserve talent skills + explicitly requested legacy skills
+  const keptSkills: Record<string, number> = {};
+  const keptSkillIds: string[] = [];
+  const requestedSkills = new Set(legacy?.keepSkillIds ?? []);
+  for (const [skillId, lvl] of Object.entries(state.player.skills)) {
+    if (lvl <= 0) continue;
+    const sdef = catalog.getSkill?.(skillId);
+    if (sdef?.isTalent || requestedSkills.has(skillId)) {
+      keptSkills[skillId] = lvl;
+      keptSkillIds.push(skillId);
+    }
+  }
+
+  const record: ReincarnationRecord = {
+    generation: state.generation,
+    daysSurvived: state.time.day,
+    deepestDungeon: state.dungeon.deepest,
+    maouDefeated: state.maouLevel,
+  };
+
+  const nextState: WorldState = {
+    ...fresh,
+    maouLevel: state.maouLevel,
+    reincarnationHistory: [...(state.reincarnationHistory ?? []), record],
+    player: {
+      ...fresh.player,
+      skills: keptSkills,
+    },
+    containers: {
+      ...fresh.containers,
+      bag: { ...(fresh.containers.bag ?? { items: {}, capacity: 12 }), items: keptItems },
+    },
+  };
+
   return {
-    nextState: fresh,
-    events: [{ type: 'REINCARNATED', generation: nextGen }],
+    nextState,
+    events: [{ type: 'REINCARNATED', generation: nextGen, keptItems: keptItemIds, keptSkills: keptSkillIds }],
   };
 }

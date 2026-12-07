@@ -1,4 +1,4 @@
-import type { DomainCatalogView, DomainEvent, PlaceState, Season, TempStatus, TradeState, WorldState } from '../state/world-state.js';
+import type { DomainCatalogView, DomainEvent, PlaceState, Season, TempStatus, TradeState, WeatherState, WorldState } from '../state/world-state.js';
 import { computePassiveBonuses } from './inventory.js';
 
 const SEASON_ORDER: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
@@ -15,19 +15,43 @@ export function computeSeason(day: number, startSeason: 'spring' | 'autumn', sea
   return SEASON_ORDER[(startIdx + offset) % 4]!;
 }
 
-export function computeEnvTemperature(season: Season, night: boolean): number {
+export function rollNextWeather(seed: number, day: number, hour: number, season: Season): WeatherState {
+  const mixed = ((seed ^ Math.imul(day + 17, 2654435761) ^ Math.imul(Math.floor(hour * 10) + 31, 2246822519)) >>> 0);
+  const r = (mixed % 1000) / 1000;
+  const duration = 6 + (mixed % 13);
+  if (season === 'winter') {
+    if (r < 0.4) return { type: 'cold_snap', label: '寒潮', tempDelta: -8, sanDeltaPerHour: 0.5, remainingHours: duration };
+    if (r < 0.7) return { type: 'wind', label: '凛风', tempDelta: -4, sanDeltaPerHour: 0.2, remainingHours: duration };
+    return { type: 'clear', label: '晴朗', tempDelta: 0, sanDeltaPerHour: 0, remainingHours: duration };
+  }
+  if (season === 'autumn') {
+    if (r < 0.35) return { type: 'wind', label: '大风', tempDelta: -4, sanDeltaPerHour: 0.2, remainingHours: duration };
+    if (r < 0.65) return { type: 'rain', label: '暴雨', tempDelta: -5, sanDeltaPerHour: 0.8, remainingHours: duration };
+    return { type: 'clear', label: '晴朗', tempDelta: 0, sanDeltaPerHour: 0, remainingHours: duration };
+  }
+  if (season === 'summer') {
+    if (r < 0.35) return { type: 'heatwave', label: '热浪', tempDelta: 6, sanDeltaPerHour: 0.3, remainingHours: duration };
+    if (r < 0.6) return { type: 'rain', label: '雷雨', tempDelta: -3, sanDeltaPerHour: 0.4, remainingHours: duration };
+    return { type: 'clear', label: '晴朗', tempDelta: 0, sanDeltaPerHour: 0, remainingHours: duration };
+  }
+  if (r < 0.3) return { type: 'rain', label: '细雨', tempDelta: -3, sanDeltaPerHour: 0.3, remainingHours: duration };
+  if (r < 0.55) return { type: 'wind', label: '微风', tempDelta: -2, sanDeltaPerHour: 0, remainingHours: duration };
+  return { type: 'clear', label: '晴朗', tempDelta: 0, sanDeltaPerHour: 0, remainingHours: duration };
+}
+
+export function computeEnvTemperature(season: Season, night: boolean, weatherTempDelta = 0): number {
   const base: Record<Season, [number, number]> = {
     spring: [18, 10],
     summer: [30, 22],
     autumn: [14, 6],
     winter: [-4, -14],
   };
-  return night ? base[season][1] : base[season][0];
+  return (night ? base[season][1] : base[season][0]) + weatherTempDelta;
 }
 
 export function computeBodyTemperature(state: WorldState, catalog: DomainCatalogView, envTempOverride?: number): number {
   const night = isNightHour(state.time.hour, catalog);
-  const baseEnv = envTempOverride ?? computeEnvTemperature(state.season, night);
+  const baseEnv = envTempOverride ?? computeEnvTemperature(state.season, night, state.weather?.tempDelta ?? 0);
   const campfireWarmth = state.scene.current === 'home' && baseEnv < COMFORT_TEMP ? Math.min(10, COMFORT_TEMP - baseEnv) : 0;
 
   let tempBuff = 0;
@@ -195,10 +219,13 @@ function resolveDailyRobberCheck(
   const trapId = catalog.initialLoadout.campTrapBuildingId;
   const hasTrap = Boolean(trapId && state.buildings[trapId]?.owned);
   const defenseLevel = passives.lockBonusDays + (hasTrap ? 1 : 0);
-  const baseStole = catalog.balance.STOLE ?? 0.3;
+  const secSciId = catalog.initialLoadout.securityBoxScienceId;
+  const secLevel = secSciId ? (state.player.skills[secSciId] ?? 0) : 0;
+  const baseStole = (catalog.balance.STOLE ?? 0.3) * Math.pow(0.9, secLevel);
   const theftRatio = Math.max(0.05, baseStole - defenseLevel * 0.06);
 
   const equippedIds = new Set(Object.values(state.player.equip).filter((x): x is string => Boolean(x)));
+  const protectedSet = new Set(state.protectedItems ?? []);
   const clueId = catalog.initialLoadout.robberClueItemId ?? null;
 
   const containers: Record<string, { items: Record<string, number>; capacity: number; isDone?: boolean }> = {};
@@ -213,7 +240,7 @@ function resolveDailyRobberCheck(
     if (!box) continue;
     for (const [itemId, count] of Object.entries(box.items)) {
       if (count <= 1) continue;
-      if (equippedIds.has(itemId) || itemId === clueId) continue;
+      if (equippedIds.has(itemId) || protectedSet.has(itemId) || itemId === clueId) continue;
       const def = catalog.getItem(itemId);
       if (def?.type === 'quest') continue;
       const take = Math.max(1, Math.floor(count * theftRatio));
@@ -277,9 +304,33 @@ export function advanceTime(
     events.push({ type: 'SEASON_CHANGED', from: state.season, to: nextSeason });
   }
 
-  const envTemp = computeEnvTemperature(nextSeason, night);
+  const prevWeather: WeatherState = state.weather ?? {
+    type: 'clear',
+    label: '晴朗',
+    tempDelta: 0,
+    sanDeltaPerHour: 0,
+    remainingHours: 8,
+  };
+  let nextWeather: WeatherState = {
+    ...prevWeather,
+    remainingHours: Math.round((prevWeather.remainingHours - hours) * 100) / 100,
+  };
+  if (nextWeather.remainingHours <= 0) {
+    nextWeather = rollNextWeather(state.rngState || state.seed, nextDay, nextHour, nextSeason);
+    if (nextWeather.type !== prevWeather.type) {
+      events.push({
+        type: 'WEATHER_CHANGED',
+        from: prevWeather.type,
+        to: nextWeather.type,
+        label: nextWeather.label,
+        tempDelta: nextWeather.tempDelta,
+      });
+    }
+  }
+
+  const envTemp = computeEnvTemperature(nextSeason, night, nextWeather.tempDelta);
   const bodyTemp = computeBodyTemperature(
-    { ...state, time: { day: nextDay, hour: nextHour }, season: nextSeason },
+    { ...state, time: { day: nextDay, hour: nextHour }, season: nextSeason, weather: nextWeather },
     catalog,
     envTemp
   );
@@ -289,7 +340,8 @@ export function advanceTime(
   const fullLoss = hours * catalog.balance.FULL_DESC_PER_HOUR;
   const heatMoistExtra = tempStatus.id === 'veryHot' ? hours * 3 : tempStatus.id === 'hot' ? hours * 1.5 : 0;
   const moistLoss = hours * catalog.balance.MOIST_DESC_PER_HOUR + heatMoistExtra;
-  const sanLoss = night && state.scene.current !== 'home' ? hours * catalog.balance.SAN_DESC_PER_HOUR : 0;
+  const weatherSanExtra = state.scene.current !== 'home' ? hours * nextWeather.sanDeltaPerHour : 0;
+  const sanLoss = (night && state.scene.current !== 'home' ? hours * catalog.balance.SAN_DESC_PER_HOUR : 0) + weatherSanExtra;
   const coldPsExtra = tempStatus.id === 'veryCold' ? hours * 5 : tempStatus.id === 'cold' ? hours * 2.5 : 0;
 
   let nextFull = clampVital(state.player.vitals.full - fullLoss, max);
@@ -350,6 +402,7 @@ export function advanceTime(
     deathCause: dead ? (deathCause ?? 'exhaustion') : state.deathCause,
     time: { day: nextDay, hour: nextHour },
     season: nextSeason,
+    weather: nextWeather,
     places: regen.nextPlaces,
     facilities: prog.facilities,
     trades: prog.trades,

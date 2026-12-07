@@ -15,6 +15,7 @@ import monstersJson from './data/monsters.json' with { type: 'json' };
 import placesJson from './data/places.json' with { type: 'json' };
 import prefixesJson from './data/prefixes.json' with { type: 'json' };
 import scienceJson from './data/science.json' with { type: 'json' };
+import skillsJson from './data/skills.json' with { type: 'json' };
 import tradesJson from './data/trades.json' with { type: 'json' };
 import trapsJson from './data/traps.json' with { type: 'json' };
 import { validateClassicBundle, type ClassicBundle } from './schema.js';
@@ -50,6 +51,47 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
       tradeCurrencyItemId: 'gold',
       tradeCouponItemId: 'security',
       trampEventId: 'tramp',
+      academyPlaceId: 'upgradePlace',
+      skillCurrencyItemId: 'gold',
+      bossMonsterId: 'maou',
+      reincarnationKeepLimit: 3,
+      securityBoxScienceId: 'securityBox',
+      factions: [
+        {
+          id: 'ice',
+          name: '雪域营地',
+          placeId: 'ice',
+          oppositeId: 'fire',
+          oppositeEventId: 'fireTownEvent',
+          skillId: 'blood',
+          skillName: '嗜血',
+          desc: '擅长格斗与近战冲锋，加入后习得「嗜血」并获赠雪域战争给养（将与烈焰教派彻底敌对）。',
+          supplyItems: { healPotion: 4, psPotion: 4, iceBumb: 20 },
+        },
+        {
+          id: 'fire',
+          name: '烈焰教派',
+          placeId: 'fire',
+          oppositeId: 'ice',
+          oppositeEventId: 'iceTownEvent',
+          skillId: 'absorb',
+          skillName: '吸收',
+          desc: '擅长元素与魔法攻击，加入后习得「吸收」并获赠烈焰战争给养（将与雪域营地彻底敌对）。',
+          supplyItems: { smallSanPotion: 4, bighpPotion: 2, fireBumb: 2 },
+        },
+      ],
+      thiefConfig: {
+        placeId: 'town',
+        requiredItemId: 'evilBook',
+        guardMonsterId: 'robber_2',
+        baseSuccessChance: 0.65,
+        cooldownHours: 12,
+        lootPool: [
+          { itemId: 'gold', count: 15 },
+          { itemId: 'gem', count: 1 },
+          { itemId: 'healPotion', count: 2 },
+        ],
+      },
     },
     getItem: (k) => {
       const item = valid.items[k];
@@ -74,6 +116,8 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
     listAlcoRecipeIds: () => Object.keys(valid.alco),
     getTrade: (k) => valid.trades[k],
     listTradeIds: () => Object.keys(valid.trades),
+    getSkill: (k) => valid.skills[k],
+    listSkillIds: () => Object.keys(valid.skills),
     getRecipe: (station, k) => valid[station][k],
     getScience: (k) => valid.science[k],
     getCookRecipes: () => valid.cook,
@@ -108,6 +152,7 @@ export function createClassicCatalog(): ContentCatalogPort {
     traps: trapsJson,
     alco: alcoJson,
     trades: tradesJson,
+    skills: skillsJson,
     monsters: monstersJson,
     prefixes: prefixesJson,
     dungeons: dungeonsJson,

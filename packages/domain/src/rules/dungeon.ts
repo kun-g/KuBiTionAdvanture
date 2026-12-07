@@ -18,7 +18,7 @@ function pickWeighted(weights: Readonly<Record<string, number>>, rng: RandomPort
 
 export function stepDungeon(
   state: WorldState,
-  action: 'enter' | 'next_room' | 'next_stair' | 'leave',
+  action: 'enter' | 'next_room' | 'next_stair' | 'leave' | 'boss',
   catalog: DomainCatalogView,
   rng: RandomPort
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
@@ -67,6 +67,23 @@ export function stepDungeon(
     };
   }
 
+  if (action === 'boss') {
+    const bossId = catalog.initialLoadout.bossMonsterId;
+    if (!bossId || !catalog.getMonster(bossId)) {
+      return { ok: false, errorCode: 'UNKNOWN_BOSS', nextState: state, events: [] };
+    }
+    const combat = startCombat(state, bossId, catalog, rng, null, true);
+    if (!combat.ok) return combat;
+    return {
+      ok: true,
+      nextState: combat.nextState,
+      events: [
+        { type: 'DUNGEON_STEPPED', action: 'boss', stair: state.dungeon.stairCount, room: state.dungeon.roomCount },
+        ...combat.events,
+      ],
+    };
+  }
+
   const maxFloor = catalog.listDungeonFloors().length || 16;
 
   if (action === 'next_stair') {
@@ -101,7 +118,7 @@ export function stepDungeon(
   }
 
   const nextRoom = state.dungeon.roomCount + 1;
-  let cur: WorldState = {
+  const cur: WorldState = {
     ...state,
     rngState: rng.getState(),
     dungeon: { ...state.dungeon, roomCount: nextRoom },
@@ -110,7 +127,6 @@ export function stepDungeon(
     { type: 'DUNGEON_STEPPED', action: 'next_room', stair: cur.dungeon.stairCount, room: nextRoom },
   ];
 
-  // 55% chance to encounter a weighted floor monster, 45% chance to discover floor treasure
   if (rng.next() < 0.55) {
     const mstId = pickWeighted(floorDef.mst, rng);
     if (mstId) {

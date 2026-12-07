@@ -10,6 +10,10 @@ export const ItemSchema = z.object({
   damage: z.number().optional(),
   durable: z.number().optional(),
   equipType: z.string().optional(),
+  weaponType: z.string().optional(),
+  range: z.number().optional(),
+  bullet: z.string().optional(),
+  require: NumberMap.optional(),
   tempDownMul: z.number().optional(),
   tempUpMul: z.number().optional(),
   tempBuff: z.number().optional(),
@@ -98,10 +102,23 @@ export const TradeSchema = z.object({
   season: z.enum(['spring', 'summer', 'autumn', 'winter']).optional(),
 }).passthrough();
 
+export const SkillSchema = z.object({
+  name: z.string().min(1),
+  desc: z.string().optional(),
+  buff: z.number().optional(),
+  isTalent: z.boolean().optional(),
+  cost: z.number().optional(),
+  costInc: z.number().optional(),
+  one: z.boolean().optional(),
+}).passthrough();
+
 export const MonsterSchema = z.object({
   name: z.string().min(1),
   maxHp: z.number().positive(),
   damage: z.number().nonnegative(),
+  range: z.number().optional(),
+  chaseChance: z.number().optional(),
+  hpMul: z.number().optional(),
   reward: NumberMap.optional(),
   chanceGet: NumberMap.optional(),
 }).passthrough();
@@ -124,6 +141,7 @@ export const DungeonFloorSchema = z.object({
 export const EventSchema = z.object({
   name: z.string().min(1),
   desc: z.string().optional(),
+  place: z.string().optional(),
   want: NumberMap.optional(),
   reward: NumberMap.optional(),
   event: z.string().optional(),
@@ -162,6 +180,7 @@ export const ClassicBundleSchema = z.object({
   traps: z.record(z.string(), TrapSchema).default({}),
   alco: z.record(z.string(), AlcoSchema).default({}),
   trades: z.record(z.string(), TradeSchema).default({}),
+  skills: z.record(z.string(), SkillSchema).default({}),
   monsters: z.record(z.string(), MonsterSchema),
   prefixes: z.record(z.string(), PrefixSchema),
   dungeons: z.record(z.string(), DungeonFloorSchema).default({}),

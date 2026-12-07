@@ -121,7 +121,7 @@ describe('M4 P0 Progressive Unlock & Scene Isolation Black-Box Acceptance', () =
       expect(vis.spriteUrl?.endsWith('.png')).toBe(true);
       return { id, x: vis.x, y: vis.y };
     });
-    expect(manifest.hasBuildingSlot('alco')).toBe(false);
+    expect(manifest.hasBuildingSlot('build')).toBe(false);
 
     // Ensure minimum center-to-center distance >= 95px between every pair of camp slots
     for (let i = 0; i < coords.length; i++) {
