@@ -5,6 +5,7 @@ import {
   describeBodyTemperature,
   describeTimeOfDay,
   describeRegenSpeed,
+  describeTrampDialog,
   computeTravelTime,
   type RegenSpeedInfo,
   getTotalItemCount,
@@ -320,6 +321,22 @@ export interface GameViewModel {
     readonly count: number;
     readonly desc: string;
   }>;
+  readonly placeExploration: {
+    readonly canScavenge: boolean;
+    readonly scavengeSummary: string;
+    readonly scavengePsCost: number;
+    readonly scavengeHours: number;
+    readonly canHunt: boolean;
+    readonly huntSummary: string;
+    readonly huntPsCost: number;
+    readonly hasTramp: boolean;
+    readonly tramp: {
+      readonly foodValue: number;
+      readonly targetValue: number;
+      readonly unlockedTown: boolean;
+      readonly dialog: string;
+    };
+  };
   readonly placeResources: ReadonlyArray<{
     readonly resourceId: string;
     readonly name: string;
@@ -959,6 +976,52 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         })
       : [];
 
+  const scavengePool = Object.entries(activePlaceDef?.things ?? {}).filter(([, w]) => w > 0);
+  let matWeight = 0;
+  let foodWeight = 0;
+  for (const [id, w] of scavengePool) {
+    const it = catalog.getItem(id);
+    if (it?.type === 'food' || it?.type === 'cooked') foodWeight += w;
+    else matWeight += w;
+  }
+  const weightTag = (w: number) => (w >= 45 ? '大量' : w >= 20 ? '较多' : w > 0 ? '较少' : '');
+  const scavengeTags = [
+    matWeight > 0 ? `材料 ${weightTag(matWeight)}` : '',
+    foodWeight > 0 ? `食材 ${weightTag(foodWeight)}` : '',
+  ].filter(Boolean);
+  const scavengePsCost = Math.max(2, Math.round(10 * passives.collectCostMul));
+  const scavengeHours = Math.max(0.5, Math.round(1.5 * passives.collectCostMul * 100) / 100);
+
+  const huntMonsters = Object.keys(activePlaceDef?.mst ?? {})
+    .map((id) => catalog.getMonster(id)?.name)
+    .filter((n): n is string => Boolean(n));
+
+  const trampEvId = catalog.initialLoadout.trampEventId;
+  const trampFoodValue = state.townProgress?.trampFoodValue ?? 0;
+  const trampUnlockedTown = Boolean(trampEvId && state.events[trampEvId]?.experienced);
+  const hasTramp = Boolean(
+    state.scene.current === 'place' &&
+    trampEvId &&
+    activePlaceDef?.event &&
+    Object.prototype.hasOwnProperty.call(activePlaceDef.event, trampEvId)
+  );
+  const placeExploration = {
+    canScavenge: state.scene.current === 'place' && scavengePool.length > 0 && state.player.vitals.ps >= scavengePsCost,
+    scavengeSummary: scavengeTags.join(' · ') || '可搜刮零散物资',
+    scavengePsCost,
+    scavengeHours,
+    canHunt: state.scene.current === 'place' && huntMonsters.length > 0 && state.player.vitals.ps >= 8,
+    huntSummary: huntMonsters.length > 0 ? huntMonsters.join(' / ') : '暂无野兽出没',
+    huntPsCost: 8,
+    hasTramp,
+    tramp: {
+      foodValue: trampFoodValue,
+      targetValue: 50,
+      unlockedTown: trampUnlockedTown,
+      dialog: describeTrampDialog(trampFoodValue),
+    },
+  };
+
   const canReincarnate = Boolean(
     state.dead ||
     state.maouLevel > 0 ||
@@ -1019,6 +1082,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     quickWeapons,
     thief,
     groundLoot,
+    placeExploration,
     placeResources,
     securityBox,
     battle: state.battle.active ? state.battle : null,

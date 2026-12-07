@@ -2,6 +2,8 @@ import {
   advanceTime,
   buildOrUpgrade,
   collectResource,
+  scavengeAtPlace,
+  huntAtPlace,
   cookRecipe,
   craftItem,
   createInitialWorldState,
@@ -169,6 +171,20 @@ export function createGameEngine(options: {
         case 'COLLECT_RESOURCE': {
           const res = collectResource(state, command.placeId, command.resourceId, command.times ?? 1, catalog, rng);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'COLLECT_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'SCAVENGE': {
+          const res = scavengeAtPlace(state, command.placeId, catalog, rng);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'SCAVENGE_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'HUNT': {
+          const res = huntAtPlace(state, command.placeId, catalog, rng);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'HUNT_FAILED');
           nextState = res.nextState;
           events = res.events;
           break;

@@ -8,12 +8,19 @@ function resolveAssetUrl(assetPath: string): string {
   return `${normalizedBase}${assetPath.replace(/^\//, '')}`;
 }
 
+
 export function createClassicArtManifest(): AssetManifestPort {
   return createAssetManifest({
     scenes: {
       campBackdrop: resolveAssetUrl('/assets/sprites/camp_backdrop.jpg'),
       dungeonCorridor: resolveAssetUrl('/assets/sprites/dungeon_corridor.jpg'),
       worldMapBackdrop: resolveAssetUrl('/assets/sprites/world_map_backdrop.jpg'),
+      defaultPlaceBackdrop: resolveAssetUrl('/assets/sprites/place_wilderness.jpg'),
+      placeBackdrops: {
+        forest: resolveAssetUrl('/assets/sprites/place_forest.jpg'),
+        river: resolveAssetUrl('/assets/sprites/place_river.jpg'),
+        town: resolveAssetUrl('/assets/sprites/place_town.jpg'),
+      },
     },
     // 7 non-overlapping fixed perspective slots around the central stone firepit (380, 375)
     buildings: {

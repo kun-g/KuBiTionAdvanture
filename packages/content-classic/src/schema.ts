@@ -7,6 +7,7 @@ export const ItemSchema = z.object({
   type: z.string().min(1),
   desc: z.string().optional(),
   canUse: z.boolean().optional(),
+  isDrink: z.boolean().optional(),
   damage: z.number().optional(),
   durable: z.number().optional(),
   equipType: z.string().optional(),

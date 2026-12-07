@@ -453,6 +453,12 @@ export function executeTrade(
   };
 }
 
+export function describeTrampDialog(foodValue: number): string {
+  if (foodValue >= 50) return '太感谢了，上帝保佑你...（他告诉你银溪镇的方位，银溪镇已解锁！）';
+  if (foodValue >= 20) return '谢谢你...还有吗...';
+  return '求你了，能不能给我一点食物。。。';
+}
+
 export function feedTramp(
   state: WorldState,
   foodItemId: string,
@@ -460,28 +466,47 @@ export function feedTramp(
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   const def = catalog.getItem(foodItemId);
   if (!def || (def.type !== 'food' && def.type !== 'cooked')) {
-    return { ok: false, errorCode: 'INVALID_FOOD_ITEM', nextState: state, events: [] };
+    return { ok: false, errorCode: 'TRAMP_WANTS_FOOD', nextState: state, events: [] };
   }
   const consumed = consumeRequiredItems(state, { [foodItemId]: 1 });
   if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
 
+  const effectSum = (def.effect?.full ?? 0) + (def.effect?.moist ?? 0) + (def.effect?.hp ?? 0);
+  const baseVal =
+    typeof def.value === 'number' && def.value > 0
+      ? def.value
+      : Math.max(5, effectSum > 0 ? effectSum : 15);
+  const valueAdded = Math.round(baseVal * (def.isDrink ? 0.5 : 1) * 10) / 10;
+  const sanGained = Math.round((valueAdded / 5) * 10) / 10;
+
   const tp = getTownProgress(consumed.nextState);
   const totalFed = tp.trampFoodCount + 1;
+  const totalValue = Math.round(((tp.trampFoodValue ?? 0) + valueAdded) * 10) / 10;
   const trampEventId = catalog.initialLoadout.trampEventId;
-  const unlockedTown = totalFed >= 2;
+  const unlockedTown = totalValue >= 50;
+  const dialog = describeTrampDialog(totalValue);
   const nextEvents =
     unlockedTown && trampEventId
       ? { ...consumed.nextState.events, [trampEventId]: { experienced: true } }
       : consumed.nextState.events;
 
+  const nextSan = clampVital(consumed.nextState.player.vitals.san + sanGained, catalog.balance.MAX_STATE);
   return {
     ok: true,
     nextState: {
       ...consumed.nextState,
-      townProgress: { ...tp, trampFoodCount: totalFed },
+      player: {
+        ...consumed.nextState.player,
+        vitals: { ...consumed.nextState.player.vitals, san: nextSan },
+      },
+      townProgress: { ...tp, trampFoodCount: totalFed, trampFoodValue: totalValue },
       events: nextEvents,
     },
-    events: [...consumed.events, { type: 'TRAMP_FED', totalFed, unlockedTown }],
+    events: [
+      ...consumed.events,
+      { type: 'VITALS_CHANGED', delta: { san: sanGained }, reason: 'tramp_charity' },
+      { type: 'TRAMP_FED', totalFed, valueAdded, totalValue, sanGained, dialog, unlockedTown },
+    ],
   };
 }
 

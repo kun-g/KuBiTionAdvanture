@@ -67,6 +67,10 @@ export function startCombat(
       monsterPoisonDmg: 0,
       isBoss: bossMode,
       isElite,
+      returnScene: {
+        current: state.scene.current === 'battle' ? 'home' : state.scene.current,
+        placeId: state.scene.placeId,
+      },
     },
   };
 
@@ -103,8 +107,23 @@ function finalizeVictory(
     if (rng.next() < chance) loot[itemId] = (loot[itemId] ?? 0) + 1;
   }
 
-  const added = addItemsToBox(cur, 'bag', loot);
-  let nextVitals = added.nextState.player.vitals;
+  const ret = cur.battle.returnScene ?? { current: 'home' as const, placeId: null };
+  let postLootState = cur;
+  let lootEvents: DomainEvent[] = [];
+  if (ret.current === 'place' && Object.keys(loot).length > 0) {
+    const nextGroundLoot: Record<string, number> = { ...(cur.groundLoot ?? {}) };
+    for (const [k, v] of Object.entries(loot)) {
+      if (v > 0) nextGroundLoot[k] = (nextGroundLoot[k] ?? 0) + v;
+    }
+    postLootState = { ...cur, groundLoot: nextGroundLoot };
+    lootEvents = [{ type: 'GROUND_LOOT_ADDED', items: loot }];
+  } else {
+    const added = addItemsToBox(cur, 'bag', loot);
+    postLootState = added.nextState;
+    lootEvents = added.events;
+  }
+
+  let nextVitals = postLootState.player.vitals;
   const max = catalog.balance.MAX_STATE;
   if (cur.player.skills.blood) {
     nextVitals = { ...nextVitals, hp: clampVital(nextVitals.hp + max * 0.2, max) };
@@ -120,11 +139,11 @@ function finalizeVictory(
     : [];
 
   const finalState: WorldState = {
-    ...added.nextState,
+    ...postLootState,
     rngState: rng.getState(),
     maouLevel: nextMaouLevel,
-    player: { ...added.nextState.player, vitals: nextVitals },
-    scene: { current: 'home', placeId: null, activeEventId: null },
+    player: { ...postLootState.player, vitals: nextVitals },
+    scene: { current: ret.current, placeId: ret.placeId, activeEventId: null },
     battle: { ...cur.battle, active: false },
   };
 
@@ -133,10 +152,10 @@ function finalizeVictory(
     nextState: finalState,
     events: [
       ...events,
-      ...added.events,
+      ...lootEvents,
       ...bossEvents,
       { type: 'COMBAT_ENDED', outcome: 'victory', loot },
-      { type: 'SCENE_CHANGED', from: 'battle', to: 'home', placeId: null },
+      { type: 'SCENE_CHANGED', from: 'battle', to: ret.current, placeId: ret.placeId },
     ],
   };
 }
@@ -212,11 +231,12 @@ export function resolveCombatAction(
       };
     }
 
+    const ret = state.battle.returnScene ?? { current: 'home' as const, placeId: null };
     const timed = advanceTime(
       {
         ...state,
         rngState: rng.getState(),
-        scene: { current: 'home', placeId: null, activeEventId: null },
+        scene: { current: ret.current, placeId: ret.placeId, activeEventId: null },
         battle: { ...state.battle, active: false },
       },
       1,
@@ -227,7 +247,7 @@ export function resolveCombatAction(
       nextState: timed.nextState,
       events: [
         { type: 'COMBAT_ENDED', outcome: 'fled' },
-        { type: 'SCENE_CHANGED', from: 'battle', to: 'home', placeId: null },
+        { type: 'SCENE_CHANGED', from: 'battle', to: ret.current, placeId: ret.placeId },
         ...timed.events,
       ],
     };
