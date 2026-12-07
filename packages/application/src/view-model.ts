@@ -1,5 +1,8 @@
 import {
+  computeBodyTemperature,
   computeEnvTemperature,
+  computePassiveBonuses,
+  describeBodyTemperature,
   getTotalItemCount,
   hasRequiredItems,
   isBuildingUnlocked,
@@ -8,9 +11,11 @@ import {
   type BattleState,
   type CatalogPlaceDef,
   type EquipSlot,
+  type PassiveBonuses,
   type PlayerVitals,
   type SceneId,
   type Season,
+  type TempStatus,
   type WorldState,
 } from '@kubition/domain';
 import type { GameCommand } from './commands.js';
@@ -105,6 +110,8 @@ export interface GameViewModel {
     readonly season: Season;
     readonly isNight: boolean;
     readonly envTemp: number;
+    readonly bodyTemp: number;
+    readonly tempStatus: TempStatus;
   };
   readonly player: {
     readonly vitals: PlayerVitals;
@@ -122,6 +129,16 @@ export interface GameViewModel {
     readonly used: number;
     readonly capacity: number;
     readonly items: readonly BagItemView[];
+  };
+  readonly bigBox: {
+    readonly owned: boolean;
+    readonly used: number;
+    readonly capacity: number;
+    readonly items: readonly BagItemView[];
+  };
+  readonly passives: PassiveBonuses;
+  readonly robber: {
+    readonly cooldownDays: number;
   };
   readonly places: readonly PlaceView[];
   readonly dungeon: {
@@ -189,13 +206,13 @@ function computePlaceResourceSummary(placeDef: CatalogPlaceDef, catalog: Content
     .join(' · ');
 }
 
-export function projectViewModel(state: WorldState, catalog: ContentCatalogPort): GameViewModel {
-  const night = isNightHour(state.time.hour, catalog);
-  const envTemp = computeEnvTemperature(state.season, night);
-
-  const equippedIds = new Set(Object.values(state.player.equip).filter((x): x is string => Boolean(x)));
-  const bagBox = state.containers.bag ?? { items: {}, capacity: 12 };
-  const bagItems: BagItemView[] = Object.entries(bagBox.items)
+function projectContainerItems(
+  rawItems: Readonly<Record<string, number>>,
+  state: WorldState,
+  equippedIds: ReadonlySet<string>,
+  catalog: ContentCatalogPort
+): BagItemView[] {
+  return Object.entries(rawItems)
     .filter(([, count]) => count > 0)
     .map(([itemId, count]) => {
       const def = catalog.getItem(itemId);
@@ -220,15 +237,31 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         restoreTags,
       };
     });
+}
 
+export function projectViewModel(state: WorldState, catalog: ContentCatalogPort): GameViewModel {
+  const night = isNightHour(state.time.hour, catalog);
+  const envTemp = computeEnvTemperature(state.season, night);
+  const bodyTemp = computeBodyTemperature(state, catalog, envTemp);
+  const tempStatus = describeBodyTemperature(bodyTemp);
+  const passives = computePassiveBonuses(state, catalog);
+
+  const equippedIds = new Set(Object.values(state.player.equip).filter((x): x is string => Boolean(x)));
+  const bagBox = state.containers.bag ?? { items: {}, capacity: passives.bagCapacity };
+  const bagItems = projectContainerItems(bagBox.items, state, equippedIds, catalog);
   const used = bagItems.reduce((sum, i) => sum + i.count, 0);
+
+  const bigBoxBldId = catalog.initialLoadout.bigBoxBuildingId;
+  const bigBoxOwned = bigBoxBldId ? Boolean(state.buildings[bigBoxBldId]?.owned) : true;
+  const bigBoxRaw = state.containers.bigBox ?? { items: {}, capacity: passives.bigBoxCapacity };
+  const bigBoxItems = projectContainerItems(bigBoxRaw.items, state, equippedIds, catalog);
+  const bigBoxUsed = bigBoxItems.reduce((sum, i) => sum + i.count, 0);
 
   const camp: CampBuildingView[] = catalog
     .listBuildingIds()
     .map((buildingId): CampBuildingView | null => {
       const def = catalog.getBuilding(buildingId);
       if (!def) return null;
-      // Exclude meta non-buildable action entries (no require & no timeNeed)
       if ((!def.require || Object.keys(def.require).length === 0) && def.timeNeed === undefined) {
         return null;
       }
@@ -286,7 +319,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         name: catalog.getItem(id)?.name ?? id,
         station,
         requirements: mapReqList(state, req, catalog),
-        timeCostHours: def?.timeNeed ?? 1,
+        timeCostHours: Math.max(0.1, Math.round((def?.timeNeed ?? 1) * passives.makeSpeedMul * 100) / 100),
         unlocked,
         canExecute: unlocked && matsOk,
         disabledReason: !scienceOk ? '需解锁前置科技' : !eventOk ? '需完成前置事件' : !matsOk ? '材料不足' : undefined,
@@ -333,7 +366,6 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     };
   });
 
-  // Strict location + prerequisite gating for world events
   const allEventIds = catalog.listEventIds();
   const completedEventCount = allEventIds.filter((eid) => Boolean(state.events[eid]?.experienced)).length;
   const currentPlaceDef = state.scene.current === 'place' && state.scene.placeId
@@ -392,16 +424,17 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     if (currentPlaceDef.resource) {
       for (const [resourceId, res] of Object.entries(currentPlaceDef.resource)) {
         const remain = state.places[activePlaceId]?.remainingResources[resourceId] ?? 0;
-        const psNeed = res.require?.ps ?? 0;
+        const psNeed = Math.round((res.require?.ps ?? 0) * passives.collectCostMul * 100) / 100;
+        const timeCost = Math.max(0.1, Math.round(res.timeNeed * passives.collectCostMul * 100) / 100);
         const enabled = remain > 0 && state.player.vitals.ps >= psNeed;
         availableActions.push({
           id: `collect-${activePlaceId}-${resourceId}`,
-          label: `${currentPlaceDef.name} · ${res.name} (${res.timeNeed}h)`,
-          subLabel: `剩余 ${remain}`,
+          label: `${currentPlaceDef.name} · ${res.name} (${timeCost}h)`,
+          subLabel: `剩余 ${remain}（野外采集可能遭遇怪物）`,
           command: { type: 'COLLECT_RESOURCE', placeId: activePlaceId, resourceId, times: 1 },
           enabled,
-          disabledReason: remain <= 0 ? '已采空' : state.player.vitals.ps < psNeed ? '体力不足' : undefined,
-          timeCostHours: res.timeNeed,
+          disabledReason: remain <= 0 ? '已采空（次日再生）' : state.player.vitals.ps < psNeed ? '体力不足' : undefined,
+          timeCostHours: timeCost,
         });
       }
     }
@@ -413,18 +446,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         enabled: true,
       });
     }
-    const localMonsters = currentPlaceDef.mst ? Object.keys(currentPlaceDef.mst) : [];
-    const patrolMonsterId = localMonsters[0] ?? null;
-    if (patrolMonsterId && catalog.getMonster(patrolMonsterId)) {
-      availableActions.push({
-        id: `patrol-${activePlaceId}`,
-        label: `在${currentPlaceDef.name}巡逻搜寻（可能遇敌）`,
-        command: { type: 'START_COMBAT', monsterId: patrolMonsterId },
-        enabled: true,
-      });
-    }
   } else {
-    // At camp ('home'): ONLY camp-legal actions (rest + depart to unlocked places)
     availableActions.push({
       id: 'sleep-6',
       label: '营地休息 (6h)',
@@ -456,11 +478,14 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     dead: state.dead,
     deathCause: state.deathCause,
     generation: state.generation,
-    clock: { day: state.time.day, hour: state.time.hour, season: state.season, isNight: night, envTemp },
+    clock: { day: state.time.day, hour: state.time.hour, season: state.season, isNight: night, envTemp, bodyTemp, tempStatus },
     player: { vitals: state.player.vitals, maxVital: catalog.balance.MAX_STATE, equip: state.player.equip, durable: state.player.durable },
     scene: { current: state.scene.current, placeId: state.scene.placeId, placeName },
     camp,
-    bag: { used, capacity: bagBox.capacity, items: bagItems },
+    bag: { used, capacity: passives.bagCapacity, items: bagItems },
+    bigBox: { owned: bigBoxOwned, used: bigBoxUsed, capacity: passives.bigBoxCapacity, items: bigBoxItems },
+    passives,
+    robber: { cooldownDays: state.robber.cooldownDays },
     places: allPlaces,
     dungeon: {
       active: inDungeon,

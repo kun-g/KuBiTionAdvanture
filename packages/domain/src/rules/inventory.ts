@@ -1,4 +1,4 @@
-import type { DomainCatalogView, DomainEvent, EquipSlot, WorldState } from '../state/world-state.js';
+import type { DomainCatalogView, DomainEvent, EquipSlot, PassiveBonuses, WorldState } from '../state/world-state.js';
 import { clampVital } from './time.js';
 
 export function getTotalItemCount(state: WorldState, itemId: string): number {
@@ -14,6 +14,49 @@ export function hasRequiredItems(state: WorldState, require: Readonly<Record<str
     if (getTotalItemCount(state, id) < need) return false;
   }
   return true;
+}
+
+export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogView): PassiveBonuses {
+  const ownedIds = new Set<string>();
+  for (const box of Object.values(state.containers)) {
+    for (const [id, count] of Object.entries(box.items)) {
+      if (count > 0) ownedIds.add(id);
+    }
+  }
+  for (const [skillId, lvl] of Object.entries(state.player.skills)) {
+    if (lvl > 0) ownedIds.add(skillId);
+  }
+
+  let bagBonus = 0;
+  let bigBoxBonus = 0;
+  let collectDecCount = 0;
+  let makeSpeedCount = 0;
+  let lockBonusDays = 0;
+  let durableBonus = 0;
+
+  for (const id of ownedIds) {
+    const def = catalog.getItem(id);
+    if (!def) continue;
+    if (def.type === 'bagSizeBonus') bagBonus += 1;
+    else if (def.type === 'bigBoxSizeBonus') bigBoxBonus += 4;
+    else if (def.type === 'collectDec') collectDecCount += 1;
+    else if (def.type === 'makeSpeed') makeSpeedCount += 1;
+    else if (def.type === 'lockUpdate') lockBonusDays += 1;
+    else if (def.type === 'durableUpdate') durableBonus += 5;
+  }
+
+  const baseBag = catalog.balance.BAG_BASE_SIZE ?? catalog.initialLoadout.bagCapacity;
+  const baseBigBox = catalog.balance.BIG_BOX_BASE_SIZE ?? catalog.initialLoadout.bigBoxCapacity;
+  const makeMulBase = catalog.balance.MAKE_SPEED_MUL ?? 0.8;
+
+  return {
+    bagCapacity: baseBag + bagBonus,
+    bigBoxCapacity: baseBigBox + bigBoxBonus,
+    collectCostMul: Math.max(0.25, Math.round(Math.pow(0.8, collectDecCount) * 1000) / 1000),
+    makeSpeedMul: Math.max(0.25, Math.round(Math.pow(makeMulBase, makeSpeedCount) * 1000) / 1000),
+    lockBonusDays,
+    durableBonus,
+  };
 }
 
 export function addItemsToBox(
@@ -39,6 +82,127 @@ export function addItemsToBox(
       },
     },
     events,
+  };
+}
+
+export function transferItem(
+  state: WorldState,
+  fromBox: 'bag' | 'bigBox',
+  toBox: 'bag' | 'bigBox',
+  itemId: string,
+  count: number | 'all',
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (fromBox === toBox) {
+    return { ok: false, errorCode: 'SAME_CONTAINER', nextState: state, events: [] };
+  }
+  const bigBoxBld = catalog.initialLoadout.bigBoxBuildingId;
+  if ((fromBox === 'bigBox' || toBox === 'bigBox') && bigBoxBld && !state.buildings[bigBoxBld]?.owned) {
+    return { ok: false, errorCode: 'BIG_BOX_NOT_BUILT', nextState: state, events: [] };
+  }
+  const src = state.containers[fromBox];
+  const dst = state.containers[toBox];
+  if (!src || !dst) {
+    return { ok: false, errorCode: 'UNKNOWN_CONTAINER', nextState: state, events: [] };
+  }
+  const avail = src.items[itemId] ?? 0;
+  if (avail <= 0) {
+    return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
+  }
+  const moveCount = count === 'all' ? avail : Math.min(avail, Math.max(1, Math.floor(count)));
+  const passives = computePassiveBonuses(state, catalog);
+  const dstCapacity = toBox === 'bag' ? passives.bagCapacity : passives.bigBoxCapacity;
+  const dstSlotCount = Object.values(dst.items).filter((c) => c > 0).length;
+  const dstAlreadyHas = (dst.items[itemId] ?? 0) > 0;
+  if (!dstAlreadyHas && dstSlotCount >= dstCapacity) {
+    return { ok: false, errorCode: 'TARGET_CONTAINER_FULL', nextState: state, events: [] };
+  }
+
+  const nextSrcItems = { ...src.items };
+  const left = avail - moveCount;
+  if (left <= 0) delete nextSrcItems[itemId];
+  else nextSrcItems[itemId] = left;
+
+  const nextDstItems = { ...dst.items, [itemId]: (dst.items[itemId] ?? 0) + moveCount };
+
+  return {
+    ok: true,
+    nextState: {
+      ...state,
+      containers: {
+        ...state.containers,
+        [fromBox]: { ...src, items: nextSrcItems },
+        [toBox]: { ...dst, items: nextDstItems },
+      },
+    },
+    events: [{ type: 'ITEMS_TRANSFERRED', fromBox, toBox, itemId, count: moveCount }],
+  };
+}
+
+export function transferMaterialsToBigBox(
+  state: WorldState,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const bigBoxBld = catalog.initialLoadout.bigBoxBuildingId;
+  if (bigBoxBld && !state.buildings[bigBoxBld]?.owned) {
+    return { ok: false, errorCode: 'BIG_BOX_NOT_BUILT', nextState: state, events: [] };
+  }
+  const bag = state.containers.bag;
+  if (!bag) return { ok: false, errorCode: 'UNKNOWN_CONTAINER', nextState: state, events: [] };
+
+  let cur = state;
+  const events: DomainEvent[] = [];
+  for (const [itemId, count] of Object.entries(bag.items)) {
+    if (count <= 0) continue;
+    const def = catalog.getItem(itemId);
+    if (def?.type !== 'met') continue;
+    const res = transferItem(cur, 'bag', 'bigBox', itemId, 'all', catalog);
+    if (!res.ok) {
+      if (res.errorCode === 'TARGET_CONTAINER_FULL') break;
+      continue;
+    }
+    cur = res.nextState;
+    events.push(...res.events);
+  }
+  return { ok: true, nextState: cur, events };
+}
+
+export function sortContainer(
+  state: WorldState,
+  boxId: 'bag' | 'bigBox',
+  catalog: DomainCatalogView
+): WorldState {
+  const box = state.containers[boxId];
+  if (!box) return state;
+  const typeRank: Record<string, number> = {
+    weapon: 1,
+    equip: 2,
+    tool: 3,
+    cooked: 4,
+    food: 5,
+    poizon: 6,
+    met: 7,
+    quest: 8,
+  };
+  const sortedEntries = Object.entries(box.items)
+    .filter(([, c]) => c > 0)
+    .sort(([aId], [bId]) => {
+      const aDef = catalog.getItem(aId);
+      const bDef = catalog.getItem(bId);
+      const rA = typeRank[aDef?.type ?? ''] ?? 99;
+      const rB = typeRank[bDef?.type ?? ''] ?? 99;
+      if (rA !== rB) return rA - rB;
+      return (aDef?.name ?? aId).localeCompare(bDef?.name ?? bId, 'zh-Hans-CN');
+    });
+
+  const nextItems: Record<string, number> = {};
+  for (const [k, v] of sortedEntries) nextItems[k] = v;
+  return {
+    ...state,
+    containers: {
+      ...state.containers,
+      [boxId]: { ...box, items: nextItems },
+    },
   };
 }
 
@@ -94,6 +258,7 @@ export function useConsumableItem(
   const hpGain = eff.hp ?? 0;
   const psGain = eff.ps ?? 0;
   const sanGain = eff.san ?? 0;
+  const tempDelta = eff.temp ?? 0;
 
   const prev = consumed.nextState.player.vitals;
   const nextVitals = {
@@ -103,6 +268,7 @@ export function useConsumableItem(
     moist: clampVital(prev.moist + moistGain, max),
     ps: clampVital(prev.ps + psGain, max),
     san: clampVital(prev.san + sanGain, max),
+    temp: Math.round((prev.temp + tempDelta) * 100) / 100,
   };
 
   return {
@@ -121,6 +287,7 @@ export function useConsumableItem(
           moist: nextVitals.moist - prev.moist,
           ps: nextVitals.ps - prev.ps,
           san: nextVitals.san - prev.san,
+          ...(tempDelta !== 0 ? { temp: tempDelta } : {}),
         },
         reason: `use:${itemId}`,
       },
@@ -140,9 +307,10 @@ export function equipItem(
   if (!def) return { ok: false, errorCode: 'UNKNOWN_ITEM', nextState: state };
   const slot: EquipSlot =
     def.equipType === 'head' || def.equipType === 'body' || def.equipType === 'foot' ? def.equipType : 'hand';
+  const passives = computePassiveBonuses(state, catalog);
   const nextDurable = { ...state.player.durable };
   if (nextDurable[itemId] === undefined) {
-    nextDurable[itemId] = def.durable ?? 30;
+    nextDurable[itemId] = (def.durable ?? 30) + passives.durableBonus;
   }
   return {
     ok: true,

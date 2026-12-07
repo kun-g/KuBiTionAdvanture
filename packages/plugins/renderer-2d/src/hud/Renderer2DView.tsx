@@ -22,10 +22,40 @@ function vitalColor(v: number): string {
   return v < 30 ? '#EF4444' : v < 60 ? '#EAB308' : '#2DD4BF';
 }
 
+function tempBadgeColor(id: GameViewModel['clock']['tempStatus']['id']): string {
+  if (id === 'veryCold' || id === 'cold') return '#60A5FA';
+  if (id === 'hot' || id === 'veryHot') return '#F87171';
+  if (id === 'cool' || id === 'warm') return '#FBBF24';
+  return '#2DD4BF';
+}
+
 function bagItemColor(item: BagItemView): string {
   if (item.equipType || item.type === 'weapon' || item.type === 'tool') return '#F59E0B';
   if (item.canUse || item.type === 'food' || item.type === 'cooked') return '#93C5FD';
   return '#F2EDE4';
+}
+
+function formatEventLog(ev: DomainEvent): string {
+  switch (ev.type) {
+    case 'ROBBER_RAIDED': {
+      const stolenCount = Object.values(ev.stolen).reduce((s, n) => s + n, 0);
+      return `⚠️ 第 ${ev.day} 日强盗潜入营地！失窃 ${stolenCount} 件物资（防御 Lv.${ev.defenseLevel}）${ev.clueCount > 0 ? '，现场发现了蛛丝马迹！' : ''}`;
+    }
+    case 'RESOURCES_REGENERATED':
+      return `🌿 经过 ${ev.daysPassed} 天，${ev.placesUpdated} 处野外地点的资源已自然再生`;
+    case 'ITEMS_TRANSFERRED':
+      return `📦 转移物品 ×${ev.count}（${ev.fromBox === 'bag' ? '背包→大箱子' : '大箱子→背包'}）`;
+    case 'COMBAT_STARTED':
+      return `⚔️ 遭遇敌人：${ev.monsterName}`;
+    case 'COMBAT_ENDED':
+      return `🏁 战斗结束：${ev.outcome === 'victory' ? '胜利' : ev.outcome === 'fled' ? '成功逃脱' : '战败'}`;
+    case 'BUILDING_CHANGED':
+      return `🔨 营地建筑升级至 Lv.${ev.newLevel}`;
+    case 'EVENT_RESOLVED':
+      return `📜 完成奇遇：${ev.name}`;
+    default:
+      return ev.type;
+  }
 }
 
 export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): React.ReactElement {
@@ -33,6 +63,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [sceneTab, setSceneTab] = useState<VisualTab>('camp');
   const [sideTab, setSideTab] = useState<SideTab>('actions');
   const [studioTab, setStudioTab] = useState<StudioSubTab>('make');
+  const [bagContainerTab, setBagContainerTab] = useState<'bag' | 'bigBox'>('bag');
   const [showLockedRecipes, setShowLockedRecipes] = useState(false);
   const [showLockedBuildings, setShowLockedBuildings] = useState(false);
   const [selectedBagItemId, setSelectedBagItemId] = useState<string | null>(null);
@@ -74,7 +105,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       else if (nextVm.scene.current === 'home' && sceneTabRef.current === 'dungeon') setSceneTab('camp');
       stage.update(nextVm, nextVm.battle ? 'battle' : nextVm.dungeon.active ? 'dungeon' : sceneTabRef.current, events);
       if (events.length > 0) {
-        setLogs((prev) => [...events.map((e) => `${e.type}`), ...prev].slice(0, 30));
+        setLogs((prev) => [...events.map(formatEventLog), ...prev].slice(0, 40));
       }
     });
 
@@ -105,9 +136,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const lockedBuildingCount = vm.camp.length - unlockedBuildings.length;
   const visibleBuildings = showLockedBuildings ? vm.camp : unlockedBuildings;
 
-  const bagSlots = Array.from({ length: Math.max(12, vm.bag.capacity) }, (_, i) => vm.bag.items[i] ?? null);
+  const activeBox = bagContainerTab === 'bigBox' && vm.bigBox.owned ? vm.bigBox : vm.bag;
+  const activeBoxId: 'bag' | 'bigBox' = bagContainerTab === 'bigBox' && vm.bigBox.owned ? 'bigBox' : 'bag';
+  const slotCount = Math.max(12, Math.min(20, activeBox.capacity));
+  const bagSlots = Array.from({ length: slotCount }, (_, i) => activeBox.items[i] ?? null);
   const selectedBagItem =
-    vm.bag.items.find((i) => i.itemId === selectedBagItemId) ?? vm.bag.items[0] ?? null;
+    activeBox.items.find((i) => i.itemId === selectedBagItemId) ?? activeBox.items[0] ?? null;
 
   return (
     <div className="kr2d-shell">
@@ -117,6 +151,13 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             <span>第 {vm.clock.day} 日 · {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00</span>
             <span className="kr2d-pill">
               {vm.clock.isNight ? '🌙 夜晚' : '☀️ 白天'} · {SEASON_LABELS[vm.clock.season]} · {vm.clock.envTemp}°C · {vm.scene.placeName}
+            </span>
+            <span
+              className="kr2d-pill"
+              title={vm.clock.tempStatus.desc}
+              style={{ borderColor: tempBadgeColor(vm.clock.tempStatus.id), color: tempBadgeColor(vm.clock.tempStatus.id) }}
+            >
+              体温 {vm.clock.tempStatus.label} ({vm.clock.bodyTemp}°C)
             </span>
           </div>
           <div className="kr2d-bars">
@@ -166,7 +207,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             ['studio', '工坊'],
             ['camp', '建造'],
             ['events', vm.events.length > 0 ? `奇遇(${vm.events.length})` : '奇遇'],
-            ['bag', '背包'],
+            ['bag', vm.bigBox.owned ? '背包/箱' : '背包'],
             ['log', '日志'],
           ] as const).map(([id, label]) => (
             <button key={id} type="button" className={`kr2d-tab ${sideTab === id ? 'active' : ''}`} onClick={() => setSideTab(id)}>
@@ -179,6 +220,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             <>
               <div style={{ fontSize: 11.5, color: '#A69C8E', marginBottom: 6 }}>
                 当前位置：<strong style={{ color: '#F2EDE4' }}>{vm.scene.placeName}</strong>
+                <span style={{ marginLeft: 8 }}>· {vm.clock.tempStatus.desc}</span>
               </div>
               {vm.availableActions.map((a) => (
                 <div className="kr2d-row" key={a.id}>
@@ -366,12 +408,46 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
           {sideTab === 'bag' && (
             <>
-              <div className="kr2d-toggle-row">
-                <span>背包容量 {vm.bag.items.length} / {vm.bag.capacity} 格</span>
-                <span>总计 {vm.bag.used} 件</span>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                <button
+                  type="button"
+                  className={`kr2d-btn ${activeBoxId === 'bag' ? 'primary' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => setBagContainerTab('bag')}
+                >
+                  背包 ({vm.bag.items.length}/{vm.bag.capacity})
+                </button>
+                <button
+                  type="button"
+                  className={`kr2d-btn ${activeBoxId === 'bigBox' ? 'primary' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  disabled={!vm.bigBox.owned}
+                  onClick={() => setBagContainerTab('bigBox')}
+                >
+                  大箱子 {vm.bigBox.owned ? `(${vm.bigBox.items.length}/${vm.bigBox.capacity})` : '(未建)'}
+                </button>
+                <button
+                  type="button"
+                  className="kr2d-btn"
+                  style={{ padding: '4px 8px', fontSize: 11 }}
+                  onClick={() => dispatchWithFeedback({ type: 'SORT_CONTAINER', boxId: activeBoxId }, '整理完毕')}
+                >
+                  排序
+                </button>
+                {vm.bigBox.owned && activeBoxId === 'bag' && (
+                  <button
+                    type="button"
+                    className="kr2d-btn"
+                    style={{ padding: '4px 8px', fontSize: 11 }}
+                    onClick={() => dispatchWithFeedback({ type: 'TRANSFER_MATERIALS_TO_BOX' }, '已存入全部材料')}
+                  >
+                    一键存材料
+                  </button>
+                )}
               </div>
+
               <div className="kr2d-bag-grid">
-                {bagSlots.slice(0, 12).map((item, idx) =>
+                {bagSlots.map((item, idx) =>
                   item ? (
                     <button
                       key={item.itemId}
@@ -400,7 +476,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               <div className="kr2d-detail-card">
                 {selectedBagItem ? (
                   <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
                       <div>
                         <strong style={{ fontSize: 13.5, color: bagItemColor(selectedBagItem) }}>{selectedBagItem.name}</strong>
                         <span style={{ fontSize: 11, color: '#A69C8E', marginLeft: 8 }}>×{selectedBagItem.count}</span>
@@ -408,12 +484,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           <span style={{ fontSize: 10.5, color: '#2DD4BF', marginLeft: 8 }}>已装备</span>
                         )}
                       </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                         {selectedBagItem.canUse && (
                           <button
                             type="button"
                             className="kr2d-btn primary"
-                            style={{ padding: '4px 10px', fontSize: 11.5 }}
+                            style={{ padding: '4px 9px', fontSize: 11 }}
                             onClick={() => dispatchWithFeedback({ type: 'USE_ITEM', itemId: selectedBagItem.itemId }, `使用 ${selectedBagItem.name}`)}
                           >
                             使用
@@ -423,11 +499,47 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           <button
                             type="button"
                             className="kr2d-btn"
-                            style={{ padding: '4px 10px', fontSize: 11.5 }}
+                            style={{ padding: '4px 9px', fontSize: 11 }}
                             onClick={() => dispatchWithFeedback({ type: 'EQUIP_ITEM', itemId: selectedBagItem.itemId }, `装备 ${selectedBagItem.name}`)}
                           >
                             装备
                           </button>
+                        )}
+                        {vm.bigBox.owned && (
+                          <>
+                            <button
+                              type="button"
+                              className="kr2d-btn"
+                              style={{ padding: '4px 8px', fontSize: 11 }}
+                              onClick={() =>
+                                dispatchWithFeedback({
+                                  type: 'TRANSFER_ITEM',
+                                  fromBox: activeBoxId,
+                                  toBox: activeBoxId === 'bag' ? 'bigBox' : 'bag',
+                                  itemId: selectedBagItem.itemId,
+                                  count: 1,
+                                })
+                              }
+                            >
+                              {activeBoxId === 'bag' ? '存1' : '取1'}
+                            </button>
+                            <button
+                              type="button"
+                              className="kr2d-btn"
+                              style={{ padding: '4px 8px', fontSize: 11 }}
+                              onClick={() =>
+                                dispatchWithFeedback({
+                                  type: 'TRANSFER_ITEM',
+                                  fromBox: activeBoxId,
+                                  toBox: activeBoxId === 'bag' ? 'bigBox' : 'bag',
+                                  itemId: selectedBagItem.itemId,
+                                  count: 'all',
+                                })
+                              }
+                            >
+                              {activeBoxId === 'bag' ? '全存' : '全取'}
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -441,7 +553,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     </div>
                   </>
                 ) : (
-                  <div style={{ fontSize: 12, color: '#A69C8E' }}>背包空空如也，出门采集些物资吧。</div>
+                  <div style={{ fontSize: 12, color: '#A69C8E' }}>
+                    {activeBoxId === 'bag' ? '背包空空如也，出门采集些物资吧。' : '大箱子目前为空。'}
+                  </div>
                 )}
               </div>
             </>

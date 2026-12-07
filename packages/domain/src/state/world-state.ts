@@ -3,6 +3,13 @@ export const WORLD_SCHEMA_VERSION = 1;
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type EquipSlot = 'head' | 'body' | 'hand' | 'foot';
 export type SceneId = 'home' | 'map' | 'place' | 'dungeon' | 'battle' | 'event';
+export type TempStatusId = 'veryCold' | 'cold' | 'cool' | 'nice' | 'warm' | 'hot' | 'veryHot';
+
+export interface TempStatus {
+  readonly id: TempStatusId;
+  readonly label: string;
+  readonly desc: string;
+}
 
 export interface PlayerVitals {
   readonly hp: number;
@@ -85,10 +92,13 @@ export type DomainEvent =
   | { readonly type: 'VITALS_CHANGED'; readonly delta: Partial<PlayerVitals>; readonly reason: string }
   | { readonly type: 'ITEM_GAINED'; readonly boxId: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'ITEM_CONSUMED'; readonly boxId: string; readonly itemId: string; readonly count: number }
+  | { readonly type: 'ITEMS_TRANSFERRED'; readonly fromBox: string; readonly toBox: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'DURABILITY_CHANGED'; readonly itemId: string; readonly remaining: number }
   | { readonly type: 'BUILDING_CHANGED'; readonly buildingId: string; readonly newLevel: number }
   | { readonly type: 'SCIENCE_UNLOCKED'; readonly scienceId: string }
   | { readonly type: 'SCENE_CHANGED'; readonly from: SceneId; readonly to: SceneId; readonly placeId?: string | null }
+  | { readonly type: 'RESOURCES_REGENERATED'; readonly daysPassed: number; readonly placesUpdated: number }
+  | { readonly type: 'ROBBER_RAIDED'; readonly day: number; readonly stolen: Readonly<Record<string, number>>; readonly clueItemId: string | null; readonly clueCount: number; readonly defenseLevel: number }
   | { readonly type: 'COMBAT_STARTED'; readonly monsterId: string; readonly prefixId: string | null; readonly monsterName: string }
   | { readonly type: 'COMBAT_HIT'; readonly actor: 'player' | 'monster'; readonly damage: number; readonly remainingHp: number }
   | { readonly type: 'COMBAT_ENDED'; readonly outcome: 'victory' | 'fled' | 'defeat'; readonly loot?: Readonly<Record<string, number>> }
@@ -113,6 +123,7 @@ export interface CatalogPlaceDef {
     readonly name: string;
     readonly things: Readonly<Record<string, number>>;
     readonly timeNeed: number;
+    readonly circle?: number;
     readonly require?: Readonly<Record<string, number>>;
     readonly initAmount?: number;
   }>>;
@@ -127,6 +138,15 @@ export interface CatalogBuildingDef {
   readonly science?: string;
 }
 
+export interface PassiveBonuses {
+  readonly bagCapacity: number;
+  readonly bigBoxCapacity: number;
+  readonly collectCostMul: number;
+  readonly makeSpeedMul: number;
+  readonly lockBonusDays: number;
+  readonly durableBonus: number;
+}
+
 /** Minimal read-only catalog shape needed by pure domain rules */
 export interface DomainCatalogView {
   readonly balance: {
@@ -138,6 +158,11 @@ export interface DomainCatalogView {
     readonly NIGHT_END: number;
     readonly SEASON_CIRCLE: number;
     readonly COOK_TIME_NEED: number;
+    readonly ROBBER_DAY?: number;
+    readonly STOLE?: number;
+    readonly MAKE_SPEED_MUL?: number;
+    readonly BAG_BASE_SIZE?: number;
+    readonly BIG_BOX_BASE_SIZE?: number;
   };
   readonly initialLoadout: {
     readonly starterBagItems: Readonly<Record<string, number>>;
@@ -149,6 +174,9 @@ export interface DomainCatalogView {
     readonly starterVisitedPlaces: readonly string[];
     readonly defaultPatrolMonsterId: string | null;
     readonly defaultExplorePlaceId: string | null;
+    readonly robberClueItemId?: string | null;
+    readonly campTrapBuildingId?: string | null;
+    readonly bigBoxBuildingId?: string | null;
   };
   getItem(id: string): {
     readonly name: string;
@@ -158,6 +186,9 @@ export interface DomainCatalogView {
     readonly damage?: number;
     readonly durable?: number;
     readonly equipType?: string;
+    readonly tempDownMul?: number;
+    readonly tempUpMul?: number;
+    readonly tempBuff?: number;
     readonly effect?: Readonly<Record<string, number>>;
   } | undefined;
   getPlace(id: string): CatalogPlaceDef | undefined;
@@ -283,7 +314,7 @@ export function createInitialWorldState(
       monsterMaxHp: 0,
       monsterDamage: 0,
     },
-    robber: { active: false, cooldownDays: 10 },
+    robber: { active: false, cooldownDays: catalog.balance.ROBBER_DAY ?? 10 },
     events: {},
   };
 }
