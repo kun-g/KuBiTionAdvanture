@@ -3,6 +3,7 @@ import { getSeasonLabel, t, type BagItemView, type DomainEvent, type GameCommand
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
 import { formatEventLog, type LogEntry } from './log-formatter.js';
+import { FacilityPanelShell } from './FacilityPanelShell.js';
 
 interface Props {
   readonly ctx: PluginContext;
@@ -862,24 +863,13 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               const merchantPortrait = artManifest.resolveNpcPortrait('merchant');
 
               return (
-                <div
-                  style={{
-                    position: 'absolute',
-                    inset: 10,
-                    zIndex: 9,
-                    background: 'rgba(18, 16, 13, 0.96)',
-                    border: '1px solid #D97706',
-                    borderRadius: 10,
-                    padding: 14,
-                    overflowY: 'auto',
-                    color: '#F2EDE4',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                    backdropFilter: 'blur(4px)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingBottom: 8, borderBottom: '1px solid #36312B' }}>
+                <FacilityPanelShell
+                  borderColor="#D97706"
+                  zIndex={9}
+                  inset={10}
+                  backLabel="← 返回大地图"
+                  onBack={() => setMarketOpen(false)}
+                  title={
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       {merchantPortrait && (
                         <img src={merchantPortrait} alt="集市商人" style={{ width: 42, height: 42, borderRadius: 8, objectFit: 'cover', border: '1px solid #D97706' }} />
@@ -891,15 +881,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                         </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="kr2d-btn"
-                      style={{ padding: '4px 10px', fontSize: 11.5 }}
-                      onClick={() => setMarketOpen(false)}
-                    >
-                      ← 返回大地图
-                    </button>
-                  </div>
+                  }
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
 
                   {merchants.length === 0 ? (
                     <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: 13, color: '#A69C8E', background: '#141210', borderRadius: 8, border: '1px dashed #36312B' }}>
@@ -1096,42 +1080,22 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   </div>
                     </>
                   )}
-                </div>
+                  </div>
+                </FacilityPanelShell>
               );
             })()}
 
             {vm.scene.current === 'home' && !outboundMap && !vm.battle && !vm.dungeon.active && activeFacilityId === '__build__' && (() => {
               const buildList = vm.camp.filter((b) => !b.owned || b.buildingId === highlightedBuildId);
               return (
-                <div
-                  style={{
-                    position: 'absolute',
-                    inset: 8,
-                    zIndex: 8,
-                    background: 'rgba(20, 18, 15, 0.96)',
-                    border: '1px solid #574636',
-                    borderRadius: 10,
-                    padding: 14,
-                    overflow: 'hidden',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    color: '#F2EDE4',
-                    backdropFilter: 'blur(4px)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B', flexShrink: 0 }}>
+                <FacilityPanelShell
+                  onBack={() => setActiveFacilityId(null)}
+                  title={
                     <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>
                       🔨 营地建造（待建 {vm.camp.filter((b) => !b.owned).length} 项）
                     </strong>
-                    <button
-                      type="button"
-                      className="kr2d-btn"
-                      style={{ padding: '4px 10px', fontSize: 11.5 }}
-                      onClick={() => setActiveFacilityId(null)}
-                    >
-                      ← 返回营地
-                    </button>
-                  </div>
+                  }
+                >
 
                   {buildList.length === 0 ? (
                     <div style={{ fontSize: 12.5, color: '#4ADE80', padding: '16px 0' }}>
@@ -1193,7 +1157,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       })}
                     </div>
                   )}
-                </div>
+                </FacilityPanelShell>
               );
             })()}
 
@@ -1249,23 +1213,10 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     : null;
 
               return (
-                <div
-                  style={{
-                    position: 'absolute',
-                    inset: 10,
-                    zIndex: 8,
-                    background: 'rgba(20, 18, 15, 0.95)',
-                    border: '1px solid #574636',
-                    borderRadius: 10,
-                    padding: 14,
-                    overflow: 'hidden',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    color: '#F2EDE4',
-                    backdropFilter: 'blur(4px)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B', flexShrink: 0 }}>
+                <FacilityPanelShell
+                  inset={10}
+                  onBack={() => setActiveFacilityId(null)}
+                  title={
                     <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>
                       🏠 {facBld?.owned ? facBld.displayLabel : (facBld?.name ?? activeFacilityId)}
                       {role === 'sleep' && (
@@ -1274,15 +1225,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                         </span>
                       )}
                     </strong>
-                    <button
-                      type="button"
-                      className="kr2d-btn"
-                      style={{ padding: '4px 10px', fontSize: 11.5 }}
-                      onClick={() => setActiveFacilityId(null)}
-                    >
-                      ← 返回营地
-                    </button>
-                  </div>
+                  }
+                >
 
                   {role === 'sleep' && (() => {
                     const estPs = Math.floor(sleepHoursInput * 10 * vm.sleepSummary.sleepBonus);
@@ -1866,7 +1810,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       </div>
                     );
                   })()}
-                </div>
+                </FacilityPanelShell>
               );
             })()}
 

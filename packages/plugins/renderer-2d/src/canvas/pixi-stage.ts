@@ -135,6 +135,21 @@ export function createPixiStage(
       if (!resource) return null;
       const srcW = Math.max(1, Math.round(sourceTex.width || 128));
       const srcH = Math.max(1, Math.round(sourceTex.height || 128));
+      // Threshold alpha > 0.5 (128) so faint steam or semi-transparent feathering never creates fuzzy outlines
+      const maskCanvas = document.createElement('canvas');
+      maskCanvas.width = srcW;
+      maskCanvas.height = srcH;
+      const maskCtx = maskCanvas.getContext('2d');
+      if (!maskCtx) return null;
+      maskCtx.drawImage(resource as CanvasImageSource, 0, 0, srcW, srcH);
+      const imgData = maskCtx.getImageData(0, 0, srcW, srcH);
+      const px = imgData.data;
+      const ALPHA_THRESHOLD = 128; // alpha > 0.5
+      for (let i = 3; i < px.length; i += 4) {
+        px[i] = px[i]! > ALPHA_THRESHOLD ? 255 : 0;
+      }
+      maskCtx.putImageData(imgData, 0, 0);
+
       const pad = Math.ceil(thicknessPx) + 2;
       const canvas = document.createElement('canvas');
       canvas.width = srcW + pad * 2;
@@ -146,7 +161,7 @@ export function createPixiStage(
         const angle = (i / steps) * Math.PI * 2;
         const ox = Math.cos(angle) * thicknessPx;
         const oy = Math.sin(angle) * thicknessPx;
-        ctx.drawImage(resource as CanvasImageSource, pad + ox, pad + oy, srcW, srcH);
+        ctx.drawImage(maskCanvas, pad + ox, pad + oy, srcW, srcH);
       }
       ctx.globalCompositeOperation = 'source-in';
       ctx.fillStyle = colorHex;
@@ -459,29 +474,18 @@ export function createPixiStage(
         }
 
         const anchorY = isCooker ? 0.54 : 0.5;
-        const restOutlineTex = resolvedSpriteUrl
-          ? getProceduralOutlineTexture(resolvedSpriteUrl, bTex, '#F3E6C8', 2.4)
-          : null;
+        // Hover-only 2px warm amber-gold outline (no pale sticker border at rest)
         const hoverOutlineTex = resolvedSpriteUrl
-          ? getProceduralOutlineTexture(resolvedSpriteUrl, bTex, '#F6C86E', 5.2)
+          ? getProceduralOutlineTexture(resolvedSpriteUrl, bTex, '#F6C86E', 2.0)
           : null;
 
-        let restOutlineSp: import('pixi.js').Sprite | null = null;
         let hoverOutlineSp: import('pixi.js').Sprite | null = null;
-        if (restOutlineTex) {
-          restOutlineSp = new pixi!.Sprite(restOutlineTex);
-          restOutlineSp.anchor.set(0.5, anchorY);
-          restOutlineSp.width = spriteSize * 1.04;
-          restOutlineSp.height = spriteSize * 1.04;
-          restOutlineSp.alpha = 0.55;
-          node.addChild(restOutlineSp);
-        }
         if (hoverOutlineTex) {
           hoverOutlineSp = new pixi!.Sprite(hoverOutlineTex);
           hoverOutlineSp.anchor.set(0.5, anchorY);
-          hoverOutlineSp.width = spriteSize * 1.07;
-          hoverOutlineSp.height = spriteSize * 1.07;
-          hoverOutlineSp.alpha = 0.96;
+          hoverOutlineSp.width = spriteSize * 1.03;
+          hoverOutlineSp.height = spriteSize * 1.03;
+          hoverOutlineSp.alpha = 0.92;
           hoverOutlineSp.visible = false;
           node.addChild(hoverOutlineSp);
         }
@@ -493,13 +497,11 @@ export function createPixiStage(
         node.addChild(sp);
 
         node.on('pointerover', () => {
-          if (restOutlineSp) restOutlineSp.visible = false;
           if (hoverOutlineSp) hoverOutlineSp.visible = true;
           sp.tint = 0xfffbeb;
           node.scale.set(1.03);
         });
         node.on('pointerout', () => {
-          if (restOutlineSp) restOutlineSp.visible = true;
           if (hoverOutlineSp) hoverOutlineSp.visible = false;
           sp.tint = 0xffffff;
           node.scale.set(1);

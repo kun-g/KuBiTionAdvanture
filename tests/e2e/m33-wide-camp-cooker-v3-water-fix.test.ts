@@ -11,7 +11,7 @@ describe('M33: Native 21:9 Wide Camp Backdrop, Solid Cooker v3 & Glow Layering, 
     expect(manifest.scenes.campBackdrop).toBe('/assets/camp_backdrop_wide_clean.jpg');
 
     const cooker = manifest.resolveBuilding('cooker', 0);
-    expect(cooker.spriteUrl).toBe('/assets/building_cooker_lv0.png');
+    expect(cooker.spriteUrl).toBe('/assets/building_cooker_lv0_solid.png');
     expect(cooker.x).toBe(708);
     expect(cooker.y).toBe(356);
 

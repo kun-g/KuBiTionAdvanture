@@ -31,7 +31,7 @@ describe('M25: 100% Make Table Icons (60/60, 78 Total) & Bonfire-Merged Camp Coo
     expect(cookerVis.x).toBe(708);
     expect(cookerVis.y).toBeGreaterThanOrEqual(355);
     expect(cookerVis.y).toBeLessThanOrEqual(375);
-    expect(cookerVis.spriteUrl).toBe('/assets/building_cooker_lv0.png');
+    expect(cookerVis.spriteUrl).toBe('/assets/building_cooker_lv0_solid.png');
 
     const uiSrc = fs.readFileSync(
       path.join(process.cwd(), 'packages', 'plugins', 'renderer-2d', 'src', 'hud', 'Renderer2DView.tsx'),

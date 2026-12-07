@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.33",
+      "release": "kubition-m40-panel-shell-outline-and-cooker-solid.zip",
+      "syncedAt": "2026-12-07T13:38:17.557Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/38",
+      "notes": "M25: 100% Make Table Icons (60/60, 78 Total) & Bonfire-Merged Camp Cooker；M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Subtle Plots & Tripod Cooker Cache-Bust；M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Driven Building Labels；M33: Native 21:9 Wide Camp Backdrop, Solid Cooker v3 & Glow Layering, Always-Show Lv.0 & Water Full-Gain Fix；M34: Clean 21:9 Camp Backdrop, Bonfire/Cooker 4-Tier Evolution, Self-Healing Textures & Procedural Outline；M40: FacilityPanelShell Scroll Unification, Hover-Only Warm Amber Outline & Solid Cooker Lv.0"
+    },
+    {
       "version": "v0.1.32",
       "release": "kubition-m39-all-building-upgrade-sprites.zip",
       "syncedAt": "2026-12-07T13:32:35.204Z",

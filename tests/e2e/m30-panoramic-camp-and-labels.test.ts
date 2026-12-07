@@ -9,7 +9,7 @@ describe('M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Dr
   it('1. Cooker uses opaque v2 sprite (/assets/building_cooker_tripod_v2.png) centered on panoramic bonfire (684, 356)', () => {
     const manifest = createClassicArtManifest();
     const cooker = manifest.resolveBuilding('cooker', 0);
-    expect(cooker.spriteUrl).toBe('/assets/building_cooker_lv0.png');
+    expect(cooker.spriteUrl).toBe('/assets/building_cooker_lv0_solid.png');
     expect(cooker.x).toBe(708);
     expect(cooker.y).toBe(356);
 
