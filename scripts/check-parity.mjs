@@ -50,7 +50,7 @@ const runtimeCode =
   collectTsSource(path.join(ROOT, 'packages', 'application', 'src')) +
   collectTsSource(path.join(ROOT, 'packages', 'plugins', 'renderer-2d', 'src'));
 
-const REQUIRED_CONSUMED_FIELDS = ['d_1', 'd_2', 'want', 'giveDesc', 'get', 'chanceGet', 'place', 'mst', 'forever', 'action', 'timeNeed', 'event'];
+const REQUIRED_CONSUMED_FIELDS = ['d_1', 'd_2', 'want', 'giveDesc', 'get', 'chanceGet', 'place', 'mst', 'forever', 'action', 'timeNeed', 'event', 'upgrade'];
 for (const field of REQUIRED_CONSUMED_FIELDS) {
   const pattern = new RegExp(`\\.${field}\\b`);
   if (!pattern.test(runtimeCode)) {
@@ -127,6 +127,23 @@ if (/damage\s*\?\?\s*12\b/.test(domainAndAppNoI18n) || /range\s*\?\?\s*5\b/.test
 }
 if (/\[\s*['"][\u4e00-\u9fa5]+['"]\s*,\s*['"][\u4e00-\u9fa5]+['"]\s*,\s*['"][\u4e00-\u9fa5]+['"]/.test(domainAndAppNoI18n)) {
   errors.push(`domain/application (non-i18n) must not define hardcoded Chinese string literal arrays; move to packages/application/src/i18n.ts`);
+}
+
+// 5. Special-place non-empty-shell gate: every place without resources/things/mst/event/entry must have a dedicated UI handler
+const classicIndexSrc = fs.readFileSync(path.join(ROOT, 'packages', 'content-classic', 'src', 'index.ts'), 'utf8');
+for (const [placeId, pDef] of Object.entries(places)) {
+  const hasWildInteraction =
+    Object.keys(pDef.resource ?? {}).length > 0 ||
+    Object.keys(pDef.things ?? {}).length > 0 ||
+    Object.keys(pDef.mst ?? {}).length > 0 ||
+    Object.keys(pDef.event ?? {}).length > 0 ||
+    Boolean(pDef.entry);
+  if (!hasWildInteraction) {
+    const isAcademy = classicIndexSrc.includes(`academyPlaceId: '${placeId}'`) && renderer2dSrc.includes('vm.atAcademy');
+    if (!isAcademy) {
+      errors.push(`Special place '${placeId}' (${pDef.name}) has no wilderness interactions and no dedicated UI panel`);
+    }
+  }
 }
 
 if (errors.length > 0) {

@@ -20,6 +20,7 @@ export const ItemSchema = z.object({
   tempBuff: z.number().optional(),
   value: z.number().optional(),
   effect: NumberMap.optional(),
+  upgrade: z.string().optional(),
 }).passthrough();
 
 export const RecipeSchema = z.object({

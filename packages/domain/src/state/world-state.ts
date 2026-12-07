@@ -463,6 +463,7 @@ export interface DomainCatalogView {
     readonly desc?: string;
     readonly canUse?: boolean;
     readonly isDrink?: boolean;
+    readonly upgrade?: string;
     readonly damage?: number;
     readonly durable?: number;
     readonly equipType?: string;

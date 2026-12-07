@@ -382,27 +382,54 @@ export function useConsumableItem(
     temp: Math.round((prev.temp + tempDelta) * 100) / 100,
   };
 
+  const events: DomainEvent[] = [...consumed.events];
+  let nextSkills = consumed.nextState.player.skills;
+  if (def.upgrade) {
+    const skillId = def.upgrade;
+    const prevLvl = nextSkills[skillId] ?? 0;
+    const nextLvl = prevLvl + 1;
+    nextSkills = { ...nextSkills, [skillId]: nextLvl };
+    const skillName = catalog.getSkill?.(skillId)?.name ?? skillId;
+    events.push({
+      type: 'SKILL_LEARNED',
+      skillId,
+      name: skillName,
+      level: nextLvl,
+      costItemId: itemId,
+      costCount: 1,
+    });
+  }
+
+  const hasVitalChange =
+    nextVitals.hp !== prev.hp ||
+    nextVitals.full !== prev.full ||
+    nextVitals.moist !== prev.moist ||
+    nextVitals.ps !== prev.ps ||
+    nextVitals.san !== prev.san ||
+    tempDelta !== 0;
+
+  if (hasVitalChange || !def.upgrade) {
+    events.push({
+      type: 'VITALS_CHANGED',
+      delta: {
+        hp: nextVitals.hp - prev.hp,
+        full: nextVitals.full - prev.full,
+        moist: nextVitals.moist - prev.moist,
+        ps: nextVitals.ps - prev.ps,
+        san: nextVitals.san - prev.san,
+        ...(tempDelta !== 0 ? { temp: tempDelta } : {}),
+      },
+      reason: `use:${itemId}`,
+    });
+  }
+
   return {
     ok: true,
     nextState: {
       ...consumed.nextState,
-      player: { ...consumed.nextState.player, vitals: nextVitals },
+      player: { ...consumed.nextState.player, vitals: nextVitals, skills: nextSkills },
     },
-    events: [
-      ...consumed.events,
-      {
-        type: 'VITALS_CHANGED',
-        delta: {
-          hp: nextVitals.hp - prev.hp,
-          full: nextVitals.full - prev.full,
-          moist: nextVitals.moist - prev.moist,
-          ps: nextVitals.ps - prev.ps,
-          san: nextVitals.san - prev.san,
-          ...(tempDelta !== 0 ? { temp: tempDelta } : {}),
-        },
-        reason: `use:${itemId}`,
-      },
-    ],
+    events,
   };
 }
 

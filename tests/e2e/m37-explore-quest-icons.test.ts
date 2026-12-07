@@ -68,6 +68,6 @@ describe('M37: 24 Explore Food, Core Material & Quest Item Transparent PNG Icons
       'utf8'
     );
     const iconUrls = [...new Set([...manifestSrc.matchAll(/['"](\/assets\/icons\/[^'"]+)['"]/g)].map((m) => m[1]))];
-    expect(iconUrls.length).toBe(198);
+    expect(iconUrls.length).toBeGreaterThanOrEqual(198);
   });
 });

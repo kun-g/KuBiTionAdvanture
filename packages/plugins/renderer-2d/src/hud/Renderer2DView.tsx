@@ -562,9 +562,81 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         </div>
 
         <div className="kr2d-stage-wrap">
-          <div className={`kr2d-canvas-frame ${(marketOpen || activeFacilityId) ? 'subview-open' : ''}`}>
+          <div className={`kr2d-canvas-frame ${(marketOpen || activeFacilityId || vm.atAcademy) ? 'subview-open' : ''}`}>
             <div ref={canvasHostRef} style={{ width: '100%', height: '100%' }} />
-            {vm.scene.current === 'place' && !vm.battle && !vm.dungeon.active && (
+            {vm.atAcademy && !vm.battle && !vm.dungeon.active && (
+              <FacilityPanelShell
+                borderColor="#7C3AED"
+                inset={10}
+                zIndex={8}
+                backLabel={`← 回家 (${vm.scene.returnHomeHours}h)`}
+                onBack={() => dispatchWithFeedback({ type: 'RETURN_HOME' }, `返回营地 (${vm.scene.returnHomeHours}h)`)}
+                title={
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>🎓 学院 · 技能进修</strong>
+                    <span style={{ fontSize: 11.5, color: '#D6CFC2', background: '#141210', border: '1px solid #443E36', borderRadius: 999, padding: '2px 9px' }}>
+                      持有 {vm.skills[0]?.costItemName ?? '金币'}：<strong style={{ color: '#FDE68A' }}>{vm.skills[0]?.costHave ?? 0}</strong>
+                    </span>
+                  </div>
+                }
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {vm.skills.map((sk) => (
+                    <div
+                      key={sk.skillId}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: '#141210',
+                        border: `1px solid ${sk.canLearn ? '#574636' : '#2C2722'}`,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: '#F2EDE4' }}>{sk.name}</span>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: '#2DD4BF', background: '#132A27', border: '1px solid #1F4E48', borderRadius: 999, padding: '0 6px' }}>
+                            Lv.{sk.level}
+                          </span>
+                          {sk.isTalent && (
+                            <span style={{ fontSize: 10, fontWeight: 600, color: '#C4B5FD', background: '#231A33', border: '1px solid #4C1D95', borderRadius: 999, padding: '0 6px' }}>
+                              天赋
+                            </span>
+                          )}
+                          {sk.maxed && (
+                            <span style={{ fontSize: 10, fontWeight: 600, color: '#4ADE80' }}>已满级</span>
+                          )}
+                        </div>
+                        {sk.desc && (
+                          <div style={{ fontSize: 11.5, color: '#C4BCB0', marginTop: 2 }}>{sk.desc}</div>
+                        )}
+                        {!sk.maxed && (
+                          <div style={{ fontSize: 11, marginTop: 3 }}>
+                            <span style={{ color: sk.costHave >= sk.costCount ? '#4ADE80' : '#F87171', fontWeight: 600 }}>
+                              {sk.costItemName} 需{sk.costCount}/有{sk.costHave}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className={`kr2d-btn ${sk.canLearn ? 'primary' : ''}`}
+                        style={{ padding: '4px 12px', fontSize: 11.5, flexShrink: 0 }}
+                        disabled={!sk.canLearn}
+                        onClick={() => dispatchWithFeedback({ type: 'LEARN_SKILL', skillId: sk.skillId }, `${sk.level > 0 ? '升级' : '学习'} ${sk.name}`)}
+                      >
+                        {sk.maxed ? '已满级' : sk.level > 0 ? '升级' : '学习'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </FacilityPanelShell>
+            )}
+
+            {vm.scene.current === 'place' && !vm.atAcademy && !vm.battle && !vm.dungeon.active && (
               <div
                 style={{
                   position: 'absolute',

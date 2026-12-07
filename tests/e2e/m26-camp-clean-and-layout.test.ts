@@ -20,7 +20,7 @@ describe('M26: Full-Bleed RPG Bag Cells, Full-Height Sub-Views, Pure Tripod Cook
       path.join(process.cwd(), 'packages', 'plugins', 'renderer-2d', 'src', 'hud', 'Renderer2DView.tsx'),
       'utf8'
     );
-    expect(uiSrc).toContain("(marketOpen || activeFacilityId) ? 'subview-open' : ''");
+    expect(uiSrc).toContain("(marketOpen || activeFacilityId || vm.atAcademy) ? 'subview-open' : ''");
     expect(uiSrc).not.toContain('{q.name} {q.have}/{q.need}');
     expect(uiSrc).toContain('{q.name} 需{q.need}/有{q.have}');
     expect(uiSrc).toContain("vm.camp.some((b) => !b.owned && b.canBuild)");

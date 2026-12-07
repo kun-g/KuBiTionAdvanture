@@ -195,6 +195,7 @@ export interface SkillView {
   readonly maxed: boolean;
   readonly costItemName: string;
   readonly costCount: number;
+  readonly costHave: number;
   readonly canLearn: boolean;
 }
 
@@ -1284,6 +1285,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   );
   const skillCurrencyId = catalog.initialLoadout.skillCurrencyItemId ?? '';
   const skillCurrencyName = catalog.getItem(skillCurrencyId)?.name ?? skillCurrencyId;
+  const skillCurrencyHave = skillCurrencyId ? getTotalItemCount(state, skillCurrencyId) : 0;
   const skills: SkillView[] = (catalog.listSkillIds?.() ?? []).map((skillId) => {
     const def = catalog.getSkill!(skillId)!;
     const level = state.player.skills[skillId] ?? 0;
@@ -1298,7 +1300,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       maxed,
       costItemName: skillCurrencyName,
       costCount,
-      canLearn: !maxed && (!skillCurrencyId || getTotalItemCount(state, skillCurrencyId) >= costCount),
+      costHave: skillCurrencyHave,
+      canLearn: !maxed && (!skillCurrencyId || skillCurrencyHave >= costCount),
     };
   });
 
