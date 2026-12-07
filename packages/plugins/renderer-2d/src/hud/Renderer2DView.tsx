@@ -65,6 +65,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [trampFeedback, setTrampFeedback] = useState<string | null>(null);
   const [activeFacilityId, setActiveFacilityId] = useState<string | null>(null);
   const [highlightedBuildId, setHighlightedBuildId] = useState<string | null>(null);
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [selectedMerchant, setSelectedMerchant] = useState<string | null>(null);
+  const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
+  const [barterQty, setBarterQty] = useState<number>(1);
+  const [barterOffers, setBarterOffers] = useState<Record<string, number>>({});
   const [selectedStationRecipeId, setSelectedStationRecipeId] = useState<string | null>(null);
   const [batchCount, setBatchCount] = useState<number>(1);
   const [sleepHoursInput, setSleepHoursInput] = useState<number>(6);
@@ -338,6 +343,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         setHighlightedBuildId(buildingId);
         setActiveFacilityId('__build__');
         setOutboundMap(false);
+        setMarketOpen(false);
+        setSideTab('bag');
+      },
+      () => {
+        setMarketOpen(true);
+        setActiveFacilityId(null);
         setSideTab('bag');
       }
     );
@@ -482,6 +493,19 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           <div style={{ display: 'flex', gap: 6 }}>
             {vm.scene.current === 'home' && !vm.battle && !vm.dungeon.active && (
               <>
+                {vm.market.unlocked && (
+                  <button
+                    type="button"
+                    className={`kr2d-btn ${marketOpen ? 'primary' : ''}`}
+                    style={{ padding: '4px 11px', fontSize: 12 }}
+                    onClick={() => {
+                      setMarketOpen((v) => !v);
+                      setActiveFacilityId(null);
+                    }}
+                  >
+                    {marketOpen ? '关闭集市' : '集市'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`kr2d-btn ${activeFacilityId === '__build__' ? 'primary' : ''}`}
@@ -787,6 +811,218 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   ))}
               </div>
             )}
+
+            {marketOpen && vm.market.unlocked && !vm.battle && !vm.dungeon.active && (() => {
+              const merchants = [...new Set(vm.market.trades.map((t) => t.merchantName))];
+              const curMerchant = (selectedMerchant && merchants.includes(selectedMerchant)) ? selectedMerchant : (merchants[0] ?? null);
+              const merchantWares = vm.market.trades.filter((t) => t.merchantName === curMerchant);
+              const curWare = merchantWares.find((t) => t.tradeId === selectedTradeId) ?? merchantWares[0] ?? null;
+              const safeQty = Math.max(1, Math.min(curWare?.stock || 1, Math.floor(barterQty || 1)));
+              const wantTotal = curWare ? Math.round(curWare.giveItemValue * safeQty * 100) / 100 : 0;
+              const offerEntries = Object.entries(barterOffers)
+                .filter(([, n]) => n > 0)
+                .map(([itemId, n]) => {
+                  const bagIt = vm.bag.items.find((i) => i.itemId === itemId);
+                  const unitVal = bagIt?.tradeValue ?? 0;
+                  return { itemId, name: bagIt?.name ?? (vm.nameLookup[itemId] ?? itemId), count: n, maxHave: bagIt?.count ?? 0, unitVal };
+                });
+              const offerTotal = Math.round(offerEntries.reduce((sum, e) => sum + e.unitVal * e.count, 0) * 100) / 100;
+              const allHaveEnough = offerEntries.every((e) => e.count <= e.maxHave);
+              const canDeal = Boolean(curWare && curWare.stock >= safeQty && offerTotal >= wantTotal && wantTotal > 0 && allHaveEnough);
+              const merchantPortrait = artManifest.resolveNpcPortrait('merchant');
+
+              return (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 10,
+                    zIndex: 9,
+                    background: 'rgba(18, 16, 13, 0.96)',
+                    border: '1px solid #D97706',
+                    borderRadius: 10,
+                    padding: 14,
+                    overflowY: 'auto',
+                    color: '#F2EDE4',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    backdropFilter: 'blur(4px)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingBottom: 8, borderBottom: '1px solid #36312B' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      {merchantPortrait && (
+                        <img src={merchantPortrait} alt="集市商人" style={{ width: 42, height: 42, borderRadius: 8, objectFit: 'cover', border: '1px solid #D97706' }} />
+                      )}
+                      <div>
+                        <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>🏪 银溪集市 · 以物易物</strong>
+                        <div style={{ fontSize: 11, color: '#A69C8E' }}>
+                          抵价券按原价 30 满额抵扣 · 其余物资按 {Math.round(vm.market.tradeMul * 100)}% 折算价值
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="kr2d-btn"
+                      style={{ padding: '4px 10px', fontSize: 11.5 }}
+                      onClick={() => setMarketOpen(false)}
+                    >
+                      ← 返回大地图
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {merchants.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`kr2d-btn ${curMerchant === m ? 'primary' : ''}`}
+                        style={{ padding: '3px 10px', fontSize: 11.5 }}
+                        onClick={() => {
+                          setSelectedMerchant(m);
+                          setSelectedTradeId(null);
+                          setBarterQty(1);
+                        }}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, flex: 1, minHeight: 0 }}>
+                    <div style={{ background: '#141210', border: '1px solid #36312B', borderRadius: 8, padding: 10, overflowY: 'auto' }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#FDE68A', marginBottom: 6 }}>
+                        商人货架{curWare ? `（约 ${curWare.refreshRemainingHours}h 后补货）` : ''}
+                      </div>
+                      {merchantWares.map((w) => {
+                        const isSel = curWare?.tradeId === w.tradeId;
+                        const icon = artManifest.resolveItemIcon(w.giveItemId);
+                        return (
+                          <div
+                            key={w.tradeId}
+                            onClick={() => {
+                              setSelectedTradeId(w.tradeId);
+                              setBarterQty(1);
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                              padding: '6px 8px',
+                              marginBottom: 5,
+                              borderRadius: 6,
+                              background: isSel ? '#26201B' : '#1A1714',
+                              border: `1px solid ${isSel ? '#D95D24' : '#2C2722'}`,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                              {icon && <img src={icon} alt={w.giveItemName} style={{ width: 22, height: 22, objectFit: 'contain' }} />}
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: 12, fontWeight: 700 }}>{w.giveItemName}</div>
+                                <div style={{ fontSize: 10.5, color: '#A69C8E' }}>价值 {w.giveItemValue} · 余 {w.stock}/{w.maxStock}</div>
+                              </div>
+                            </div>
+                            {isSel && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }} onClick={(e) => e.stopPropagation()}>
+                                <button type="button" className="kr2d-btn" style={{ padding: '1px 6px', fontSize: 11 }} onClick={() => setBarterQty((q) => Math.max(1, q - 1))}>-</button>
+                                <span style={{ fontSize: 12, fontWeight: 700, minWidth: 20, textAlign: 'center' }}>{safeQty}</span>
+                                <button type="button" className="kr2d-btn" style={{ padding: '1px 6px', fontSize: 11 }} onClick={() => setBarterQty((q) => Math.min(Math.max(1, w.stock), q + 1))}>+</button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ background: '#141210', border: '1px solid #36312B', borderRadius: 8, padding: 10, overflowY: 'auto' }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#93C5FD', marginBottom: 6 }}>
+                        玩家出价槽（点击背包物资加入）
+                      </div>
+                      {offerEntries.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 8, paddingBottom: 8, borderBottom: '1px solid #2C2722' }}>
+                          {offerEntries.map((e) => (
+                            <div key={e.itemId} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 6, background: '#26201B', border: '1px solid #574636', fontSize: 11 }}>
+                              <span>{e.name} ×{e.count} ({Math.round(e.unitVal * e.count * 10) / 10})</span>
+                              <button
+                                type="button"
+                                className="kr2d-btn"
+                                style={{ padding: '0 4px', fontSize: 10 }}
+                                onClick={() =>
+                                  setBarterOffers((prev) => {
+                                    const next = { ...prev };
+                                    if ((next[e.itemId] ?? 0) <= 1) delete next[e.itemId];
+                                    else next[e.itemId] = next[e.itemId]! - 1;
+                                    return next;
+                                  })
+                                }
+                              >
+                                -
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {vm.bag.items.filter((it) => it.tradeValue > 0).map((it) => {
+                          const offered = barterOffers[it.itemId] ?? 0;
+                          return (
+                            <div key={it.itemId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 6px', borderRadius: 6, background: '#1A1714', border: '1px solid #2C2722', fontSize: 11.5 }}>
+                              <span>{it.name} ×{it.count} <span style={{ color: '#A69C8E' }}>(折价 {it.tradeValue})</span></span>
+                              <button
+                                type="button"
+                                className="kr2d-btn"
+                                style={{ padding: '1px 7px', fontSize: 10.5 }}
+                                disabled={offered >= it.count}
+                                onClick={() => setBarterOffers((prev) => ({ ...prev, [it.itemId]: Math.min(it.count, (prev[it.itemId] ?? 0) + 1) }))}
+                              >
+                                +1
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '8px 10px', borderRadius: 8, background: '#141210', border: '1px solid #574636', flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: 12.5 }}>
+                      我方出价总值：
+                      <strong style={{ color: offerTotal >= wantTotal && wantTotal > 0 ? '#4ADE80' : '#F87171', marginRight: 10 }}>{offerTotal}</strong>
+                      换取货品总值：
+                      <strong style={{ color: '#FDE68A' }}>{wantTotal}</strong>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="kr2d-btn"
+                        style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        onClick={() => setBarterOffers({})}
+                      >
+                        清空出价
+                      </button>
+                      <button
+                        type="button"
+                        className={`kr2d-btn ${canDeal ? 'primary' : ''}`}
+                        style={{ padding: '4px 14px', fontSize: 12 }}
+                        disabled={!canDeal}
+                        onClick={() => {
+                          if (!curWare) return;
+                          const res = ctx.dispatch({ type: 'EXECUTE_BARTER', tradeId: curWare.tradeId, count: safeQty, offerItems: barterOffers });
+                          if (res.ok) {
+                            setBarterOffers({});
+                            setBarterQty(1);
+                          }
+                        }}
+                      >
+                        成交
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {vm.scene.current === 'home' && !outboundMap && !vm.battle && !vm.dungeon.active && activeFacilityId === '__build__' && (() => {
               const buildList = vm.camp.filter((b) => !b.owned || b.buildingId === highlightedBuildId);
@@ -1537,9 +1773,6 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           {([
             ['bag', vm.bigBox.accessible ? '背包/箱' : '背包'],
             ['log', '日志'],
-            ...(vm.scene.current === 'place' && !vm.battle && (vm.trades.length > 0 || vm.atAcademy || vm.faction.options.some((f) => f.placeId === vm.scene.placeId))
-              ? ([['actions', '城镇/设施']] as const)
-              : ([] as const)),
           ] as const).map(([id, label]) => (
             <button key={id} type="button" className={`kr2d-tab ${sideTab === id ? 'active' : ''}`} onClick={() => setSideTab(id)}>
               {label}
@@ -2347,7 +2580,15 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       key={item.itemId}
                       type="button"
                       className={`kr2d-bag-cell ${selectedBagItem?.itemId === item.itemId ? 'selected' : ''}`}
-                      onClick={() => setSelectedBagItemId(item.itemId)}
+                      onClick={() => {
+                        setSelectedBagItemId(item.itemId);
+                        if (marketOpen && activeBoxId === 'bag' && item.tradeValue > 0) {
+                          setBarterOffers((prev) => ({
+                            ...prev,
+                            [item.itemId]: Math.min(item.count, (prev[item.itemId] ?? 0) + 1),
+                          }));
+                        }
+                      }}
                       onContextMenu={(e) => handleItemRightClick(e, item, activeBoxId)}
                       title={`${item.name} ×${item.count}（右键快捷${activeBoxId === 'bag' ? (item.canUse ? '使用' : item.equipped ? '卸下' : item.canEquip ? '装备' : '存入') : '取出'}）`}
                     >
@@ -2629,7 +2870,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     )}
                     {resolved && activeEventModal.giftItems && Object.keys(activeEventModal.giftItems).length > 0 && (
                       <p style={{ margin: '6px 0 0', color: '#FDE68A' }}>
-                        获得物资：{Object.entries(activeEventModal.giftItems).map(([k, v]) => `${k} ×${v}`).join(' · ')}（已放至背包/拾取区）
+                        获得物资：{Object.entries(activeEventModal.giftItems).map(([k, v]) => `${vm.nameLookup[k] ?? k} ×${v}`).join(' · ')}（已放至背包/拾取区）
                       </p>
                     )}
                   </div>

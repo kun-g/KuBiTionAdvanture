@@ -49,6 +49,7 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
       toiletBuildingId: 'toilet',
       toiletOutputItemId: 'shit',
       tradePlaceId: 'town',
+      tradeEventId: 'trade',
       tradeCurrencyItemId: 'gold',
       tradeCouponItemId: 'security',
       trampEventId: 'tramp',

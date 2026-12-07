@@ -8,7 +8,7 @@ import type {
   TrapSlotState,
   WorldState,
 } from '../state/world-state.js';
-import { addItemsToBox, computePassiveBonuses, consumeRequiredItems, getTotalItemCount } from './inventory.js';
+import { addItemsToBox, computePassiveBonuses, consumeRequiredItems, hasRequiredItems, getTotalItemCount } from './inventory.js';
 import { advanceTime, clampVital } from './time.js';
 
 function getFacilities(state: WorldState) {
@@ -800,4 +800,120 @@ export function normalizeWorldState(state: WorldState, catalog: DomainCatalogVie
   }
 
   return cur;
+}
+
+export function evaluateBarterOffer(
+  state: WorldState,
+  tradeId: string,
+  count: number,
+  offerItems: Readonly<Record<string, number>>,
+  catalog: DomainCatalogView
+): {
+  readonly wantValue: number;
+  readonly offerValue: number;
+  readonly canExecute: boolean;
+  readonly disabledReason?: string;
+} {
+  const tradeEvId = catalog.initialLoadout.tradeEventId;
+  const marketUnlocked = !tradeEvId || Boolean(state.events[tradeEvId]?.experienced);
+  if (!marketUnlocked) {
+    return { wantValue: 0, offerValue: 0, canExecute: false, disabledReason: '尚未解锁集市' };
+  }
+  const def = catalog.getTrade?.(tradeId);
+  if (!def) {
+    return { wantValue: 0, offerValue: 0, canExecute: false, disabledReason: '未知交易项' };
+  }
+  if (def.day && state.time.day < def.day) {
+    return { wantValue: 0, offerValue: 0, canExecute: false, disabledReason: `第 ${def.day} 日后开放` };
+  }
+  if (def.season && state.season !== def.season) {
+    return { wantValue: 0, offerValue: 0, canExecute: false, disabledReason: '当前季节未开放' };
+  }
+  const qty = Math.floor(count);
+  if (!Number.isFinite(qty) || qty < 1) {
+    return { wantValue: 0, offerValue: 0, canExecute: false, disabledReason: '购买数量需至少为 1' };
+  }
+  const tState = state.trades?.[tradeId] ?? { stock: def.max, refreshRemainingHours: def.time };
+  const giveDef = catalog.getItem(def.give);
+  const wantValue = Math.round((giveDef?.value ?? 10) * qty * 100) / 100;
+
+  const couponId = catalog.initialLoadout.tradeCouponItemId;
+  const tradeMul = catalog.balance.TRADE_MUL ?? 0.75;
+  let rawOffer = 0;
+  const cleanOffer: Record<string, number> = {};
+  for (const [itemId, amt] of Object.entries(offerItems)) {
+    const n = Math.floor(amt);
+    if (n <= 0) continue;
+    cleanOffer[itemId] = n;
+    const itemDef = catalog.getItem(itemId);
+    const baseVal = itemDef?.value ?? 0;
+    const unitVal = itemId === couponId ? (baseVal || 30) : baseVal * tradeMul;
+    rawOffer += unitVal * n;
+  }
+  const offerValue = Math.round(rawOffer * 100) / 100;
+
+  if (tState.stock < qty) {
+    return { wantValue, offerValue, canExecute: false, disabledReason: '商人库存不足' };
+  }
+  if (!hasRequiredItems(state, cleanOffer)) {
+    return { wantValue, offerValue, canExecute: false, disabledReason: '出价物品不足' };
+  }
+  if (offerValue < wantValue) {
+    return { wantValue, offerValue, canExecute: false, disabledReason: '出价总值不足' };
+  }
+  return { wantValue, offerValue, canExecute: true };
+}
+
+export function executeBarterTrade(
+  state: WorldState,
+  tradeId: string,
+  count: number,
+  offerItems: Readonly<Record<string, number>>,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const evalRes = evaluateBarterOffer(state, tradeId, count, offerItems, catalog);
+  if (!evalRes.canExecute) {
+    return { ok: false, errorCode: 'BARTER_REJECTED', nextState: state, events: [] };
+  }
+  const def = catalog.getTrade!(tradeId)!;
+  const qty = Math.floor(count);
+  const cleanOffer: Record<string, number> = {};
+  for (const [k, v] of Object.entries(offerItems)) {
+    const n = Math.floor(v);
+    if (n > 0) cleanOffer[k] = n;
+  }
+
+  const consumed = consumeRequiredItems(state, cleanOffer);
+  if (!consumed.ok) {
+    return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
+  }
+
+  const added = addItemsToBox(consumed.nextState, 'bag', { [def.give]: qty });
+  const tState = added.nextState.trades?.[tradeId] ?? { stock: def.max, refreshRemainingHours: def.time };
+  const nextTrades = {
+    ...(added.nextState.trades ?? {}),
+    [tradeId]: { ...tState, stock: Math.max(0, tState.stock - qty) },
+  };
+  const firstOfferId = Object.keys(cleanOffer)[0] ?? '';
+  const totalOfferCount = Object.values(cleanOffer).reduce((a, b) => a + b, 0);
+
+  return {
+    ok: true,
+    nextState: {
+      ...added.nextState,
+      trades: nextTrades,
+    },
+    events: [
+      ...consumed.events,
+      ...added.events,
+      {
+        type: 'TRADE_EXECUTED',
+        tradeId,
+        giveItemId: def.give,
+        giveCount: qty,
+        payItemId: firstOfferId,
+        payCount: totalOfferCount,
+      },
+    ],
+  };
 }
