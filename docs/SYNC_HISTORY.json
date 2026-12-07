@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.21",
+      "release": "kubition-m28-viewport-ground-plots-cooker.zip",
+      "syncedAt": "2026-12-07T11:41:54.425Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/26",
+      "notes": "M25: 100% Make Table Icons (60/60, 78 Total) & Bonfire-Merged Camp Cooker；M26: Full-Bleed RPG Bag Cells, Full-Height Sub-Views, Pure Tripod Cooker & Clean Camp Canvas；M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Subtle Plots & Tripod Cooker Cache-Bust"
+    },
+    {
       "version": "v0.1.20",
       "release": "kubition-m27-trap-farm-alco-parity.zip",
       "syncedAt": "2026-12-07T11:32:54.950Z",

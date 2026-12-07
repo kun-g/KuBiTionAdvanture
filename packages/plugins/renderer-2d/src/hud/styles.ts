@@ -40,8 +40,8 @@ export function ensureRenderer2DStyles(): void {
     .kr2d-tab { background: transparent; border: none; border-bottom: 2px solid transparent; color: #A69C8E; font-size: 13px; font-weight: 600; padding: 10px 12px; cursor: pointer; white-space: nowrap; }
     .kr2d-tab.active { color: #D95D24; border-bottom-color: #D95D24; }
     .kr2d-tab:disabled { opacity: 0.38; cursor: not-allowed; }
-    .kr2d-stage-wrap { position: relative; flex: 1; min-height: 0; display: flex; align-items: flex-start; justify-content: center; padding: 14px 16px; overflow: hidden; }
-    .kr2d-canvas-frame { width: 100%; max-width: 760px; max-height: 100%; aspect-ratio: 16 / 10; border-radius: 10px; border: 1px solid #36312B; overflow: hidden; background: #11100E; position: relative; }
+    .kr2d-stage-wrap { position: relative; flex: 1; min-height: 0; display: flex; align-items: stretch; justify-content: stretch; padding: 10px 12px; overflow: hidden; }
+    .kr2d-canvas-frame { flex: 1; min-height: 0; width: 100%; height: 100%; border-radius: 10px; border: 1px solid #36312B; overflow: hidden; background: #11100E; position: relative; }
     .kr2d-canvas-frame.subview-open { height: 100%; aspect-ratio: auto; max-width: none; }
     .kr2d-anim { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(16,15,13,0.92); border: 1px solid #D95D24; border-radius: 999px; padding: 6px 14px; display: flex; align-items: center; gap: 10px; font-size: 12px; }
     .kr2d-side { display: flex; flex-direction: column; background: #1E1C19; min-height: 0; max-height: 100%; overflow: hidden; }
