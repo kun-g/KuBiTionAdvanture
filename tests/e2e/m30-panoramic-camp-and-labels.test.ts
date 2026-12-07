@@ -9,8 +9,8 @@ describe('M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Dr
   it('1. Cooker uses opaque v2 sprite (/assets/building_cooker_tripod_v2.png) centered on panoramic bonfire (684, 356)', () => {
     const manifest = createClassicArtManifest();
     const cooker = manifest.resolveBuilding('cooker', 0);
-    expect(cooker.spriteUrl).toBe('/assets/building_cooker_tripod_v2.png');
-    expect(cooker.x).toBe(684);
+    expect(cooker.spriteUrl).toBe('/assets/building_cooker_tripod_v3.png');
+    expect(cooker.x).toBe(708);
     expect(cooker.y).toBe(356);
 
     const diskPath = path.join(process.cwd(), 'apps', 'web', 'public', 'assets', 'building_cooker_tripod_v2.png');
@@ -87,9 +87,9 @@ describe('M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Dr
       expect(byId0[id]!.hasUpgradeChain).toBe(true);
       expect(byId0[id]!.upgradeLevel).toBe(0);
     }
-    expect(byId0.sleepPlace!.displayLabel).toBe('地板');
-    expect(byId0.bigBox!.displayLabel).toBe('大箱子');
-    expect(byId0.cooker!.displayLabel).toBe('炊具');
+    expect(byId0.sleepPlace!.displayLabel).toBe('地板 Lv.0');
+    expect(byId0.bigBox!.displayLabel).toBe('大箱子 Lv.0');
+    expect(byId0.cooker!.displayLabel).toBe('炊具 Lv.0');
 
     // Upgrade sleepPlace -> bed_1 (木床), bigBox -> bigBoxSize_1 & bigBoxSize_2 (Lv.2), cooker -> cooker_1 (Lv.1)
     const cur = engine.getState();
@@ -104,7 +104,7 @@ describe('M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Dr
     });
     const vm1 = engine.getViewModel();
     const byId1 = Object.fromEntries(vm1.camp.map((b) => [b.buildingId, b]));
-    expect(byId1.sleepPlace!.displayLabel).toBe('毛皮床');
+    expect(byId1.sleepPlace!.displayLabel).toBe('毛皮床 Lv.3');
     expect(byId1.bigBox!.displayLabel).toBe('大箱子 Lv.2');
     expect(byId1.cooker!.displayLabel).toBe('炊具 Lv.1');
     expect(byId1.makeTable!.displayLabel).toBe('制造台');

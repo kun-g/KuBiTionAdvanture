@@ -16,8 +16,8 @@ const REF_W = 760;
 const REF_H = 475;
 const CAMP_PANORAMA_MUL = 1.8;
 const CAMP_REF_W = Math.round(REF_W * CAMP_PANORAMA_MUL); // 1368
-const CAMP_FIRE_REF_X = CAMP_REF_W / 2; // 684
-const CAMP_FIRE_REF_Y = 384;
+const CAMP_FIRE_REF_X = 708; // 51.8% of native 21:9 camp_backdrop_wide.jpg
+const CAMP_FIRE_REF_Y = 374;
 
 interface EmberParticle {
   gfx: Graphics;
@@ -72,7 +72,9 @@ export function createPixiStage(
   const textureCache = persistentTextureCache;
 
   function getCampWorldW(): number {
-    return Math.round(viewW * CAMP_PANORAMA_MUL);
+    const campTex = manifest.scenes.campBackdrop ? textureCache.get(manifest.scenes.campBackdrop) : undefined;
+    const nativeW = campTex && campTex.height > 0 ? Math.round(viewH * (campTex.width / campTex.height)) : Math.round(viewW * CAMP_PANORAMA_MUL);
+    return Math.max(Math.round(viewW * CAMP_PANORAMA_MUL), nativeW);
   }
 
   function getCampMaxScrollX(): number {
@@ -270,48 +272,21 @@ export function createPixiStage(
     bg.rect(0, horizonY, worldW, viewH - horizonY).fill(winter ? 0x9aa8b8 : 0x26221b);
     rootLayer.addChild(bg);
 
-    // Seamless wide panoramic camp backdrop (aspect-preserved center + mirrored outer forest wings, zero stretch, zero black bars)
+    // Native 21:9 panoramic camp backdrop (single continuous sprite, cover-fitted with zero seams & zero black bars)
     const campTex = manifest.scenes.campBackdrop ? textureCache.get(manifest.scenes.campBackdrop) : undefined;
     if (campTex) {
-      const tw = Math.max(1, campTex.width || REF_W);
+      const tw = Math.max(1, campTex.width || CAMP_REF_W);
       const th = Math.max(1, campTex.height || REF_H);
-      const scale = Math.max(viewH / th, (worldW / 2.2) / tw);
-      const panelW = tw * scale;
-      const panelH = th * scale;
-      const drawY = (viewH - panelH) / 2;
-      const centerX = (worldW - panelW) / 2;
-      const alpha = night ? 0.78 : 0.96;
-
-      // Center panel with the single central stone firepit
-      const centerSp = new pixi.Sprite(campTex);
-      centerSp.x = centerX;
-      centerSp.y = drawY;
-      centerSp.width = panelW;
-      centerSp.height = panelH;
-      centerSp.alpha = alpha;
-      rootLayer.addChild(centerSp);
-
-      // Left mirrored forest/lawn wing
-      if (centerX > 0) {
-        const leftSp = new pixi.Sprite(campTex);
-        leftSp.anchor.set(1, 0);
-        leftSp.scale.set(-scale, scale);
-        leftSp.x = centerX - panelW;
-        leftSp.y = drawY;
-        leftSp.alpha = alpha;
-        rootLayer.addChild(leftSp);
-      }
-
-      // Right mirrored forest/lawn wing
-      if (centerX + panelW < worldW) {
-        const rightSp = new pixi.Sprite(campTex);
-        rightSp.anchor.set(1, 0);
-        rightSp.scale.set(-scale, scale);
-        rightSp.x = centerX + panelW;
-        rightSp.y = drawY;
-        rightSp.alpha = alpha;
-        rootLayer.addChild(rightSp);
-      }
+      const scale = Math.max(worldW / tw, viewH / th);
+      const drawW = tw * scale;
+      const drawH = th * scale;
+      const bgSp = new pixi.Sprite(campTex);
+      bgSp.x = (worldW - drawW) / 2;
+      bgSp.y = (viewH - drawH) / 2;
+      bgSp.width = drawW;
+      bgSp.height = drawH;
+      bgSp.alpha = night ? 0.80 : 0.98;
+      rootLayer.addChild(bgSp);
 
       if (night) {
         const tint = new pixi.Graphics();
@@ -323,15 +298,21 @@ export function createPixiStage(
     const vpScale = Math.max(0.82, Math.min(1.26, viewH / REF_H));
     const fire = projectPanoramicPoint(CAMP_FIRE_REF_X, CAMP_FIRE_REF_Y, worldW);
 
-    // Soft breathing warm firelight glow
+    // Soft grounded firelight glow strictly beneath the cooker tripod & cauldron (never smudging over pot front)
     const glow = new pixi.Container();
     glow.label = 'campfire_glow';
     const outerGlow = new pixi.Graphics();
-    outerGlow.ellipse(fire.x, fire.y, 118 * vpScale, 56 * vpScale).fill({ color: 0xea580c, alpha: night ? 0.26 : 0.16 });
-    outerGlow.ellipse(fire.x, fire.y - 4 * vpScale, 68 * vpScale, 34 * vpScale).fill({ color: 0xf97316, alpha: night ? 0.28 : 0.18 });
-    outerGlow.ellipse(fire.x, fire.y - 6 * vpScale, 30 * vpScale, 16 * vpScale).fill({ color: 0xfde047, alpha: night ? 0.30 : 0.20 });
+    outerGlow.ellipse(fire.x, fire.y + 8 * vpScale, 98 * vpScale, 38 * vpScale).fill({ color: 0xea580c, alpha: night ? 0.18 : 0.10 });
+    outerGlow.ellipse(fire.x, fire.y + 5 * vpScale, 54 * vpScale, 22 * vpScale).fill({ color: 0xf97316, alpha: night ? 0.20 : 0.12 });
+    outerGlow.ellipse(fire.x, fire.y + 2 * vpScale, 24 * vpScale, 10 * vpScale).fill({ color: 0xfde047, alpha: night ? 0.22 : 0.13 });
     glow.addChild(outerGlow);
     rootLayer.addChild(glow);
+
+    // Mount embers layer inside rootLayer BEFORE building sprites so sparks rise behind the cauldron
+    if (emberLayer) {
+      emberLayer.x = 0;
+      rootLayer.addChild(emberLayer);
+    }
 
     // Render owned buildings + unlocked unbuilt ground foundation markers, Y-sorted by perspective depth
     const visibleBuildings = vm.camp
@@ -505,7 +486,6 @@ export function createPixiStage(
     });
 
     rootLayer.x = -Math.round(campScrollX);
-    if (emberLayer) emberLayer.x = -Math.round(campScrollX);
   }
 
   function drawMap(vm: GameViewModel): void {
@@ -1011,6 +991,9 @@ export function createPixiStage(
 
   function redraw(): void {
     if (!mounted || !rootLayer || !currentVm) return;
+    if (emberLayer && emberLayer.parent === rootLayer) {
+      rootLayer.removeChild(emberLayer);
+    }
     clearContainer(rootLayer);
     const activeTab: VisualTab = currentVm.battle ? 'battle' : currentVm.dungeon.active ? 'dungeon' : currentTab;
     if (activeTab === 'battle') drawBattle(currentVm);
@@ -1061,7 +1044,7 @@ export function createPixiStage(
         nightOverlayLayer = new pixi.Container();
         campNavLayer = new pixi.Container();
         fxLayer = new pixi.Container();
-        nextApp.stage.addChild(rootLayer, emberLayer, particleLayer, nightOverlayLayer, campNavLayer, fxLayer);
+        nextApp.stage.addChild(rootLayer, particleLayer, nightOverlayLayer, campNavLayer, fxLayer);
 
         // Bind drag-to-pan and touchpad/wheel horizontal scrolling for panoramic camp
         const onPointerDown = (e: PointerEvent) => {
@@ -1146,7 +1129,6 @@ export function createPixiStage(
             const baseX = -Math.round(campScrollX);
             const shakeOffset = shakeFrames > 0 ? (shakeFrames % 2 === 0 ? 5 : -5) : 0;
             rootLayer.x = baseX + shakeOffset;
-            if (emberLayer) emberLayer.x = baseX;
             if (leftArrowBtn) leftArrowBtn.visible = campScrollX > 4;
             if (rightArrowBtn) rightArrowBtn.visible = campScrollX < maxS - 4;
           } else if (shakeFrames > 0 && rootLayer) {

@@ -101,14 +101,8 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
     getItem: (k) => {
       const item = valid.items[k];
       if (!item) return undefined;
-      if (k === 'water' || k === 'iceWater') {
-        return { ...item, canUse: true, effect: { moist: 35, ...(item.effect ?? {}) } };
-      }
       if (k === 'fastShoe') {
         return { ...item, travelTimeMul: 0.5 };
-      }
-      if (k === 'bread') {
-        return { ...item, canUse: true, effect: { full: 25, ...(item.effect ?? {}) } };
       }
       return item;
     },

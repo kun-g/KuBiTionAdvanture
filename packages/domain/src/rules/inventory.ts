@@ -347,7 +347,7 @@ export function useConsumableItem(
 
   const max = catalog.balance.MAX_STATE;
   const eff = def.effect ?? {};
-  const fullGain = eff.full ?? (def.type === 'cooked' || def.type === 'food' ? 25 : 0);
+  const fullGain = eff.full ?? 0;
   const moistGain = eff.moist ?? 0;
   const hpGain = eff.hp ?? 0;
   const psGain = eff.ps ?? 0;

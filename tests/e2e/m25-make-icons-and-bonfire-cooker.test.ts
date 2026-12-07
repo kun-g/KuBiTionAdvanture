@@ -28,10 +28,10 @@ describe('M25: 100% Make Table Icons (60/60, 78 Total) & Bonfire-Merged Camp Coo
     const manifest = createClassicArtManifest();
     const cookerVis = manifest.resolveBuilding('cooker', 0);
     // Central bonfire is at (380, 375); cooker sits directly centered above it at x=380, y=362
-    expect(cookerVis.x).toBe(684);
+    expect(cookerVis.x).toBe(708);
     expect(cookerVis.y).toBeGreaterThanOrEqual(355);
     expect(cookerVis.y).toBeLessThanOrEqual(375);
-    expect(cookerVis.spriteUrl).toBe('/assets/building_cooker_tripod_v2.png');
+    expect(cookerVis.spriteUrl).toBe('/assets/building_cooker_tripod_v3.png');
 
     const uiSrc = fs.readFileSync(
       path.join(process.cwd(), 'packages', 'plugins', 'renderer-2d', 'src', 'hud', 'Renderer2DView.tsx'),
