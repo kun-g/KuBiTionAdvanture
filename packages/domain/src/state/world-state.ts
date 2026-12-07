@@ -246,6 +246,7 @@ export type DomainEvent =
   | { readonly type: 'GROUND_LOOT_TAKEN'; readonly itemId: string; readonly count: number }
   | { readonly type: 'GROUND_LOOT_CLEARED'; readonly discarded: Readonly<Record<string, number>> }
   | { readonly type: 'ITEMS_TRANSFERRED'; readonly fromBox: string; readonly toBox: string; readonly itemId: string; readonly count: number }
+  | { readonly type: 'BATCH_TRANSFERRED_TO_BOX'; readonly movedCount: number; readonly mergedCount: number; readonly skippedFullCount: number }
   | { readonly type: 'DURABILITY_CHANGED'; readonly itemId: string; readonly remaining: number }
   | { readonly type: 'ITEM_BROKEN'; readonly itemId: string; readonly name: string; readonly slot?: EquipSlot; readonly replacedWithSpare: boolean }
   | { readonly type: 'BUILDING_CHANGED'; readonly buildingId: string; readonly newLevel: number }

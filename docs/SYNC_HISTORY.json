@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.24",
+      "release": "kubition-m31-batch-store-and-magic-alchemy-icons.zip",
+      "syncedAt": "2026-12-07T12:16:45.487Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/29",
+      "notes": "M29: Bed 1–4 Tier Visual Evolution & 100% Cooker Icons (49/49, 126 Total)；M31: Full-Box Batch Merge Fix & 48 Magic/Alchemy Icons (174 Total, 4/4 Workshops 100%)"
+    },
+    {
       "version": "v0.1.23",
       "release": "kubition-m30-panoramic-camp-and-labels.zip",
       "syncedAt": "2026-12-07T12:04:25.259Z",

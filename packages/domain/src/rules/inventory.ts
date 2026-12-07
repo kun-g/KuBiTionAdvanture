@@ -213,22 +213,48 @@ export function transferMaterialsToBigBox(
     return { ok: false, errorCode: 'BIG_BOX_NOT_BUILT', nextState: state, events: [] };
   }
   const bag = state.containers.bag;
-  if (!bag) return { ok: false, errorCode: 'UNKNOWN_CONTAINER', nextState: state, events: [] };
+  const bigBox = state.containers.bigBox;
+  if (!bag || !bigBox) return { ok: false, errorCode: 'UNKNOWN_CONTAINER', nextState: state, events: [] };
 
+  const equippedIds = new Set(Object.values(state.player.equip).filter((id): id is string => Boolean(id)));
   let cur = state;
   const events: DomainEvent[] = [];
+  let movedCount = 0;
+  let mergedCount = 0;
+  let skippedFullCount = 0;
+
+  // Pass 1: Prioritize merging ALL unequipped bag items that already exist in bigBox (works even when bigBox is full)
   for (const [itemId, count] of Object.entries(bag.items)) {
-    if (count <= 0) continue;
+    if (count <= 0 || equippedIds.has(itemId)) continue;
+    const alreadyInBox = (cur.containers.bigBox?.items[itemId] ?? 0) > 0;
+    if (!alreadyInBox) continue;
+    const res = transferItem(cur, 'bag', 'bigBox', itemId, 'all', catalog);
+    if (!res.ok) continue;
+    cur = res.nextState;
+    events.push(...res.events);
+    movedCount += 1;
+    mergedCount += 1;
+  }
+
+  // Pass 2: Store remaining material ('met') items if bigBox has empty slots; skip on full without breaking
+  const remainingBag = cur.containers.bag?.items ?? {};
+  for (const [itemId, count] of Object.entries(remainingBag)) {
+    if (count <= 0 || equippedIds.has(itemId)) continue;
     const def = catalog.getItem(itemId);
     if (def?.type !== 'met') continue;
     const res = transferItem(cur, 'bag', 'bigBox', itemId, 'all', catalog);
     if (!res.ok) {
-      if (res.errorCode === 'TARGET_CONTAINER_FULL') break;
+      if (res.errorCode === 'TARGET_CONTAINER_FULL') {
+        skippedFullCount += 1;
+      }
       continue;
     }
     cur = res.nextState;
     events.push(...res.events);
+    movedCount += 1;
   }
+
+  events.push({ type: 'BATCH_TRANSFERRED_TO_BOX', movedCount, mergedCount, skippedFullCount });
   return { ok: true, nextState: cur, events };
 }
 
