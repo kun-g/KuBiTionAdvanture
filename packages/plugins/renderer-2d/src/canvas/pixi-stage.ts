@@ -1,3 +1,4 @@
+import { t } from '@kubition/application';
 import type { Application, Container, Graphics, TextStyle } from 'pixi.js';
 import type { DomainEvent, GameCommand, GameViewModel } from '@kubition/application';
 import type { AssetManifestPort } from '../assets/manifest.js';
@@ -739,7 +740,7 @@ export function createPixiStage(
 
     const warnText = new pixi.Text({
       resolution: dpr,
-      text: '🌙 野外夜幕降临 · 理智流失中',
+      text: t('ui.nightWarning'),
       style: new pixi.TextStyle({
         fontFamily: 'Inter, system-ui, sans-serif',
         fontSize: 11.5,

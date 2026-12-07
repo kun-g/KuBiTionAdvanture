@@ -1,4 +1,4 @@
-import type { DomainEvent, Season } from '@kubition/application';
+import { t, translateErrorCode, type DomainEvent, type Season } from '@kubition/application';
 
 export interface LogEntry {
   readonly text: string;
@@ -85,9 +85,9 @@ export function formatEventLog(
     case 'SEASON_CHANGED':
       return { text: `季节更替：${SEASON_LABELS[ev.from]} → ${SEASON_LABELS[ev.to]}`, tone: 'system' };
     case 'ITEM_GAINED':
-      return { text: `获得物资：${resolveName(ev.itemId, nameLookup)} ×${ev.count}`, tone: 'gain' };
+      return { text: t('log.itemGained', { name: resolveName(ev.itemId, nameLookup), count: ev.count }), tone: 'gain' };
     case 'ITEM_CONSUMED':
-      return { text: `消耗物资：${resolveName(ev.itemId, nameLookup)} ×${ev.count}`, tone: 'info' };
+      return { text: t('log.itemConsumed', { name: resolveName(ev.itemId, nameLookup), count: ev.count }), tone: 'info' };
     case 'ITEMS_TRANSFERRED':
       return {
         text: `转移物资：${resolveName(ev.itemId, nameLookup)} ×${ev.count}（${ev.fromBox === 'bag' ? '背包 → 大箱子' : '大箱子 → 背包'}）`,
@@ -173,7 +173,7 @@ export function formatEventLog(
     case 'REINCARNATED':
       return { text: `✨ 开启第 ${ev.generation} 周目转生之旅`, tone: 'system' };
     case 'ACTION_REJECTED':
-      return { text: `无法执行该操作（${REJECT_REASON_LABELS[ev.reasonCode] ?? ev.reasonCode}）`, tone: 'warn' };
+      return { text: t('log.actionRejected', { reason: translateErrorCode(ev.reasonCode) }), tone: 'warn' };
     case 'GROUND_LOOT_ADDED': {
       const summary = Object.entries(ev.items)
         .filter(([, c]) => c > 0)

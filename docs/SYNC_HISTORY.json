@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.15",
+      "release": "kubition-m22-i18n-and-wilderness-guards.zip",
+      "syncedAt": "2026-12-07T10:14:01.920Z",
+      "prUrl": "",
+      "notes": "自动同步上线"
+    },
+    {
       "version": "v0.1.14",
       "release": "kubition-m21-market-barter-and-resource-gates.zip",
       "syncedAt": "2026-12-07T10:04:18.516Z",

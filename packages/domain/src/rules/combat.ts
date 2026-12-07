@@ -518,7 +518,7 @@ export function computeSingleWeaponDamage(
     return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '弹药不足' };
   }
   if (wType === 'magic' && weaponDef?.require?.san && state.player.vitals.san < weaponDef.require.san) {
-    return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '理智不足' };
+    return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '精神不足' };
   }
   const maxHp = catalog.balance.MAX_STATE;
   const generation = state.generation ?? 0;

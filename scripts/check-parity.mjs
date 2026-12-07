@@ -89,6 +89,15 @@ const renderer2dSrc = collectTsSource(path.join(ROOT, 'packages', 'plugins', 're
 if (renderer2dSrc.includes('收下并继续')) {
   errors.push(`renderer-2d must not contain hardcoded generic placeholder copy '收下并继续'`);
 }
+if (renderer2dSrc.includes('理智')) {
+  errors.push(`renderer-2d must use unified i18n term '精神' instead of conflicting term '理智'`);
+}
+if (renderer2dSrc.includes('饱食')) {
+  errors.push(`renderer-2d must use unified i18n term '满腹' instead of conflicting term '饱食'`);
+}
+if (/\?\?\s*ev\.reasonCode/.test(renderer2dSrc)) {
+  errors.push(`renderer-2d must not fall back to raw uppercase ev.reasonCode; use translateErrorCode()`);
+}
 
 if (errors.length > 0) {
   console.error('check-parity FAILED:\n' + errors.map((e) => `  - ${e}`).join('\n'));
