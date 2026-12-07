@@ -295,17 +295,17 @@ export function resolveCombatAction(
     }
   } else {
     // Standard weapon attack with range, ammo, magic cost, and academy skill multipliers
-    let weaponId = cur.player.equip.hand;
+    let weaponId = cur.player.equip.weapon;
     if (weaponIdOverride) {
       const overrideDef = catalog.getItem(weaponIdOverride);
       if (!overrideDef || overrideDef.type !== 'weapon') {
         return { ok: false, errorCode: 'INVALID_WEAPON', nextState: state, events: [] };
       }
-      if (getTotalItemCount(cur, weaponIdOverride) < 1 && cur.player.equip.hand !== weaponIdOverride) {
+      if (getTotalItemCount(cur, weaponIdOverride) < 1 && cur.player.equip.weapon !== weaponIdOverride) {
         return { ok: false, errorCode: 'WEAPON_NOT_OWNED', nextState: state, events: [] };
       }
       weaponId = weaponIdOverride;
-      if (cur.player.equip.hand !== weaponIdOverride) {
+      if (cur.player.equip.weapon !== weaponIdOverride) {
         const nextDurable = { ...cur.player.durable };
         if (overrideDef.durable && nextDurable[weaponIdOverride] === undefined) {
           nextDurable[weaponIdOverride] = overrideDef.durable;
@@ -314,7 +314,7 @@ export function resolveCombatAction(
           ...cur,
           player: {
             ...cur.player,
-            equip: { ...cur.player.equip, hand: weaponIdOverride },
+            equip: { ...cur.player.equip, weapon: weaponIdOverride },
             durable: nextDurable,
           },
         };
@@ -596,7 +596,7 @@ export function getCombatActionPreview(
     weaponIds && weaponIds.length > 0
       ? [...weaponIds]
       : [
-          state.player.quickWeapons?.[0] ?? state.player.equip.hand ?? null,
+          state.player.quickWeapons?.[0] ?? state.player.equip.weapon ?? null,
           state.player.quickWeapons?.[1] ?? null,
         ];
 

@@ -169,7 +169,7 @@ export function formatEventLog(
         tone: ev.outcome === 'victory' ? 'gain' : 'warn',
       };
     case 'SKILL_LEARNED':
-      return { text: `🎓 习得技能「${ev.name}」Lv.${ev.level}`, tone: 'gain' };
+      return { text: `🎓 技能提升：${ev.name} Lv.${ev.level}`, tone: 'gain' };
     case 'COMBAT_MOVED':
       return { text: `${ev.actor === 'player' ? '你向前拉近了距离' : '敌人逼近了'}（当前距离 ${ev.distance}）`, tone: 'info' };
     case 'COMBAT_STATUS_TICK':

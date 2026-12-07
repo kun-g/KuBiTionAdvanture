@@ -33,7 +33,7 @@ describe('M36: BigBox Put-All vs Store-Materials, Build List Upgrade Labels & Dy
       },
       player: {
         ...base.player,
-        equip: { ...base.player.equip, hand: 'knife' },
+        equip: { ...base.player.equip, weapon: 'knife' },
       },
       containers: {
         ...base.containers,
@@ -77,7 +77,7 @@ describe('M36: BigBox Put-All vs Store-Materials, Build List Upgrade Labels & Dy
     expect(after.containers.bag?.items.water).toBeUndefined();
     // Equipped weapon must remain in bag and equipped
     expect(after.containers.bag?.items.knife).toBe(1);
-    expect(after.player.equip.hand).toBe('knife');
+    expect(after.player.equip.weapon).toBe('knife');
   });
 
   it('2. Build list and canvas share data-driven displayLabel reflecting live upgrade levels (zero static b.level in Renderer2DView)', () => {

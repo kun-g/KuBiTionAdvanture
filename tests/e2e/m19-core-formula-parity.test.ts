@@ -145,7 +145,7 @@ describe('M19: 1:1 Core Survival & Combat Formula Calibration (legacy/src/main.j
       },
       player: {
         ...base.player,
-        equip: { head: null, body: 'forgetClaw', foot: null, hand: 'curseSword' },
+        equip: { weapon: null, neck: null, head: null, body: 'forgetClaw', foot: null, hand: 'curseSword' },
         vitals: { ...base.player.vitals, hp: 50, san: 100 },
       },
       battle: {
@@ -181,7 +181,7 @@ describe('M19: 1:1 Core Survival & Combat Formula Calibration (legacy/src/main.j
       ...battleState,
       player: {
         ...battleState.player,
-        equip: { head: null, body: 'ghostArm', foot: null, hand: 'vanity' },
+        equip: { weapon: null, neck: null, head: null, body: 'ghostArm', foot: null, hand: 'vanity' },
       },
     };
     const nmDef = catalog.getItem('vanity')!;

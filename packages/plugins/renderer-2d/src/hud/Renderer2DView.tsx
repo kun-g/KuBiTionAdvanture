@@ -62,6 +62,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [activeFacilityId, setActiveFacilityId] = useState<string | null>(null);
   const [highlightedBuildId, setHighlightedBuildId] = useState<string | null>(null);
   const [marketOpen, setMarketOpen] = useState(false);
+  const [characterOpen, setCharacterOpen] = useState(false);
   const [selectedMerchant, setSelectedMerchant] = useState<string | null>(null);
   const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
   const [barterQty, setBarterQty] = useState<number>(1);
@@ -487,7 +488,28 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     ? '🗺️ 出门选点（选择目的地出发）'
                     : '🏕️ 营地（家）'}
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            {!vm.battle && !vm.dungeon.active && (
+              <button
+                type="button"
+                className={`kr2d-btn ${characterOpen ? 'primary' : ''}`}
+                style={{ padding: '3px 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                onClick={() => {
+                  setCharacterOpen((v) => !v);
+                  setMarketOpen(false);
+                  setActiveFacilityId(null);
+                }}
+              >
+                {artManifest.resolvePlayerPortrait() && (
+                  <img
+                    src={artManifest.resolvePlayerPortrait()!}
+                    alt="角色"
+                    style={{ width: 16, height: 16, borderRadius: '50%', objectFit: 'cover', border: '1px solid #D97706' }}
+                  />
+                )}
+                <span>{characterOpen ? '关闭角色' : '角色'}</span>
+              </button>
+            )}
             {vm.scene.current === 'home' && !vm.battle && !vm.dungeon.active && (
               <>
                 {vm.market.unlocked && (
@@ -564,6 +586,162 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         <div className="kr2d-stage-wrap">
           <div className={`kr2d-canvas-frame ${(marketOpen || activeFacilityId || vm.atAcademy) ? 'subview-open' : ''}`}>
             <div ref={canvasHostRef} style={{ width: '100%', height: '100%' }} />
+            {characterOpen && !vm.battle && !vm.dungeon.active && (
+              <FacilityPanelShell
+                borderColor="#D97706"
+                inset={10}
+                zIndex={9}
+                backLabel="← 关闭角色"
+                onBack={() => setCharacterOpen(false)}
+                title={
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                    {artManifest.resolvePlayerPortrait() && (
+                      <img
+                        src={artManifest.resolvePlayerPortrait()!}
+                        alt="冒险者"
+                        style={{ width: 32, height: 32, borderRadius: 8, objectFit: 'cover', border: '1px solid #D97706' }}
+                      />
+                    )}
+                    <div>
+                      <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>🛡️ 角色属性 · 装备与技能</strong>
+                      <div style={{ fontSize: 11, color: '#A69C8E' }}>
+                        第 {vm.character.stats.generation + 1} 周目 · 存活第 {vm.clock.day} 日
+                      </div>
+                    </div>
+                  </div>
+                }
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#FDE68A', marginBottom: 6 }}>
+                      当前穿戴装备（6 独立槽位）
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 6 }}>
+                      {vm.character.slots.map((s) => {
+                        const icon = s.item ? artManifest.resolveItemIcon(s.item.itemId) : undefined;
+                        return (
+                          <div
+                            key={s.slot}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '7px 9px',
+                              borderRadius: 8,
+                              background: '#141210',
+                              border: `1px solid ${s.item ? '#574636' : '#2C2722'}`,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+                              <div style={{ width: 34, height: 34, borderRadius: 6, background: '#1C1917', border: '1px solid #36312B', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                {icon ? (
+                                  <img src={icon} alt={s.item?.name ?? s.slotLabel} style={{ width: 28, height: 28, objectFit: 'contain' }} />
+                                ) : (
+                                  <span style={{ fontSize: 10, color: '#78716C' }}>{s.slotLabel}</span>
+                                )}
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontSize: 12, fontWeight: 700, color: s.item ? '#F59E0B' : '#78716C' }}>
+                                  <span style={{ fontSize: 10.5, color: '#A69C8E', fontWeight: 500, marginRight: 5 }}>[{s.slotLabel}]</span>
+                                  {s.item ? s.item.name : '空槽'}
+                                </div>
+                                {s.item && s.item.maxDurable !== undefined && s.item.durable !== undefined && (
+                                  <div style={{ marginTop: 3, height: 3, borderRadius: 99, background: '#2A2520', overflow: 'hidden' }}>
+                                    <div style={{ width: `${Math.max(0, Math.min(100, (s.item.durable / Math.max(1, s.item.maxDurable)) * 100))}%`, height: '100%', background: '#38BDF8' }} />
+                                  </div>
+                                )}
+                                {s.item && s.item.statPills.length > 0 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 3 }}>
+                                    {s.item.statPills.slice(0, 3).map((p, pi) => (
+                                      <span key={`${s.slot}-p-${pi}`} style={{ fontSize: 9.5, color: p.tone === 'pos' ? '#4ADE80' : p.tone === 'neg' ? '#F87171' : '#FDE68A', background: '#1E1A16', border: '1px solid #3B352E', borderRadius: 999, padding: '0 5px' }}>
+                                        {p.label}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            {s.item && (
+                              <button
+                                type="button"
+                                className="kr2d-btn"
+                                style={{ padding: '3px 8px', fontSize: 11, flexShrink: 0 }}
+                                onClick={() => dispatchWithFeedback({ type: 'UNEQUIP_SLOT', slot: s.slot }, `卸下 ${s.item!.name}`)}
+                              >
+                                卸下
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#2DD4BF', marginBottom: 6 }}>
+                      实时汇总属性
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: 6 }}>
+                      {[
+                        ['总减伤', `${vm.character.stats.damageReductionPct}%`, '#4ADE80'],
+                        ['近战加成', `+${vm.character.stats.meleeBonusPct}%`, '#F59E0B'],
+                        ['远程加成', `+${vm.character.stats.shootBonusPct}%`, '#38BDF8'],
+                        ['魔法加成', `+${vm.character.stats.magicBonusPct}%`, '#C084FC'],
+                        ['射程加成', `+${vm.character.stats.rangeBonus}`, '#FDE68A'],
+                        ['保暖修正', `${vm.character.stats.tempBuff >= 0 ? '+' : ''}${vm.character.stats.tempBuff}`, '#FB923C'],
+                        ['移动加速', `+${vm.character.stats.travelSpeedBonusPct}%`, '#2DD4BF'],
+                        ['采集加速', `+${vm.character.stats.collectSpeedBonusPct}%`, '#4ADE80'],
+                        ['制造加速', `+${vm.character.stats.makeSpeedBonusPct}%`, '#FDE68A'],
+                        ['烹饪加速', `+${vm.character.stats.cookSpeedBonusPct}%`, '#FB923C'],
+                        ['逃跑加成', `+${vm.character.stats.runBonusPct}%`, '#93C5FD'],
+                        ['轮回次数', `${vm.character.stats.generation} 次`, '#C4B5FD'],
+                      ].map(([k, val, col]) => (
+                        <div key={k} style={{ padding: '6px 9px', borderRadius: 7, background: '#141210', border: '1px solid #2C2722', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5 }}>
+                          <span style={{ color: '#A69C8E' }}>{k}</span>
+                          <strong style={{ color: col }}>{val}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#C4B5FD', marginBottom: 6 }}>
+                      技能等级（{vm.skills.length} 项）
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 5 }}>
+                      {vm.skills.map((sk) => (
+                        <div key={`char-sk-${sk.skillId}`} style={{ padding: '6px 8px', borderRadius: 7, background: '#141210', border: `1px solid ${sk.level > 0 ? '#4C1D95' : '#2C2722'}` }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                            <strong style={{ color: sk.level > 0 ? '#F2EDE4' : '#A69C8E' }}>{sk.name}</strong>
+                            <span style={{ color: sk.level > 0 ? '#2DD4BF' : '#78716C', fontWeight: 700, fontSize: 11 }}>Lv.{sk.level}</span>
+                          </div>
+                          <div style={{ fontSize: 10.5, color: '#A69C8E', marginTop: 2 }}>{sk.desc}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#4ADE80', marginBottom: 6 }}>
+                      已生效生存科技（{vm.character.activeTechs.length} 项）
+                    </div>
+                    {vm.character.activeTechs.length === 0 ? (
+                      <div style={{ fontSize: 11.5, color: '#78716C' }}>尚未研发任何生存科技，可在营地科研台解锁。</div>
+                    ) : (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {vm.character.activeTechs.map((tk) => (
+                          <div key={tk.id} title={tk.desc} style={{ padding: '4px 9px', borderRadius: 6, background: '#141210', border: '1px solid #1F4E48', fontSize: 11.5, color: '#5EEAD4' }}>
+                            {tk.name}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </FacilityPanelShell>
+            )}
+
             {vm.atAcademy && !vm.battle && !vm.dungeon.active && (
               <FacilityPanelShell
                 borderColor="#7C3AED"

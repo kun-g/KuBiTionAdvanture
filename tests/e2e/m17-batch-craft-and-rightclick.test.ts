@@ -119,7 +119,7 @@ describe('M17: Right-Click Quick Item Actions & Full-Workshop Batch Crafting wit
     const axeItem = vm.bag.items.find((i) => i.itemId === 'axe')!;
     expect(breadItem.canUse).toBe(true);
     expect(axeItem.canEquip).toBe(true);
-    expect(axeItem.equipSlot).toBe('hand');
+    expect(axeItem.equipSlot).toBe('weapon');
 
     // Quick use consumable
     const useRes = engine.dispatch({ type: 'USE_ITEM', itemId: 'bread' });
@@ -131,7 +131,7 @@ describe('M17: Right-Click Quick Item Actions & Full-Workshop Batch Crafting wit
     expect(eqRes.ok).toBe(true);
     expect(engine.getViewModel().bag.items.find((i) => i.itemId === 'axe')?.equipped).toBe(true);
 
-    const uneqRes = engine.dispatch({ type: 'UNEQUIP_SLOT', slot: 'hand' });
+    const uneqRes = engine.dispatch({ type: 'UNEQUIP_SLOT', slot: 'weapon' });
     expect(uneqRes.ok).toBe(true);
     expect(engine.getViewModel().bag.items.find((i) => i.itemId === 'axe')?.equipped).toBe(false);
 
