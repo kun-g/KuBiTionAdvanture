@@ -412,7 +412,8 @@ export function executeTrade(
     return { ok: false, errorCode: 'TRADE_SEASON_LOCKED', nextState: state, events: [] };
   }
 
-  const tState = state.trades?.[tradeId] ?? { stock: def.max, refreshRemainingHours: def.time };
+  const maxStock = computeTradeMaxStock(def.max, state, catalog);
+  const tState = state.trades?.[tradeId] ?? { stock: maxStock, refreshRemainingHours: def.time };
   const qty = Math.max(1, Math.floor(count));
   if (tState.stock < qty) {
     return { ok: false, errorCode: 'TRADE_OUT_OF_STOCK', nextState: state, events: [] };
@@ -802,6 +803,50 @@ export function normalizeWorldState(state: WorldState, catalog: DomainCatalogVie
   return cur;
 }
 
+export function computeTradeMaxStock(
+  baseMax: number | undefined,
+  state: WorldState,
+  catalog: DomainCatalogView
+): number {
+  const passives = computePassiveBonuses(state, catalog);
+  const sellerBuff = catalog.getSkill?.('seller')?.buff ?? 1;
+  const sellerLevel = (state.player.skills.seller ?? 0) * sellerBuff;
+  return Math.round((baseMax || 100) * (0.5 * passives.beaconMaxCount + 1) * (1 + sellerLevel));
+}
+
+export function ensureActiveMarketQueue(
+  state: WorldState,
+  catalog: DomainCatalogView
+): readonly { readonly tradeId: string; readonly remainingHours: number }[] {
+  const tradeEvId = catalog.initialLoadout.tradeEventId;
+  const unlocked = !tradeEvId || Boolean(state.events[tradeEvId]?.experienced);
+  if (!unlocked) return [];
+  if (state.activeMarketMerchants !== undefined) {
+    return state.activeMarketMerchants;
+  }
+  const eligible = (catalog.listTradeIds?.() ?? []).filter((tid) => {
+    const def = catalog.getTrade?.(tid);
+    if (!def) return false;
+    if (def.day && state.time.day < def.day) return false;
+    if (def.season && state.season !== def.season) return false;
+    return true;
+  });
+  if (eligible.length === 0) return [];
+  // Deterministic initial 2-4 visiting merchants (3 by default if >= 3 eligible)
+  const targetCount = Math.min(eligible.length, 3);
+  const picked: Array<{ readonly tradeId: string; readonly remainingHours: number }> = [];
+  const usedNames = new Set<string>();
+  const startOffset = Math.abs((state.seed + state.time.day * 7) % eligible.length);
+  for (let i = 0; i < eligible.length && picked.length < targetCount; i++) {
+    const tid = eligible[(startOffset + i * 3) % eligible.length]!;
+    const def = catalog.getTrade?.(tid);
+    if (!def || usedNames.has(def.name)) continue;
+    usedNames.add(def.name);
+    picked.push({ tradeId: tid, remainingHours: def.time || 24 });
+  }
+  return picked;
+}
+
 export function evaluateBarterOffer(
   state: WorldState,
   tradeId: string,
@@ -889,11 +934,14 @@ export function executeBarterTrade(
   }
 
   const added = addItemsToBox(consumed.nextState, 'bag', { [def.give]: qty });
-  const tState = added.nextState.trades?.[tradeId] ?? { stock: def.max, refreshRemainingHours: def.time };
+  const maxStock = computeTradeMaxStock(def.max, state, catalog);
+  const tState = added.nextState.trades?.[tradeId] ?? { stock: maxStock, refreshRemainingHours: def.time };
   const nextTrades = {
     ...(added.nextState.trades ?? {}),
     [tradeId]: { ...tState, stock: Math.max(0, tState.stock - qty) },
   };
+  const currentQueue = ensureActiveMarketQueue(added.nextState, catalog);
+  const nextQueue = currentQueue.filter((m) => m.tradeId !== tradeId);
   const firstOfferId = Object.keys(cleanOffer)[0] ?? '';
   const totalOfferCount = Object.values(cleanOffer).reduce((a, b) => a + b, 0);
 
@@ -902,6 +950,7 @@ export function executeBarterTrade(
     nextState: {
       ...added.nextState,
       trades: nextTrades,
+      activeMarketMerchants: nextQueue,
     },
     events: [
       ...consumed.events,

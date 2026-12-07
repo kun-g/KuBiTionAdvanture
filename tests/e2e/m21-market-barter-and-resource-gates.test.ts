@@ -128,7 +128,7 @@ describe('M21: Resource Event Gates, Full-Stop Regen, Clean Right Sidebar, Marke
     expect(goodRes.ok).toBe(true);
     expect(engine.getState().containers.bag?.items.security).toBe(1);
     expect(engine.getState().containers.bag?.items[affordable.giveItemId]).toBeGreaterThanOrEqual(1);
-    expect(engine.getViewModel().market.trades.find((t) => t.tradeId === affordable.tradeId)?.stock).toBe(stockBefore - 1);
+    expect(engine.getState().trades?.[affordable.tradeId]?.stock).toBe(stockBefore - 1);
   });
 
   it('Scenario M21-4: NPC event modal gifts resolve Chinese names and World Map + UI wire golden 集市 barter sub-view', () => {

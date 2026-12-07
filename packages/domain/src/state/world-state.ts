@@ -157,6 +157,11 @@ export interface TradeState {
   readonly refreshRemainingHours: number;
 }
 
+export interface ActiveMarketMerchant {
+  readonly tradeId: string;
+  readonly remainingHours: number;
+}
+
 export interface ReincarnationRecord {
   readonly generation: number;
   readonly daysSurvived: number;
@@ -207,6 +212,7 @@ export interface WorldState {
     readonly wellWater: number;
   };
   readonly trades?: Readonly<Record<string, TradeState>>;
+  readonly activeMarketMerchants?: readonly ActiveMarketMerchant[];
   readonly townProgress?: {
     readonly trampFoodCount: number;
     readonly trampFoodValue?: number;
@@ -376,6 +382,7 @@ export interface PassiveBonuses {
   readonly wellBonus: number;
   readonly sleepBonusMul: number;
   readonly toiletHasShower: boolean;
+  readonly beaconMaxCount: number;
   readonly tradeMaxMul: number;
   readonly travelSpeedMul: number;
 }

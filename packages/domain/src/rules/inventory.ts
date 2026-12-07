@@ -109,6 +109,7 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
     wellBonus: wellBonus + wellLvl,
     sleepBonusMul: Math.round((1 + sleepLvl * 0.25) * 100) / 100,
     toiletHasShower: toiletLvl >= 1,
+    beaconMaxCount,
     tradeMaxMul: Math.round((1 + beaconMaxCount * 0.5) * 100) / 100,
     travelSpeedMul: Math.max(0.5, Math.round(Math.pow(0.92, mapBonusCount) * 1000) / 1000),
   };

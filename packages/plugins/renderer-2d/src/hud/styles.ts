@@ -73,22 +73,22 @@ export function ensureRenderer2DStyles(): void {
     }
     .kr2d-bag-cell.empty { cursor: default; opacity: 0.42; }
     .kr2d-bag-cell.selected { border-color: #D95D24; background: #26201B; box-shadow: inset 0 0 0 1px rgba(217, 93, 36, 0.35); }
-    .kr2d-bag-icon-wrap { position: relative; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex-shrink: 0; }
-    .kr2d-bag-icon { width: 42px; height: 42px; object-fit: contain; display: block; }
-    .kr2d-bag-name { font-size: 10.5px; font-weight: 600; line-height: 1.15; margin-top: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+    .kr2d-bag-icon-wrap { display: flex; align-items: center; justify-content: center; width: 46px; height: 46px; margin-top: -3px; flex-shrink: 0; }
+    .kr2d-bag-icon { width: 44px; height: 44px; object-fit: contain; display: block; }
+    .kr2d-bag-name { font-size: 10px; font-weight: 600; line-height: 1.15; margin-top: 1px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
     .kr2d-bag-dur-track { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(44, 40, 36, 0.9); overflow: hidden; }
     .kr2d-bag-dur-fill { height: 100%; background: #38BDF8; }
     .kr2d-bag-count {
       position: absolute;
-      right: -2px;
-      bottom: -2px;
+      right: 3px;
+      bottom: 5px;
       min-width: 16px;
-      height: 15px;
-      padding: 0 4px;
+      height: 14px;
+      padding: 0 3.5px;
       border-radius: 4px;
-      background: rgba(14, 12, 10, 0.9);
+      background: rgba(14, 12, 10, 0.92);
       border: 1px solid #4A433B;
-      color: #F2EDE4;
+      color: #FDE68A;
       font-size: 9.5px;
       font-weight: 700;
       line-height: 1;
@@ -97,6 +97,7 @@ export function ensureRenderer2DStyles(): void {
       justify-content: center;
       font-family: ui-monospace, Menlo, monospace;
       pointer-events: none;
+      z-index: 2;
     }
     .kr2d-bag-equipped { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 999px; background: #2DD4BF; box-shadow: 0 0 4px rgba(45, 212, 191, 0.7); }
     .kr2d-detail-card { background: #171513; border: 1px solid #36312B; border-radius: 8px; padding: 10px 12px; }

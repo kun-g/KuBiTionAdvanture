@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.16",
+      "release": "kubition-m23-icons-and-dynamic-market.zip",
+      "syncedAt": "2026-12-07T10:33:51.397Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/20",
+      "notes": "M13 Item Icons, Timed Progress & Camp Facility Sub-Views Acceptance；M21: Resource Event Gates, Full-Stop Regen, Clean Right Sidebar, Market Barter & Chinese Modal Gifts；M23: Bag Corner Badge Polish, 28 Item Icons & Dynamic Visiting Market Queue"
+    },
+    {
       "version": "v0.1.15",
       "release": "kubition-m22-i18n-and-wilderness-guards.zip",
       "syncedAt": "2026-12-07T10:14:01.920Z",
