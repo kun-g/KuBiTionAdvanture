@@ -19,6 +19,7 @@ import skillsJson from './data/skills.json' with { type: 'json' };
 import tradesJson from './data/trades.json' with { type: 'json' };
 import trapsJson from './data/traps.json' with { type: 'json' };
 import { validateClassicBundle, type ClassicBundle } from './schema.js';
+import { CLASSIC_STORY_EVENTS } from './story-events.js';
 
 export { validateClassicBundle, type ClassicBundle };
 
@@ -128,7 +129,19 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
     getMonster: (k) => valid.monsters[k],
     getPrefix: (k) => valid.prefixes[k],
     getDungeonFloor: (floor) => valid.dungeons[floor],
-    getEvent: (k) => valid.events[k],
+    getEvent: (k) => {
+      const base = valid.events[k];
+      if (!base) return undefined;
+      const ov = CLASSIC_STORY_EVENTS[k];
+      if (!ov) return base;
+      return {
+        ...base,
+        ...(ov.handlerType ? { handlerType: ov.handlerType } : {}),
+        ...(ov.place ? { place: ov.place } : {}),
+        ...(ov.giftItems ? { giftItems: ov.giftItems } : {}),
+        ...(ov.d_2 ? { d_2: ov.d_2 } : {}),
+      };
+    },
     listBuildingIds: () => Object.keys(valid.buildings),
     listPlaceIds: () => Object.keys(valid.places),
     listPrefixIds: () => Object.keys(valid.prefixes),

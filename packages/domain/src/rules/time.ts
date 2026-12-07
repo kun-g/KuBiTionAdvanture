@@ -18,18 +18,18 @@ export function describeTimeOfDay(hour: number): string {
 
 export function describeRegenSpeed(circle: number, season: Season): RegenSpeedInfo {
   if (season === 'winter' || circle <= 0) {
-    return { level: 'stopped', label: '停止', color: '#9CA3AF' };
+    return { level: 'stopped', label: '停止', color: '#64748B' };
   }
   if (circle <= 0.1) {
-    return { level: 'very_slow', label: '非常慢', color: '#EF4444' };
+    return { level: 'very_slow', label: '非常慢', color: '#38BDF8' };
   }
   if (circle <= 0.25) {
-    return { level: 'slow', label: '较慢', color: '#F97316' };
+    return { level: 'slow', label: '较慢', color: '#2DD4BF' };
   }
   if (circle <= 0.4) {
-    return { level: 'normal', label: '一般', color: '#EAB308' };
+    return { level: 'normal', label: '一般', color: '#C4D96E' };
   }
-  return { level: 'fast', label: '很快', color: '#4ADE80' };
+  return { level: 'fast', label: '很快', color: '#F5C451' };
 }
 
 export function computeTravelTime(state: WorldState, baseHours: number, catalog: DomainCatalogView): number {

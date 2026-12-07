@@ -443,24 +443,30 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: 12, fontWeight: 600, color: '#F2EDE4' }}>
                               {r.name} <span style={{ fontSize: 10.5, color: '#A69C8E' }}>{r.remaining}/{r.cap}</span>
+                              <span style={{ fontSize: 10.5, color: r.regen.color, marginLeft: 5 }}>
+                                {r.regen.label}
+                              </span>
                             </div>
-                            <div style={{ fontSize: 10.5, color: r.regen.color }}>
-                              再生：{r.regen.label} · {r.timeNeed}h
+                            <div style={{ fontSize: 10.5, color: '#D6CFC2', marginTop: 1 }}>
+                              产出：{r.yields.map((y) => `${y.name} ${y.count}`).join(' · ')}
+                            </div>
+                            <div style={{ fontSize: 10, color: '#A69C8E', marginTop: 1 }}>
+                              {r.timeNeed}h{r.toolRequirements.length > 0 ? ` · ${r.toolRequirements.map((t) => t.label).join(' · ')}` : ''}
                             </div>
                           </div>
                           <button
                             type="button"
                             className={`kr2d-btn ${r.canCollect ? 'primary' : ''}`}
-                            style={{ padding: '3px 8px', fontSize: 11 }}
+                            style={{ padding: '3px 9px', fontSize: 11, flexShrink: 0 }}
                             disabled={!r.canCollect}
                             onClick={() =>
                               dispatchWithFeedback(
                                 { type: 'COLLECT_RESOURCE', placeId: vm.scene.placeId!, resourceId: r.resourceId, times: 1 },
-                                `采集 ${r.name}`
+                                `${r.actionLabel} ${r.name}`
                               )
                             }
                           >
-                            采集
+                            {r.actionLabel}
                           </button>
                         </div>
                       ))}
@@ -492,8 +498,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           </button>
                         )}
                         {vm.events
-                          .filter((e) => !e.experienced)
-                          .slice(0, 4)
+                          .filter((e) => !e.experienced && !e.handlerType)
+                          .slice(0, 6)
                           .map((ev) => (
                             <button
                               key={ev.eventId}
@@ -592,7 +598,6 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             : ([
                 ['actions', '行动'],
                 ...(vm.scene.current === 'home' ? ([['studio', '工坊'], ['camp', '建造']] as const) : ([] as const)),
-                ['events', vm.events.length > 0 ? `奇遇(${vm.events.length})` : '奇遇'],
                 ['bag', vm.scene.current === 'home' && vm.bigBox.owned ? '背包/箱' : '背包'],
                 ['log', '日志'],
               ] as const)
@@ -1568,6 +1573,52 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           )}
         </div>
       </aside>
+
+      {dialogBanner && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 56,
+            background: 'rgba(8, 7, 6, 0.78)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: 'min(440px, 100%)',
+              background: '#1C1917',
+              border: '1px solid #D97706',
+              borderRadius: 12,
+              padding: 18,
+              color: '#F2EDE4',
+              boxShadow: '0 22px 54px rgba(0, 0, 0, 0.7)',
+            }}
+          >
+            <div style={{ fontSize: 15, fontWeight: 700, color: '#FDE68A', marginBottom: 10 }}>
+              💬 {dialogBanner.title}
+            </div>
+            <div style={{ fontSize: 13, lineHeight: 1.65, color: '#E7E0D4', marginBottom: 14 }}>
+              {dialogBanner.lines.map((line, idx) => (
+                <p key={idx} style={{ margin: '0 0 6px' }}>{line}</p>
+              ))}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="kr2d-btn primary"
+                style={{ padding: '6px 16px', fontSize: 12 }}
+                onClick={() => setDialogBanner(null)}
+              >
+                收下并继续
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {trampModalOpen && (
         <div
