@@ -1344,10 +1344,17 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     );
                   })()}
 
-                  {role === 'well' && (
+                  {role === 'well' && (() => {
+                    const wellSprite = facBld ? artManifest.resolveBuildingSprite(facBld.buildingId, facBld.upgradeLevel) : undefined;
+                    return (
                     <div>
-                      <div style={{ fontSize: 12.5, marginBottom: 8 }}>
-                        当前蓄水量：<strong style={{ color: '#38BDF8' }}>{vm.facilities.well.water} / {vm.facilities.well.cap}</strong>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                        {wellSprite && (
+                          <img src={wellSprite} alt={facBld?.displayLabel ?? '井'} style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 6, background: '#141210', border: '1px solid #36312B', padding: 2 }} />
+                        )}
+                        <div style={{ fontSize: 12.5 }}>
+                          当前蓄水量：<strong style={{ color: '#38BDF8' }}>{vm.facilities.well.water} / {vm.facilities.well.cap}</strong>
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -1359,11 +1366,18 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       </button>
                       {renderUpgradeBar()}
                     </div>
-                  )}
+                    );
+                  })()}
 
-                  {role === 'toilet' && (
+                  {role === 'toilet' && (() => {
+                    const toiletSprite = facBld ? artManifest.resolveBuildingSprite(facBld.buildingId, facBld.upgradeLevel) : undefined;
+                    return (
                     <div>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                        {toiletSprite && (
+                          <img src={toiletSprite} alt={facBld?.displayLabel ?? '卫生间'} style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 6, background: '#141210', border: '1px solid #36312B', padding: 2 }} />
+                        )}
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           className="kr2d-btn primary"
@@ -1380,17 +1394,26 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                         >
                           {t('ui.toiletShower')}{!vm.facilities.toilet.hasShower ? ' · 需升级大水缸' : vm.facilities.toilet.showerCooldown > 0 ? ` · 冷却 ${vm.facilities.toilet.showerCooldown}h` : ''}
                         </button>
+                        </div>
                       </div>
                       {renderUpgradeBar()}
                     </div>
-                  )}
+                    );
+                  })()}
 
-                  {role === 'storage' && (
+                  {role === 'storage' && (() => {
+                    const boxSprite = facBld ? artManifest.resolveBuildingSprite(facBld.buildingId, facBld.upgradeLevel) : undefined;
+                    return (
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 12, color: '#D6CFC2' }}>
-                          大箱子容量：{vm.bigBox.used}/{vm.bigBox.capacity} 格
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {boxSprite && (
+                            <img src={boxSprite} alt={facBld?.displayLabel ?? '大箱子'} style={{ width: 40, height: 40, objectFit: 'contain', borderRadius: 6, background: '#141210', border: '1px solid #36312B', padding: 2 }} />
+                          )}
+                          <span style={{ fontSize: 12, color: '#D6CFC2' }}>
+                            大箱子容量：{vm.bigBox.used}/{vm.bigBox.capacity} 格
+                          </span>
+                        </div>
                         <div style={{ display: 'flex', gap: 6 }}>
                           <button
                             type="button"
@@ -1438,7 +1461,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       </div>
                       {renderUpgradeBar()}
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {role === 'farm' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>

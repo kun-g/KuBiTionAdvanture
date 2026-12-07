@@ -28,13 +28,13 @@ export function createClassicArtManifest(): AssetManifestPort {
     buildings: {
       // Left zone: living & agriculture (x = 118..432)
       farm: { x: 118, y: 348, color: 0x65a30d, shape: 'box', spriteUrl: resolveAssetUrl('/assets/sprites/building_farm.png') },
-      well: { x: 236, y: 332, color: 0x38bdf8, shape: 'box', spriteUrl: resolveAssetUrl('/assets/sprites/building_well.png') },
-      toilet: { x: 342, y: 326, color: 0x78716c, shape: 'tent', spriteUrl: resolveAssetUrl('/assets/sprites/building_toilet.png') },
+      well: { x: 236, y: 332, color: 0x38bdf8, shape: 'box', spriteUrl: resolveAssetUrl('/assets/building_well_lv0.png'), tierSprites: { 0: resolveAssetUrl('/assets/building_well_lv0.png'), 1: resolveAssetUrl('/assets/building_well_lv1.png'), 2: resolveAssetUrl('/assets/building_well_lv2.png') } },
+      toilet: { x: 342, y: 326, color: 0x78716c, shape: 'tent', spriteUrl: resolveAssetUrl('/assets/building_toilet_lv0.png'), tierSprites: { 0: resolveAssetUrl('/assets/building_toilet_lv0.png'), 1: resolveAssetUrl('/assets/building_toilet_lv1.png') } },
       sleepPlace: { x: 432, y: 378, color: 0x8c5a3c, shape: 'tent', spriteUrl: resolveAssetUrl('/assets/sprites/building_sleepPlace.png'), tierSprites: { 0: resolveAssetUrl('/assets/sprites/building_sleepPlace.png'), 1: resolveAssetUrl('/assets/building_bed_lv1.png'), 2: resolveAssetUrl('/assets/building_bed_lv2.png'), 3: resolveAssetUrl('/assets/building_bed_lv3.png'), 4: resolveAssetUrl('/assets/building_bed_lv4.png') } },
       // Center zone: default first-screen core around central bonfire (684, 384)
       trap: { x: 548, y: 416, color: 0x64748b, shape: 'trap', spriteUrl: resolveAssetUrl('/assets/sprites/building_trap.png') },
       cooker: { x: 708, y: 356, color: 0xd97706, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/building_cooker_lv0.png'), tierSprites: { 0: resolveAssetUrl('/assets/building_cooker_lv0.png'), 1: resolveAssetUrl('/assets/building_cooker_lv1.png'), 2: resolveAssetUrl('/assets/building_cooker_lv1.png'), 3: resolveAssetUrl('/assets/building_cooker_lv3.png') } },
-      bigBox: { x: 816, y: 418, color: 0x7c2d12, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/sprites/building_bigBox.png') },
+      bigBox: { x: 816, y: 418, color: 0x7c2d12, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/building_box_tier1.png'), tierSprites: { 0: resolveAssetUrl('/assets/building_box_tier1.png'), 3: resolveAssetUrl('/assets/building_box_tier2.png'), 8: resolveAssetUrl('/assets/building_box_tier3.png'), 15: resolveAssetUrl('/assets/building_box_tier4.png') } },
       makeTable: { x: 896, y: 336, color: 0xa16207, shape: 'bench', spriteUrl: resolveAssetUrl('/assets/sprites/building_makeTable.png') },
       // Right zone: science, alchemy, magic & brewing (x = 1012..1262)
       scienceTable: { x: 1012, y: 332, color: 0x4f46e5, shape: 'bench', spriteUrl: resolveAssetUrl('/assets/sprites/building_scienceTable.png') },
