@@ -58,6 +58,8 @@ export interface ActionView {
 
 export interface StudioRecipeView {
   readonly id: string;
+  readonly recipeKey: string;
+  readonly recipeIndex?: number;
   readonly name: string;
   readonly desc: string;
   readonly yieldAmount: number;
@@ -169,6 +171,8 @@ export interface BagItemView {
   readonly durable?: number;
   readonly maxDurable?: number;
   readonly restoreTags: readonly ('nutrition' | 'hydration' | 'hp' | 'san')[];
+  readonly categoryLabel: string;
+  readonly statPills: ReadonlyArray<{ readonly label: string; readonly tone: 'pos' | 'neg' | 'neutral' }>;
   readonly tradeValue: number;
 }
 
@@ -496,6 +500,70 @@ function projectContainerItems(
         durable,
         maxDurable,
         restoreTags,
+        categoryLabel: (() => {
+          const tp = def?.type ?? 'met';
+          if (tp === 'cooked') return '食品';
+          if (tp === 'food') return '食材';
+          if (tp === 'weapon') return '武器';
+          if (tp === 'equip' || def?.equipType) return '装备';
+          if (tp === 'bullet') return '弹药';
+          if (tp === 'tool') return '工具';
+          if (tp === 'poizon' || tp === 'potion' || tp === 'medicine') return '药剂';
+          if (tp === 'quest') return '任务';
+          return '材料';
+        })(),
+        statPills: (() => {
+          const pills: Array<{ readonly label: string; readonly tone: 'pos' | 'neg' | 'neutral' }> = [];
+          const eff = def?.effect;
+          if (eff) {
+            const effMap: Array<[string, string]> = [
+              ['hp', t('vital.hp')],
+              ['full', t('vital.full')],
+              ['moist', t('vital.moist')],
+              ['ps', t('vital.ps')],
+              ['san', t('vital.san')],
+            ];
+            for (const [ek, elbl] of effMap) {
+              const val = eff[ek];
+              if (typeof val === 'number' && val !== 0) {
+                pills.push({ label: `${elbl}:${val > 0 ? `+${val}` : val}`, tone: val > 0 ? 'pos' : 'neg' });
+              }
+            }
+          }
+          if (typeof def?.damage === 'number' && def.damage > 0) {
+            pills.push({ label: `伤害:${def.damage}`, tone: 'neutral' });
+          }
+          if (typeof def?.range === 'number' && def.range > 0) {
+            pills.push({ label: `射程:${def.range}`, tone: 'neutral' });
+          }
+          if (typeof maxDurable === 'number' && maxDurable > 0) {
+            pills.push({ label: `耐久:${durable ?? maxDurable}/${maxDurable}`, tone: 'neutral' });
+          }
+          if (typeof def?.tempBuff === 'number' && def.tempBuff !== 0) {
+            pills.push({
+              label: `${def.tempBuff > 0 ? '保暖' : '降温'}:${def.tempBuff > 0 ? `+${def.tempBuff}` : def.tempBuff}`,
+              tone: def.tempBuff > 0 ? 'pos' : 'neutral',
+            });
+          }
+          if (def?.rec) {
+            const recMap: Record<string, string> = {
+              hp: t('vital.hp'),
+              full: t('vital.full'),
+              moist: t('vital.moist'),
+              ps: t('vital.ps'),
+              san: t('vital.san'),
+            };
+            for (const [rk, rval] of Object.entries(def.rec)) {
+              if (typeof rval === 'number' && rval !== 0) {
+                pills.push({
+                  label: `${recMap[rk] ?? rk}:${rval > 0 ? `+${rval}` : rval}/h`,
+                  tone: rval > 0 ? 'pos' : 'neg',
+                });
+              }
+            }
+          }
+          return pills;
+        })(),
         tradeValue:
           itemId === catalog.initialLoadout.tradeCouponItemId
             ? (def?.value ?? 30)
@@ -803,6 +871,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       const canExec = state.scene.current === 'home' && unlocked && matsOk;
       return {
         id,
+        recipeKey: `${station}:${id}`,
         name: itemDef?.name ?? id,
         desc: itemDef?.desc ?? '',
         yieldAmount: def?.amount ?? 1,
@@ -829,6 +898,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     const canExec = state.scene.current === 'home' && !completed && unlocked && matsOk;
     return {
       id,
+      recipeKey: `science:${id}`,
       name: def?.name ?? itemDef?.name ?? id,
       desc: itemDef?.desc ?? '',
       yieldAmount: 1,
@@ -844,7 +914,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     };
   });
 
-  const cookList: StudioRecipeView[] = catalog.getCookRecipes().map((r) => {
+  const cookList: StudioRecipeView[] = catalog.getCookRecipes().map((r, idx) => {
     const itemDef = catalog.getItem(r.name);
     const req: Record<string, number> = {};
     for (const ing of r.require) req[ing] = (req[ing] ?? 0) + 1;
@@ -852,6 +922,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     const canExec = state.scene.current === 'home' && matsOk;
     return {
       id: r.name,
+      recipeKey: `cook:${idx}:${r.name}`,
+      recipeIndex: idx,
       name: itemDef?.name ?? r.name,
       desc: itemDef?.desc ?? '',
       yieldAmount: 1,
@@ -862,7 +934,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       unlocked: true,
       canExecute: canExec,
       disabledReason: state.scene.current !== 'home' ? '需返回营地' : matsOk ? undefined : '食材不足',
-      command: { type: 'COOK_RECIPE', outputItemId: r.name, count: 1 },
+      command: { type: 'COOK_RECIPE', outputItemId: r.name, count: 1, recipeIndex: idx },
     };
   });
 

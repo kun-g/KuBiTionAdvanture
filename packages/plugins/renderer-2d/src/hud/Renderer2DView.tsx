@@ -118,7 +118,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         return { ok: true };
       }
       case 'COOK_RECIPE': {
-        const rec = curVm.studio.cook.find((r) => r.id === cmd.outputItemId);
+        const rec = (cmd.recipeIndex !== undefined ? curVm.studio.cook.find((r) => r.recipeIndex === cmd.recipeIndex) : undefined) ?? curVm.studio.cook.find((r) => r.id === cmd.outputItemId);
         if (!rec) return { ok: false, reason: '未知食谱' };
         const n = Math.floor(cmd.count ?? 1);
         if (!Number.isFinite(n) || n < 1) return { ok: false, reason: '烹饪数量需至少为 1' };
@@ -235,7 +235,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         return rec?.timeCostHours ?? 2;
       }
       case 'COOK_RECIPE': {
-        const rec = curVm.studio.cook.find((r) => r.id === cmd.outputItemId);
+        const rec = (cmd.recipeIndex !== undefined ? curVm.studio.cook.find((r) => r.recipeIndex === cmd.recipeIndex) : undefined) ?? curVm.studio.cook.find((r) => r.id === cmd.outputItemId);
         const unit = rec?.timeCostHours ?? 1;
         const n = Math.max(1, Math.floor(cmd.count ?? 1));
         return Math.max(0.1, Math.round(unit * n * 100) / 100);
@@ -453,7 +453,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               {SEASON_LABELS[vm.clock.season]} · 第 {vm.clock.day} 日 {vm.clock.timeOfDayLabel} · {vm.scene.placeName}
             </span>
             <span className="kr2d-pill">
-              {vm.clock.isNight ? '🌙' : '☀️'} {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00 · {vm.clock.weather.label} · {vm.clock.envTemp}°C
+              {vm.clock.isNight ? '🌙' : '☀️'} {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00 · {vm.clock.weather.label}
             </span>
             {vm.faction.choiceName && (
               <span className="kr2d-pill" style={{ borderColor: '#A78BFA', color: '#C4B5FD' }}>
@@ -462,10 +462,10 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             )}
             <span
               className="kr2d-pill"
-              title={vm.clock.tempStatus.desc}
+              title={`${vm.clock.tempStatus.desc}（温差指数 ${vm.clock.bodyTemp}，<-20 寒冷消耗体力，>20 炎热消耗水分）`}
               style={{ borderColor: tempBadgeColor(vm.clock.tempStatus.id), color: tempBadgeColor(vm.clock.tempStatus.id) }}
             >
-              体温 {vm.clock.tempStatus.label} ({vm.clock.bodyTemp}°C)
+              {t('vital.temp')} {vm.clock.tempStatus.label}
             </span>
           </div>
           <div className="kr2d-bars">
@@ -828,44 +828,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               </div>
             )}
 
-            {vm.scene.current === 'home' && !outboundMap && !vm.battle && !vm.dungeon.active && !activeFacilityId && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 8,
-                  left: 8,
-                  right: 8,
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 5,
-                  zIndex: 4,
-                  pointerEvents: 'auto',
-                }}
-              >
-                {vm.camp
-                  .filter((b) => b.owned && b.role !== 'build')
-                  .map((b) => (
-                    <button
-                      key={b.buildingId}
-                      type="button"
-                      className="kr2d-btn"
-                      style={{
-                        padding: '3px 9px',
-                        fontSize: 11,
-                        background: 'rgba(18, 16, 14, 0.85)',
-                        borderColor: '#574636',
-                        color: '#FDE68A',
-                      }}
-                      onClick={() => {
-                        setActiveFacilityId(b.buildingId);
-                        setSideTab('bag');
-                      }}
-                    >
-                      {b.name}
-                    </button>
-                  ))}
-              </div>
-            )}
+
 
             {marketOpen && vm.market.unlocked && !vm.battle && !vm.dungeon.active && (() => {
               const merchants = [...new Set(vm.market.trades.map((t) => t.merchantName))];
@@ -1277,16 +1240,18 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     position: 'absolute',
                     inset: 10,
                     zIndex: 8,
-                    background: 'rgba(20, 18, 15, 0.94)',
+                    background: 'rgba(20, 18, 15, 0.95)',
                     border: '1px solid #574636',
                     borderRadius: 10,
                     padding: 14,
-                    overflowY: 'auto',
+                    overflow: 'hidden',
+                    display: 'flex',
+                    flexDirection: 'column',
                     color: '#F2EDE4',
                     backdropFilter: 'blur(4px)',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B', flexShrink: 0 }}>
                     <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>
                       🏠 {facBld?.name ?? activeFacilityId}
                       {role === 'sleep' && (
@@ -1516,22 +1481,23 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   {stationKey && (() => {
                     const isBatchWorkshop = stationKey === 'make' || stationKey === 'cook' || stationKey === 'alchemy' || stationKey === 'magic';
                     const filteredRecipes = vm.studio[stationKey]
-                      .filter((r) => (showLockedRecipes || r.unlocked) && (!filterText.trim() || r.name.includes(filterText.trim()) || r.desc.includes(filterText.trim())));
+                      .filter((r) => (showLockedRecipes || r.unlocked) && (!filterText.trim() || r.name.includes(filterText.trim()) || r.desc.includes(filterText.trim())))
+                      .sort((a, b) => Number(b.canExecute) - Number(a.canExecute));
                     const activeRec = isBatchWorkshop
-                      ? (filteredRecipes.find((r) => r.id === selectedStationRecipeId) ?? filteredRecipes[0] ?? null)
+                      ? (filteredRecipes.find((r) => r.recipeKey === selectedStationRecipeId) ?? filteredRecipes[0] ?? null)
                       : null;
                     const safeCount = Math.max(1, Math.floor(batchCount || 1));
                     const batchTotalHours = activeRec ? Math.max(0.1, Math.round(activeRec.timeCostHours * safeCount * 100) / 100) : 0;
                     const batchCanExec = Boolean(activeRec && activeRec.unlocked && activeRec.canExecute && safeCount >= 1 && safeCount <= activeRec.maxCraftable);
                     const batchCommand: GameCommand | null = activeRec
                       ? stationKey === 'cook'
-                        ? { type: 'COOK_RECIPE', outputItemId: activeRec.id, count: safeCount }
+                        ? { type: 'COOK_RECIPE', outputItemId: activeRec.id, count: safeCount, ...(activeRec.recipeIndex !== undefined ? { recipeIndex: activeRec.recipeIndex } : {}) }
                         : { type: 'CRAFT_ITEM', station: stationKey as 'make' | 'alchemy' | 'magic', recipeId: activeRec.id, count: safeCount }
                       : null;
 
                     return (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                           <input
                             type="text"
                             value={filterText}
@@ -1547,20 +1513,20 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
                         {isBatchWorkshop ? (
                           <>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 260, overflowY: 'auto', paddingRight: 2 }}>
-                              {filteredRecipes.slice(0, 40).map((r) => {
-                                const isSel = activeRec?.id === r.id;
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
+                              {filteredRecipes.slice(0, 60).map((r) => {
+                                const isSel = activeRec?.recipeKey === r.recipeKey;
                                 const icon = artManifest.resolveItemIcon(r.id);
                                 return (
                                   <div
-                                    key={r.id}
+                                    key={r.recipeKey}
                                     onClick={() => {
-                                      setSelectedStationRecipeId(r.id);
+                                      setSelectedStationRecipeId(r.recipeKey);
                                       setBatchCount(1);
                                     }}
                                     style={{
                                       display: 'grid',
-                                      gridTemplateColumns: 'minmax(110px, 1.1fr) minmax(110px, 1.1fr) minmax(130px, 1.5fr) auto',
+                                      gridTemplateColumns: 'minmax(110px, 1.1fr) minmax(115px, 1.15fr) minmax(125px, 1.45fr) auto',
                                       alignItems: 'center',
                                       gap: 8,
                                       padding: '6px 8px',
@@ -1568,6 +1534,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                                       background: isSel ? '#26201B' : '#141210',
                                       border: `1px solid ${isSel ? '#D95D24' : '#2C2722'}`,
                                       cursor: 'pointer',
+                                      flexShrink: 0,
                                     }}
                                   >
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -1582,7 +1549,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                                     <div style={{ fontSize: 11, lineHeight: 1.35 }}>
                                       {r.requirements.map((q) => (
                                         <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6, display: 'inline-block' }}>
-                                          {q.name} {q.have}/{q.need}
+                                          {q.name} 需{q.need}/有{q.have}
                                         </span>
                                       ))}
                                     </div>
@@ -1600,14 +1567,14 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             {activeRec && batchCommand && (
                               <div
                                 style={{
-                                  marginTop: 4,
-                                  padding: '10px 12px',
+                                  flexShrink: 0,
+                                  padding: '9px 12px',
                                   borderRadius: 8,
                                   background: '#141210',
                                   border: '1px solid #574636',
                                   display: 'flex',
                                   flexDirection: 'column',
-                                  gap: 8,
+                                  gap: 7,
                                 }}
                               >
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
@@ -1671,7 +1638,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                                       const totalNeed = q.need * safeCount;
                                       return (
                                         <span key={q.itemId} style={{ color: q.have >= totalNeed ? '#4ADE80' : '#F87171', fontWeight: 600 }}>
-                                          {q.name} {totalNeed}/{q.have}
+                                          {q.name} 需{totalNeed}/有{q.have}
                                         </span>
                                       );
                                     })}
@@ -2691,7 +2658,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                         }
                       }}
                       onContextMenu={(e) => handleItemRightClick(e, item, activeBoxId)}
-                      title={`${item.name} ×${item.count}（右键快捷${activeBoxId === 'bag' ? (item.canUse ? '使用' : item.equipped ? '卸下' : item.canEquip ? '装备' : '存入') : '取出'}）`}
+                      title={`${item.name} [${item.categoryLabel}] ×${item.count}${item.statPills.length > 0 ? ' · ' + item.statPills.map((p) => p.label).join(' ') : ''}（右键快捷${activeBoxId === 'bag' ? (item.canUse ? '使用' : item.equipped ? '卸下' : item.canEquip ? '装备' : '存入') : '取出'}）`}
                     >
                       {item.equipped && <span className="kr2d-bag-equipped" title="已装备" />}
                       <div className="kr2d-bag-icon-wrap">
@@ -2742,9 +2709,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                 {selectedBagItem ? (
                   <>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
-                      <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <strong style={{ fontSize: 13.5, color: bagItemColor(selectedBagItem) }}>{selectedBagItem.name}</strong>
-                        <span style={{ fontSize: 11, color: '#A69C8E', marginLeft: 8 }}>×{selectedBagItem.count}</span>
+                        <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#26211C', border: '1px solid #4A4238', color: '#D6CFC2' }}>
+                          {selectedBagItem.categoryLabel}
+                        </span>
+                        <span style={{ fontSize: 11, color: '#A69C8E' }}>×{selectedBagItem.count}</span>
                         {selectedBagItem.equipped && (
                           <span style={{ fontSize: 10.5, color: '#2DD4BF', marginLeft: 8 }}>已装备</span>
                         )}
@@ -2855,6 +2825,26 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     {selectedBagItem.maxDurable !== undefined && selectedBagItem.durable !== undefined && (
                       <div style={{ fontSize: 11, color: '#38BDF8', marginBottom: 4 }}>
                         耐久度：{selectedBagItem.durable} / {selectedBagItem.maxDurable}
+                      </div>
+                    )}
+                    {selectedBagItem.statPills.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
+                        {selectedBagItem.statPills.map((pill, pi) => (
+                          <span
+                            key={`pill-${pi}`}
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              padding: '1px 6px',
+                              borderRadius: 999,
+                              background: '#1E1A16',
+                              border: `1px solid ${pill.tone === 'pos' ? '#166534' : pill.tone === 'neg' ? '#991B1B' : '#574636'}`,
+                              color: pill.tone === 'pos' ? '#4ADE80' : pill.tone === 'neg' ? '#F87171' : '#FDE68A',
+                            }}
+                          >
+                            {pill.label}
+                          </span>
+                        ))}
                       </div>
                     )}
                     <div style={{ fontSize: 12, color: '#D6CFC2', lineHeight: 1.5 }}>
