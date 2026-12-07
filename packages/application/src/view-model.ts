@@ -666,10 +666,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       const displayLabel = !hasUpgradeChain
         ? def.name
         : role === 'sleep'
-          ? bedTierLabel
-          : upgradeLevel > 0
-            ? `${def.name} Lv.${upgradeLevel}`
-            : def.name;
+          ? `${bedTierLabel} Lv.${upgradeLevel}`
+          : `${def.name} Lv.${upgradeLevel}`;
       return {
         buildingId,
         name: def.name,

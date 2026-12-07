@@ -12,7 +12,7 @@ function resolveAssetUrl(assetPath: string): string {
 export function createClassicArtManifest(): AssetManifestPort {
   return createAssetManifest({
     scenes: {
-      campBackdrop: resolveAssetUrl('/assets/sprites/camp_backdrop.jpg'),
+      campBackdrop: resolveAssetUrl('/assets/camp_backdrop_wide.jpg'),
       dungeonCorridor: resolveAssetUrl('/assets/sprites/dungeon_corridor.jpg'),
       worldMapBackdrop: resolveAssetUrl('/assets/sprites/world_map_backdrop.jpg'),
       defaultPlaceBackdrop: resolveAssetUrl('/assets/sprites/place_wilderness.jpg'),
@@ -32,7 +32,7 @@ export function createClassicArtManifest(): AssetManifestPort {
       sleepPlace: { x: 432, y: 378, color: 0x8c5a3c, shape: 'tent', spriteUrl: resolveAssetUrl('/assets/sprites/building_sleepPlace.png'), tierSprites: { 0: resolveAssetUrl('/assets/sprites/building_sleepPlace.png'), 1: resolveAssetUrl('/assets/building_bed_lv1.png'), 2: resolveAssetUrl('/assets/building_bed_lv2.png'), 3: resolveAssetUrl('/assets/building_bed_lv3.png'), 4: resolveAssetUrl('/assets/building_bed_lv4.png') } },
       // Center zone: default first-screen core around central bonfire (684, 384)
       trap: { x: 548, y: 416, color: 0x64748b, shape: 'trap', spriteUrl: resolveAssetUrl('/assets/sprites/building_trap.png') },
-      cooker: { x: 684, y: 356, color: 0xd97706, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/building_cooker_tripod_v2.png') },
+      cooker: { x: 708, y: 356, color: 0xd97706, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/building_cooker_tripod_v3.png') },
       bigBox: { x: 816, y: 418, color: 0x7c2d12, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/sprites/building_bigBox.png') },
       makeTable: { x: 896, y: 336, color: 0xa16207, shape: 'bench', spriteUrl: resolveAssetUrl('/assets/sprites/building_makeTable.png') },
       // Right zone: science, alchemy, magic & brewing (x = 1012..1262)

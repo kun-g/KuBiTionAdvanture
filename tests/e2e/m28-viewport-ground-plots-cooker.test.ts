@@ -9,8 +9,8 @@ describe('M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Sub
   it('1. Cooker points to standalone /assets/building_cooker_tripod.png and file exists on disk', () => {
     const manifest = createClassicArtManifest();
     const cooker = manifest.resolveBuilding('cooker', 0);
-    expect(cooker.spriteUrl).toBe('/assets/building_cooker_tripod_v2.png');
-    expect(cooker.x).toBe(684);
+    expect(cooker.spriteUrl).toBe('/assets/building_cooker_tripod_v3.png');
+    expect(cooker.x).toBe(708);
     expect(cooker.y).toBe(356);
 
     const diskPath = path.join(process.cwd(), 'apps', 'web', 'public', 'assets', 'building_cooker_tripod.png');
