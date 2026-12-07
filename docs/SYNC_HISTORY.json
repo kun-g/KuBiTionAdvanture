@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.34",
+      "release": "kubition-m41-soft-fireglow-and-clean-outline.zip",
+      "syncedAt": "2026-12-07T14:29:20.994Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/39",
+      "notes": "kubition-m41-soft-fireglow-and-clean-outline（更新 pps / apps/web / package-lock.json / package.json / renderer-2d）"
+    },
+    {
       "version": "v0.1.33",
       "release": "kubition-m40-panel-shell-outline-and-cooker-solid.zip",
       "syncedAt": "2026-12-07T13:38:17.557Z",
