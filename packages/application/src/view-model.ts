@@ -96,6 +96,8 @@ export interface CampBuildingView {
   readonly level: number;
   readonly unlocked: boolean;
   readonly canBuild: boolean;
+  readonly canExecute: boolean;
+  readonly disabledReason?: string;
   readonly prereqLabel?: string;
   readonly role: 'sleep' | 'cooker' | 'well' | 'toilet' | 'storage' | 'farm' | 'trap' | 'alco' | 'make' | 'science' | 'alchemy' | 'magic' | 'build' | 'other';
 }
@@ -114,6 +116,8 @@ export interface BuildingUpgradeChainView {
     readonly timeNeed: number;
     readonly requirements: readonly RequirementView[];
     readonly canUpgrade: boolean;
+    readonly canExecute: boolean;
+    readonly disabledReason?: string;
   };
 }
 
@@ -261,6 +265,7 @@ export interface GameViewModel {
   };
   readonly bigBox: {
     readonly owned: boolean;
+    readonly accessible: boolean;
     readonly used: number;
     readonly capacity: number;
     readonly items: readonly BagItemView[];
@@ -498,7 +503,16 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         owned: bState.owned,
         level: bState.level,
         unlocked,
-        canBuild: unlocked && hasRequiredItems(state, req),
+        canBuild: state.scene.current === 'home' && unlocked && hasRequiredItems(state, req),
+        canExecute: state.scene.current === 'home' && unlocked && hasRequiredItems(state, req),
+        disabledReason:
+          state.scene.current !== 'home'
+            ? '需返回营地'
+            : prereqLabel
+              ? prereqLabel
+              : !hasRequiredItems(state, req)
+                ? '材料不足'
+                : undefined,
         role:
           buildingId === catalog.initialLoadout.bigBoxBuildingId
             ? 'storage'
@@ -549,9 +563,25 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
           timeNeed: nextDef.timeNeed ?? 4,
           requirements: mapReqList(state, nextDef.require ?? {}, catalog),
           canUpgrade:
+            state.scene.current === 'home' &&
             baseOwned &&
             (!nextDef.science || ownedList.includes(nextDef.science) || Boolean(state.player.skills[nextDef.science])) &&
             hasRequiredItems(state, nextDef.require ?? {}),
+          canExecute:
+            state.scene.current === 'home' &&
+            baseOwned &&
+            (!nextDef.science || ownedList.includes(nextDef.science) || Boolean(state.player.skills[nextDef.science])) &&
+            hasRequiredItems(state, nextDef.require ?? {}),
+          disabledReason:
+            state.scene.current !== 'home'
+              ? '需返回营地'
+              : !baseOwned
+                ? '需先建造基础设施'
+                : nextDef.science && !ownedList.includes(nextDef.science) && !state.player.skills[nextDef.science]
+                  ? '需前置科技'
+                  : !hasRequiredItems(state, nextDef.require ?? {})
+                    ? '材料不足'
+                    : undefined,
         }
       : undefined;
     return {
@@ -719,8 +749,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         requirements: mapReqList(state, req, catalog),
         timeCostHours: Math.max(0.1, Math.round((def?.timeNeed ?? 1) * passives.makeSpeedMul * 100) / 100),
         unlocked,
-        canExecute: unlocked && matsOk,
-        disabledReason: !scienceOk ? '需解锁前置科技' : !eventOk ? '需完成前置事件' : !matsOk ? '材料不足' : undefined,
+        canExecute: state.scene.current === 'home' && unlocked && matsOk,
+        disabledReason: state.scene.current !== 'home' ? '需返回营地' : !scienceOk ? '需解锁前置科技' : !eventOk ? '需完成前置事件' : !matsOk ? '材料不足' : undefined,
         command: { type: 'CRAFT_ITEM', station, recipeId: id, count: 1 },
       };
     });
@@ -741,8 +771,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       timeCostHours: def?.timeNeed ?? 2,
       unlocked,
       completed,
-      canExecute: !completed && unlocked && matsOk,
-      disabledReason: completed ? '已研发' : !bldOk ? '需建造前置建筑' : !sciOk ? '需前置科技' : !matsOk ? '材料不足' : undefined,
+      canExecute: state.scene.current === 'home' && !completed && unlocked && matsOk,
+      disabledReason: completed ? '已研发' : state.scene.current !== 'home' ? '需返回营地' : !bldOk ? '需建造前置建筑' : !sciOk ? '需前置科技' : !matsOk ? '材料不足' : undefined,
       command: { type: 'RESEARCH_SCIENCE', scienceId: id },
     };
   });
@@ -758,8 +788,8 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       requirements: mapReqList(state, req, catalog),
       timeCostHours: Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * passives.cookSpeedMul * 100) / 100),
       unlocked: true,
-      canExecute: matsOk,
-      disabledReason: matsOk ? undefined : '食材不足',
+      canExecute: state.scene.current === 'home' && matsOk,
+      disabledReason: state.scene.current !== 'home' ? '需返回营地' : matsOk ? undefined : '食材不足',
       command: { type: 'COOK_RECIPE', outputItemId: r.name },
     };
   });
@@ -1144,7 +1174,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       townEventLevel: state.townProgress?.townEventLevel ?? 0,
     },
     bag: { used, capacity: passives.bagCapacity, items: bagItems },
-    bigBox: { owned: bigBoxOwned, used: bigBoxUsed, capacity: passives.bigBoxCapacity, items: bigBoxItems },
+    bigBox: { owned: bigBoxOwned, accessible: state.scene.current === 'home' && bigBoxOwned, used: bigBoxUsed, capacity: passives.bigBoxCapacity, items: bigBoxItems },
     passives,
     robber: { cooldownDays: state.robber.cooldownDays },
     places: allPlaces,
