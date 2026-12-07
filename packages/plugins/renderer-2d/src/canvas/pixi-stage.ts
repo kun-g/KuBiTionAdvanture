@@ -14,8 +14,10 @@ export interface PixiStageController {
 
 const REF_W = 760;
 const REF_H = 475;
-const FIRE_REF_X = REF_W / 2;
-const FIRE_REF_Y = 384;
+const CAMP_PANORAMA_MUL = 1.8;
+const CAMP_REF_W = Math.round(REF_W * CAMP_PANORAMA_MUL); // 1368
+const CAMP_FIRE_REF_X = CAMP_REF_W / 2; // 684
+const CAMP_FIRE_REF_Y = 384;
 
 interface EmberParticle {
   gfx: Graphics;
@@ -37,10 +39,24 @@ export function createPixiStage(
   let emberLayer: Container | null = null;
   let particleLayer: Container | null = null;
   let nightOverlayLayer: Container | null = null;
+  let campNavLayer: Container | null = null;
   let fxLayer: Container | null = null;
+  let leftArrowBtn: Container | null = null;
+  let rightArrowBtn: Container | null = null;
   let resizeObserver: ResizeObserver | null = null;
+  let boundHostEl: HTMLElement | null = null;
+  let cleanupPanListeners: (() => void) | null = null;
+
   let viewW = REF_W;
   let viewH = REF_H;
+  let campScrollX = 0;
+  let campTargetScrollX = 0;
+  let campScrollInitialized = false;
+  let isDraggingCamp = false;
+  let dragMoved = false;
+  let dragStartClientX = 0;
+  let dragStartScrollX = 0;
+
   const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
   let mounted = false;
   let currentVm: GameViewModel | null = null;
@@ -54,6 +70,24 @@ export function createPixiStage(
   let pixi: typeof import('pixi.js') | null = null;
   let labelStyle: TextStyle | null = null;
   const textureCache = persistentTextureCache;
+
+  function getCampWorldW(): number {
+    return Math.round(viewW * CAMP_PANORAMA_MUL);
+  }
+
+  function getCampMaxScrollX(): number {
+    return Math.max(0, getCampWorldW() - viewW);
+  }
+
+  function clampCampScroll(val: number): number {
+    return Math.max(0, Math.min(getCampMaxScrollX(), val));
+  }
+
+  function isCampActive(): boolean {
+    if (!currentVm) return currentTab === 'camp';
+    const activeTab: VisualTab = currentVm.battle ? 'battle' : currentVm.dungeon.active ? 'dungeon' : currentTab;
+    return activeTab === 'camp';
+  }
 
   function clearContainer(c: Container): void {
     const removed = c.removeChildren();
@@ -82,29 +116,11 @@ export function createPixiStage(
     return { x: drawX, y: drawY, width: drawW, height: drawH, scale };
   }
 
-  function getCoverRect(tex?: import('pixi.js').Texture): { x: number; y: number; width: number; height: number } {
-    if (!tex || !tex.width || !tex.height) {
-      return { x: 0, y: 0, width: viewW, height: viewH };
-    }
-    const scale = Math.max(viewW / tex.width, viewH / tex.height);
-    const width = tex.width * scale;
-    const height = tex.height * scale;
-    return { x: (viewW - width) / 2, y: (viewH - height) / 2, width, height };
-  }
-
-  function projectCampPoint(
-    rx: number,
-    ry: number,
-    rect: { x: number; y: number; width: number; height: number },
-    clampToViewport = true
-  ): { x: number; y: number } {
-    let x = rect.x + (rx / REF_W) * rect.width;
-    let y = rect.y + (ry / REF_H) * rect.height;
-    if (clampToViewport) {
-      x = Math.max(36, Math.min(viewW - 36, x));
-      y = Math.max(44, Math.min(viewH - 34, y));
-    }
-    return { x, y };
+  function projectPanoramicPoint(rx: number, ry: number, worldW: number): { x: number; y: number } {
+    return {
+      x: (rx / CAMP_REF_W) * worldW,
+      y: (ry / REF_H) * viewH,
+    };
   }
 
   function mapX(rx: number): number {
@@ -121,9 +137,7 @@ export function createPixiStage(
   }
 
   function getFirePos(): { x: number; y: number } {
-    const campTex = manifest.scenes.campBackdrop ? textureCache.get(manifest.scenes.campBackdrop) : undefined;
-    const rect = getCoverRect(campTex);
-    return projectCampPoint(FIRE_REF_X, FIRE_REF_Y, rect, false);
+    return projectPanoramicPoint(CAMP_FIRE_REF_X, CAMP_FIRE_REF_Y, getCampWorldW());
   }
 
   function resetEmber(e: EmberParticle, initialSpread = false): void {
@@ -141,6 +155,7 @@ export function createPixiStage(
     if (!enabled) {
       clearContainer(emberLayer);
       embers.length = 0;
+      emberLayer.x = 0;
       return;
     }
     if (embers.length === 0) {
@@ -155,6 +170,53 @@ export function createPixiStage(
         embers.push(e);
       }
     }
+  }
+
+  function syncCampNavArrows(enabled: boolean): void {
+    if (!campNavLayer || !pixi) return;
+    clearContainer(campNavLayer);
+    leftArrowBtn = null;
+    rightArrowBtn = null;
+    if (!enabled || getCampMaxScrollX() <= 8) return;
+
+    const makeArrow = (dir: -1 | 1): Container => {
+      const btn = new pixi!.Container();
+      btn.x = dir < 0 ? 22 : viewW - 22;
+      btn.y = viewH / 2;
+      btn.eventMode = 'static';
+      btn.cursor = 'pointer';
+      btn.alpha = 0.62;
+
+      const bg = new pixi!.Graphics();
+      bg.circle(0, 0, 16)
+        .fill({ color: 0x12100d, alpha: 0.72 })
+        .stroke({ color: 0x574636, width: 1.2 });
+      btn.addChild(bg);
+
+      const chevron = new pixi!.Graphics();
+      if (dir < 0) {
+        chevron.moveTo(3, -6).lineTo(-4, 0).lineTo(3, 6).stroke({ color: 0xfde68a, width: 2, cap: 'round', join: 'round' });
+      } else {
+        chevron.moveTo(-3, -6).lineTo(4, 0).lineTo(-3, 6).stroke({ color: 0xfde68a, width: 2, cap: 'round', join: 'round' });
+      }
+      btn.addChild(chevron);
+
+      btn.on('pointerover', () => {
+        btn.alpha = 0.96;
+      });
+      btn.on('pointerout', () => {
+        btn.alpha = 0.62;
+      });
+      btn.on('pointertap', (ev) => {
+        ev.stopPropagation();
+        campTargetScrollX = clampCampScroll(campTargetScrollX + dir * Math.round(viewW * 0.42));
+      });
+      return btn;
+    };
+
+    leftArrowBtn = makeArrow(-1);
+    rightArrowBtn = makeArrow(1);
+    campNavLayer.addChild(leftArrowBtn, rightArrowBtn);
   }
 
   function spawnFloatingDamage(text: string, color: number, x: number, y: number): void {
@@ -189,24 +251,77 @@ export function createPixiStage(
     if (!rootLayer || !pixi) return;
     const night = vm.clock.isNight;
     const winter = vm.clock.season === 'winter';
+    const worldW = getCampWorldW();
+    const maxScroll = getCampMaxScrollX();
 
-    // Fallback atmospheric sky + ground
-    const horizonY = Math.round(viewH * 0.62);
-    const bg = new pixi.Graphics();
-    bg.rect(0, 0, viewW, horizonY).fill(night ? 0x101526 : winter ? 0x5c6d7e : 0x3f4e59);
-    bg.rect(0, horizonY, viewW, viewH - horizonY).fill(winter ? 0x9aa8b8 : 0x26221b);
-    rootLayer.addChild(bg);
-
-    const campTex = manifest.scenes.campBackdrop ? textureCache.get(manifest.scenes.campBackdrop) : undefined;
-    const coverRect = campTex ? addCoverSprite(rootLayer, campTex, night ? 0.78 : 0.96) : getCoverRect();
-    if (campTex && night) {
-      const tint = new pixi.Graphics();
-      tint.rect(0, 0, viewW, viewH).fill({ color: 0x090d1a, alpha: 0.24 });
-      rootLayer.addChild(tint);
+    if (!campScrollInitialized) {
+      campScrollX = maxScroll / 2;
+      campTargetScrollX = maxScroll / 2;
+      campScrollInitialized = true;
+    } else {
+      campScrollX = clampCampScroll(campScrollX);
+      campTargetScrollX = clampCampScroll(campTargetScrollX);
     }
 
-    const vpScale = Math.max(0.78, Math.min(1.28, Math.min(coverRect.width / REF_W, coverRect.height / REF_H)));
-    const fire = projectCampPoint(FIRE_REF_X, FIRE_REF_Y, coverRect, false);
+    // Fallback panoramic sky + ground
+    const horizonY = Math.round(viewH * 0.62);
+    const bg = new pixi.Graphics();
+    bg.rect(0, 0, worldW, horizonY).fill(night ? 0x101526 : winter ? 0x5c6d7e : 0x3f4e59);
+    bg.rect(0, horizonY, worldW, viewH - horizonY).fill(winter ? 0x9aa8b8 : 0x26221b);
+    rootLayer.addChild(bg);
+
+    // Seamless wide panoramic camp backdrop (aspect-preserved center + mirrored outer forest wings, zero stretch, zero black bars)
+    const campTex = manifest.scenes.campBackdrop ? textureCache.get(manifest.scenes.campBackdrop) : undefined;
+    if (campTex) {
+      const tw = Math.max(1, campTex.width || REF_W);
+      const th = Math.max(1, campTex.height || REF_H);
+      const scale = Math.max(viewH / th, (worldW / 2.2) / tw);
+      const panelW = tw * scale;
+      const panelH = th * scale;
+      const drawY = (viewH - panelH) / 2;
+      const centerX = (worldW - panelW) / 2;
+      const alpha = night ? 0.78 : 0.96;
+
+      // Center panel with the single central stone firepit
+      const centerSp = new pixi.Sprite(campTex);
+      centerSp.x = centerX;
+      centerSp.y = drawY;
+      centerSp.width = panelW;
+      centerSp.height = panelH;
+      centerSp.alpha = alpha;
+      rootLayer.addChild(centerSp);
+
+      // Left mirrored forest/lawn wing
+      if (centerX > 0) {
+        const leftSp = new pixi.Sprite(campTex);
+        leftSp.anchor.set(1, 0);
+        leftSp.scale.set(-scale, scale);
+        leftSp.x = centerX - panelW;
+        leftSp.y = drawY;
+        leftSp.alpha = alpha;
+        rootLayer.addChild(leftSp);
+      }
+
+      // Right mirrored forest/lawn wing
+      if (centerX + panelW < worldW) {
+        const rightSp = new pixi.Sprite(campTex);
+        rightSp.anchor.set(1, 0);
+        rightSp.scale.set(-scale, scale);
+        rightSp.x = centerX + panelW;
+        rightSp.y = drawY;
+        rightSp.alpha = alpha;
+        rootLayer.addChild(rightSp);
+      }
+
+      if (night) {
+        const tint = new pixi.Graphics();
+        tint.rect(0, 0, worldW, viewH).fill({ color: 0x090d1a, alpha: 0.24 });
+        rootLayer.addChild(tint);
+      }
+    }
+
+    const vpScale = Math.max(0.82, Math.min(1.26, viewH / REF_H));
+    const fire = projectPanoramicPoint(CAMP_FIRE_REF_X, CAMP_FIRE_REF_Y, worldW);
 
     // Soft breathing warm firelight glow
     const glow = new pixi.Container();
@@ -226,15 +341,15 @@ export function createPixiStage(
 
     visibleBuildings.forEach(({ b, vis }) => {
       const isCooker = b.role === 'cooker';
-      const pos = projectCampPoint(vis.x, vis.y, coverRect, !isCooker);
-      const depthScale = 0.84 + Math.max(0, Math.min(1, (vis.y - 315) / 115)) * 0.22;
+      const pos = projectPanoramicPoint(vis.x, vis.y, worldW);
+      const depthScale = 0.86 + Math.max(0, Math.min(1, (vis.y - 315) / 115)) * 0.20;
       const node = new pixi!.Container();
       node.x = pos.x;
       node.y = pos.y;
       node.eventMode = 'static';
       node.cursor = 'pointer';
 
-      const upgLevel = vm.upgrades.find((u) => u.baseBuildingId === b.buildingId)?.currentLevel ?? 0;
+      const upgLevel = b.upgradeLevel ?? (vm.upgrades.find((u) => u.baseBuildingId === b.buildingId)?.currentLevel ?? 0);
       const resolvedSpriteUrl = manifest.resolveBuildingSprite(b.buildingId, upgLevel) ?? vis.spriteUrl;
       const bTex = resolvedSpriteUrl ? textureCache.get(resolvedSpriteUrl) : undefined;
       if (b.owned && bTex) {
@@ -253,17 +368,19 @@ export function createPixiStage(
         sp.height = spriteSize;
         node.addChild(sp);
 
+        const labelText = b.displayLabel || b.name;
+        const labelW = Math.max(66, labelText.length * 11 + 22);
         const labelY = isCooker ? spriteSize * 0.48 : spriteSize * 0.44;
         const tagBg = new pixi!.Graphics();
         tagBg
-          .roundRect(-48, labelY - 10, 96, 20, 10)
+          .roundRect(-labelW / 2, labelY - 10, labelW, 20, 10)
           .fill({ color: 0x100e0c, alpha: 0.84 })
           .stroke({ color: 0x2dd4bf, width: 1 });
         node.addChild(tagBg);
 
         const txt = new pixi!.Text({
           resolution: dpr,
-          text: `${b.name} Lv.${b.level}`,
+          text: labelText,
           style: new pixi!.TextStyle({
             fontFamily: 'Inter, system-ui, sans-serif',
             fontSize: 10.5,
@@ -285,15 +402,17 @@ export function createPixiStage(
         }
         node.addChild(g);
 
+        const labelText = b.displayLabel || b.name;
+        const labelW = Math.max(66, labelText.length * 11 + 22);
         const tagBg = new pixi!.Graphics();
         tagBg
-          .roundRect(-48, 22, 96, 20, 10)
+          .roundRect(-labelW / 2, 22, labelW, 20, 10)
           .fill({ color: 0x100e0c, alpha: 0.84 })
           .stroke({ color: 0x2dd4bf, width: 1 });
         node.addChild(tagBg);
         const txt = new pixi!.Text({
           resolution: dpr,
-          text: `${b.name} Lv.${b.level}`,
+          text: labelText,
           style: new pixi!.TextStyle({
             fontFamily: 'Inter, system-ui, sans-serif',
             fontSize: 10.5,
@@ -316,7 +435,6 @@ export function createPixiStage(
           .roundRect(-plotW / 2, -plotH / 2 + 10, plotW, plotH, 4)
           .fill({ color: 0x141210, alpha: 0.38 })
           .stroke({ color: b.canBuild ? 0xd4a359 : 0x7c7060, width: 1.1 });
-        // 4 subtle corner wooden stakes
         const stakeCoords: Array<[number, number]> = [
           [-plotW / 2 + 2, -plotH / 2 + 10],
           [plotW / 2 - 2, -plotH / 2 + 10],
@@ -374,6 +492,7 @@ export function createPixiStage(
       }
 
       node.on('pointertap', () => {
+        if (dragMoved) return;
         if (b.owned && onSelectBuilding) {
           onSelectBuilding(b.buildingId);
         } else if (onOpenBuild) {
@@ -384,10 +503,14 @@ export function createPixiStage(
       });
       rootLayer?.addChild(node);
     });
+
+    rootLayer.x = -Math.round(campScrollX);
+    if (emberLayer) emberLayer.x = -Math.round(campScrollX);
   }
 
   function drawMap(vm: GameViewModel): void {
     if (!rootLayer || !pixi) return;
+    rootLayer.x = 0;
     const bg = new pixi.Graphics();
     bg.rect(0, 0, viewW, viewH).fill(0x1a1713);
     rootLayer.addChild(bg);
@@ -575,6 +698,7 @@ export function createPixiStage(
 
   function drawDungeon(vm: GameViewModel): void {
     if (!rootLayer || !pixi) return;
+    rootLayer.x = 0;
     const bg = new pixi.Graphics();
     bg.rect(0, 0, viewW, viewH).fill(0x0f0d0c);
     rootLayer.addChild(bg);
@@ -649,6 +773,7 @@ export function createPixiStage(
 
   function drawBattle(vm: GameViewModel): void {
     if (!rootLayer || !pixi) return;
+    rootLayer.x = 0;
     const b = vm.battle;
     const bg = new pixi.Graphics();
     bg.rect(0, 0, viewW, viewH).fill(0x14110f);
@@ -868,6 +993,7 @@ export function createPixiStage(
 
   function drawPlace(vm: GameViewModel): void {
     if (!rootLayer || !pixi) return;
+    rootLayer.x = 0;
     const night = vm.clock.isNight;
     const bg = new pixi.Graphics();
     bg.rect(0, 0, viewW, viewH).fill(night ? 0x0d111d : 0x1e221b);
@@ -893,6 +1019,7 @@ export function createPixiStage(
     else if (activeTab === 'map') drawMap(currentVm);
     else drawCamp(currentVm);
     syncEmbers(activeTab === 'camp');
+    syncCampNavArrows(activeTab === 'camp');
     syncWeatherParticles(activeTab === 'camp' || activeTab === 'place', currentVm.clock.weather.type, currentVm.clock.season === 'winter');
     syncNightOverlay(currentVm);
   }
@@ -926,13 +1053,56 @@ export function createPixiStage(
         nextApp.canvas.style.display = 'block';
         hostEl.innerHTML = '';
         hostEl.appendChild(nextApp.canvas);
+        boundHostEl = hostEl;
 
         rootLayer = new pixi.Container();
         emberLayer = new pixi.Container();
         particleLayer = new pixi.Container();
         nightOverlayLayer = new pixi.Container();
+        campNavLayer = new pixi.Container();
         fxLayer = new pixi.Container();
-        nextApp.stage.addChild(rootLayer, emberLayer, particleLayer, nightOverlayLayer, fxLayer);
+        nextApp.stage.addChild(rootLayer, emberLayer, particleLayer, nightOverlayLayer, campNavLayer, fxLayer);
+
+        // Bind drag-to-pan and touchpad/wheel horizontal scrolling for panoramic camp
+        const onPointerDown = (e: PointerEvent) => {
+          if (e.button !== 0 || !isCampActive()) return;
+          isDraggingCamp = true;
+          dragMoved = false;
+          dragStartClientX = e.clientX;
+          dragStartScrollX = campTargetScrollX;
+        };
+        const onPointerMove = (e: PointerEvent) => {
+          if (!isDraggingCamp || !isCampActive()) return;
+          const dx = e.clientX - dragStartClientX;
+          if (Math.abs(dx) > 5) dragMoved = true;
+          campTargetScrollX = clampCampScroll(dragStartScrollX - dx);
+        };
+        const onPointerUp = () => {
+          if (!isDraggingCamp) return;
+          isDraggingCamp = false;
+          if (dragMoved) {
+            setTimeout(() => {
+              dragMoved = false;
+            }, 30);
+          }
+        };
+        const onWheel = (e: WheelEvent) => {
+          if (!isCampActive()) return;
+          const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+          if (Math.abs(delta) < 0.5) return;
+          e.preventDefault();
+          campTargetScrollX = clampCampScroll(campTargetScrollX + delta * 0.9);
+        };
+        hostEl.addEventListener('pointerdown', onPointerDown);
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerUp);
+        hostEl.addEventListener('wheel', onWheel, { passive: false });
+        cleanupPanListeners = () => {
+          hostEl.removeEventListener('pointerdown', onPointerDown);
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('pointerup', onPointerUp);
+          hostEl.removeEventListener('wheel', onWheel);
+        };
 
         if (typeof ResizeObserver !== 'undefined') {
           resizeObserver = new ResizeObserver((entries) => {
@@ -941,8 +1111,12 @@ export function createPixiStage(
             const nextW = Math.max(320, Math.round(entry.contentRect.width));
             const nextH = Math.max(240, Math.round(entry.contentRect.height));
             if (nextW === viewW && nextH === viewH) return;
+            const prevMax = Math.max(1, getCampMaxScrollX());
+            const scrollRatio = campScrollX / prevMax;
             viewW = nextW;
             viewH = nextH;
+            campScrollX = clampCampScroll(scrollRatio * getCampMaxScrollX());
+            campTargetScrollX = campScrollX;
             app.renderer.resize(viewW, viewH);
             redraw();
           });
@@ -964,6 +1138,26 @@ export function createPixiStage(
             pin.y = -24 + Math.sin(firePhase * 0.56) * 2.2;
           }
 
+          // Smooth panoramic camp camera damping & edge arrow visibility
+          if (isCampActive() && rootLayer) {
+            campScrollX += (campTargetScrollX - campScrollX) * 0.18;
+            if (Math.abs(campTargetScrollX - campScrollX) < 0.25) campScrollX = campTargetScrollX;
+            const maxS = getCampMaxScrollX();
+            const baseX = -Math.round(campScrollX);
+            const shakeOffset = shakeFrames > 0 ? (shakeFrames % 2 === 0 ? 5 : -5) : 0;
+            rootLayer.x = baseX + shakeOffset;
+            if (emberLayer) emberLayer.x = baseX;
+            if (leftArrowBtn) leftArrowBtn.visible = campScrollX > 4;
+            if (rightArrowBtn) rightArrowBtn.visible = campScrollX < maxS - 4;
+          } else if (shakeFrames > 0 && rootLayer) {
+            rootLayer.x = shakeFrames % 2 === 0 ? 5 : -5;
+          } else if (rootLayer && shakeFrames === 0 && !isCampActive()) {
+            rootLayer.x = 0;
+          }
+          if (shakeFrames > 0) {
+            shakeFrames -= 1;
+          }
+
           for (const e of embers) {
             e.gfx.x += e.vx + Math.sin(firePhase + e.maxLife) * 0.15;
             e.gfx.y += e.vy;
@@ -981,10 +1175,6 @@ export function createPixiStage(
             if (f.gfx.x > viewW) f.gfx.x = 0;
             if (f.gfx.x < 0) f.gfx.x = viewW;
           }
-          if (shakeFrames > 0 && rootLayer) {
-            shakeFrames -= 1;
-            rootLayer.x = shakeFrames > 0 ? (shakeFrames % 2 === 0 ? 5 : -5) : 0;
-          }
         });
 
         app = nextApp;
@@ -996,8 +1186,13 @@ export function createPixiStage(
     },
 
     update(vm: GameViewModel, tab: VisualTab, events?: readonly DomainEvent[]): void {
+      const wasCamp = isCampActive();
       currentVm = vm;
       currentTab = tab;
+      if (!wasCamp && isCampActive()) {
+        // Re-center on central bonfire when returning to camp
+        campScrollInitialized = false;
+      }
       redraw();
       if (mounted && events) {
         for (const ev of events) {
@@ -1012,6 +1207,11 @@ export function createPixiStage(
 
     destroy(): void {
       mounted = false;
+      if (cleanupPanListeners) {
+        cleanupPanListeners();
+        cleanupPanListeners = null;
+      }
+      boundHostEl = null;
       if (resizeObserver) {
         resizeObserver.disconnect();
         resizeObserver = null;
@@ -1026,6 +1226,9 @@ export function createPixiStage(
       emberLayer = null;
       particleLayer = null;
       nightOverlayLayer = null;
+      campNavLayer = null;
+      leftArrowBtn = null;
+      rightArrowBtn = null;
       fxLayer = null;
     },
   };

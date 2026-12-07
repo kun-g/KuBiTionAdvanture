@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.23",
+      "release": "kubition-m30-panoramic-camp-and-labels.zip",
+      "syncedAt": "2026-12-07T12:04:25.259Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/28",
+      "notes": "M25: 100% Make Table Icons (60/60, 78 Total) & Bonfire-Merged Camp Cooker；M26: Full-Bleed RPG Bag Cells, Full-Height Sub-Views, Pure Tripod Cooker & Clean Camp Canvas；M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Subtle Plots & Tripod Cooker Cache-Bust；M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Driven Building Labels"
+    },
+    {
       "version": "v0.1.22",
       "release": "kubition-m29-bed-tiers-and-cook-icons.zip",
       "syncedAt": "2026-12-07T11:57:04.246Z",

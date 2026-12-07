@@ -103,6 +103,9 @@ export interface CampBuildingView {
   readonly requirements: readonly RequirementView[];
   readonly owned: boolean;
   readonly level: number;
+  readonly hasUpgradeChain: boolean;
+  readonly upgradeLevel: number;
+  readonly displayLabel: string;
   readonly unlocked: boolean;
   readonly canBuild: boolean;
   readonly canExecute: boolean;
@@ -605,6 +608,14 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   const bigBoxItems = projectContainerItems(bigBoxRaw.items, state, equippedIds, catalog);
   const bigBoxUsed = bigBoxItems.length;
 
+  const upgradeLevelByBase = new Map<string, number>();
+  for (const chainId of catalog.listBuildingUpgradeChains?.() ?? []) {
+    const baseId = chainId.replace(/Update$/, '');
+    const ownedList = state.buildingUpgrades?.[chainId] ?? [];
+    upgradeLevelByBase.set(baseId, ownedList.length);
+  }
+  const bedTierLabel = previewSleepRecovery(state, 1, catalog).tierLabel;
+
   const camp: CampBuildingView[] = catalog
     .listBuildingIds()
     .map((buildingId): CampBuildingView | null => {
@@ -616,11 +627,49 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       const bState = state.buildings[buildingId] ?? { owned: false, level: 0 };
       const unlocked = isBuildingUnlocked(state, def);
       const req = def.require ?? {};
-      const prereqLabel = def.building && !state.buildings[def.building]?.owned
-        ? `需先建造 ${catalog.getBuilding(def.building)?.name ?? def.building}`
-        : def.science && !state.player.skills[def.science]
-          ? `需先研发 ${catalog.getScience(def.science)?.name ?? def.science}`
-          : undefined;
+      const prereqLabel =
+        def.building && !state.buildings[def.building]?.owned
+          ? `需先建造 ${catalog.getBuilding(def.building)?.name ?? def.building}`
+          : def.science && !state.player.skills[def.science]
+            ? `需先研发 ${catalog.getScience(def.science)?.name ?? def.science}`
+            : undefined;
+      const role: CampBuildingView['role'] =
+        buildingId === catalog.initialLoadout.bigBoxBuildingId
+          ? 'storage'
+          : buildingId === catalog.initialLoadout.farmBuildingId
+            ? 'farm'
+            : buildingId === catalog.initialLoadout.campTrapBuildingId
+              ? 'trap'
+              : buildingId === catalog.initialLoadout.alcoBuildingId
+                ? 'alco'
+                : buildingId === catalog.initialLoadout.wellBuildingId
+                  ? 'well'
+                  : buildingId === catalog.initialLoadout.toiletBuildingId
+                    ? 'toilet'
+                    : buildingId === 'build'
+                      ? 'build'
+                      : buildingId.toLowerCase().includes('sleep')
+                        ? 'sleep'
+                        : buildingId.toLowerCase().includes('cook')
+                          ? 'cooker'
+                          : buildingId.toLowerCase().includes('science')
+                            ? 'science'
+                            : buildingId.toLowerCase().includes('alchemy')
+                              ? 'alchemy'
+                              : buildingId.toLowerCase().includes('magic')
+                                ? 'magic'
+                                : buildingId.toLowerCase().includes('make')
+                                  ? 'make'
+                                  : 'other';
+      const hasUpgradeChain = upgradeLevelByBase.has(buildingId);
+      const upgradeLevel = upgradeLevelByBase.get(buildingId) ?? 0;
+      const displayLabel = !hasUpgradeChain
+        ? def.name
+        : role === 'sleep'
+          ? bedTierLabel
+          : upgradeLevel > 0
+            ? `${def.name} Lv.${upgradeLevel}`
+            : def.name;
       return {
         buildingId,
         name: def.name,
@@ -629,6 +678,9 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         requirements: mapReqList(state, req, catalog),
         owned: bState.owned,
         level: bState.level,
+        hasUpgradeChain,
+        upgradeLevel,
+        displayLabel,
         unlocked,
         canBuild: state.scene.current === 'home' && unlocked && hasRequiredItems(state, req),
         canExecute: state.scene.current === 'home' && unlocked && hasRequiredItems(state, req),
@@ -640,34 +692,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
               : !hasRequiredItems(state, req)
                 ? '材料不足'
                 : undefined,
-        role:
-          buildingId === catalog.initialLoadout.bigBoxBuildingId
-            ? 'storage'
-            : buildingId === catalog.initialLoadout.farmBuildingId
-              ? 'farm'
-              : buildingId === catalog.initialLoadout.campTrapBuildingId
-                ? 'trap'
-                : buildingId === catalog.initialLoadout.alcoBuildingId
-                  ? 'alco'
-                  : buildingId === catalog.initialLoadout.wellBuildingId
-                    ? 'well'
-                    : buildingId === catalog.initialLoadout.toiletBuildingId
-                      ? 'toilet'
-                      : buildingId === 'build'
-                        ? 'build'
-                        : buildingId.toLowerCase().includes('sleep')
-                          ? 'sleep'
-                          : buildingId.toLowerCase().includes('cook')
-                            ? 'cooker'
-                            : buildingId.toLowerCase().includes('science')
-                              ? 'science'
-                              : buildingId.toLowerCase().includes('alchemy')
-                                ? 'alchemy'
-                                : buildingId.toLowerCase().includes('magic')
-                                  ? 'magic'
-                                  : buildingId.toLowerCase().includes('make')
-                                    ? 'make'
-                                    : 'other',
+        role,
         ...(prereqLabel ? { prereqLabel } : {}),
       };
     })
