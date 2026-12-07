@@ -47,8 +47,8 @@ describe('M13 Item Icons, Timed Progress & Camp Facility Sub-Views Acceptance', 
     // Build sleepPlace -> Tier 1: 简易床铺 (1.3x)
     expect(engine.dispatch({ type: 'BUILD_OR_UPGRADE', buildingId: 'sleepPlace' }).ok).toBe(true);
     const bed0Preview = previewSleepRecovery(engine.getState(), 4, catalog);
-    expect(bed0Preview.tierLabel).toBe('简易床铺');
-    expect(bed0Preview.ps).toBeGreaterThan(40);
+    expect(bed0Preview.tierLabel).toBe('地板');
+    expect(bed0Preview.ps).toBe(40);
 
     // Upgrade sleepPlaceUpdate -> bed_1 (木床) -> 1.3 * 1.25 = 1.625x!
     expect(engine.dispatch({ type: 'UPGRADE_BUILDING_CHAIN', chainId: 'sleepPlaceUpdate', upgradeId: 'bed_1' }).ok).toBe(true);

@@ -85,6 +85,11 @@ function formatEventLog(ev: DomainEvent): LogEntry | null {
       return { text: `消耗物资：${ev.itemId} ×${ev.count}`, tone: 'info' };
     case 'ITEMS_TRANSFERRED':
       return { text: `转移物资：${ev.itemId} ×${ev.count}（${ev.fromBox === 'bag' ? '背包 → 大箱子' : '大箱子 → 背包'}）`, tone: 'system' };
+    case 'ITEM_BROKEN':
+      return {
+        text: `你的 ${ev.name} 损坏了！${ev.replacedWithSpare ? '（已自动切换备用件）' : '（已自动卸下）'}`,
+        tone: 'danger',
+      };
     case 'BUILDING_CHANGED':
       return { text: `营地建筑已建成/升级至 Lv.${ev.newLevel}`, tone: 'gain' };
     case 'BUILDING_UPGRADED':
@@ -190,6 +195,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [trampModalOpen, setTrampModalOpen] = useState(false);
   const [trampFeedback, setTrampFeedback] = useState<string | null>(null);
   const [activeFacilityId, setActiveFacilityId] = useState<string | null>(null);
+  const [highlightedBuildId, setHighlightedBuildId] = useState<string | null>(null);
+  const [selectedStationRecipeId, setSelectedStationRecipeId] = useState<string | null>(null);
+  const [batchCount, setBatchCount] = useState<number>(1);
   const [sleepHoursInput, setSleepHoursInput] = useState<number>(6);
   const [activeProgress, setActiveProgress] = useState<{ label: string; hours: number; pct: number } | null>(null);
   const progressCommitRef = useRef<(() => void) | null>(null);
@@ -220,7 +228,13 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       case 'CRAFT_ITEM': {
         const rec = curVm.studio[cmd.station].find((r) => r.id === cmd.recipeId);
         if (!rec) return { ok: false, reason: '未知配方' };
-        if (!rec.canExecute) return { ok: false, reason: rec.disabledReason === '材料不足' ? formatMissingReqs(rec.requirements) : (rec.disabledReason ?? '当前无法制作') };
+        const n = Math.floor(cmd.count ?? 1);
+        if (!Number.isFinite(n) || n < 1) return { ok: false, reason: '制造数量需至少为 1' };
+        if (!rec.unlocked) return { ok: false, reason: rec.disabledReason ?? '尚未解锁该配方' };
+        if (n > rec.maxCraftable) {
+          const scaled = rec.requirements.map((q) => ({ name: q.name, have: q.have, need: q.need * n }));
+          return { ok: false, reason: formatMissingReqs(scaled) };
+        }
         return { ok: true };
       }
       case 'RESEARCH_SCIENCE': {
@@ -232,7 +246,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       case 'COOK_RECIPE': {
         const rec = curVm.studio.cook.find((r) => r.id === cmd.outputItemId);
         if (!rec) return { ok: false, reason: '未知食谱' };
-        if (!rec.canExecute) return { ok: false, reason: rec.disabledReason === '食材不足' ? formatMissingReqs(rec.requirements) : (rec.disabledReason ?? '当前无法烹饪') };
+        const n = Math.floor(cmd.count ?? 1);
+        if (!Number.isFinite(n) || n < 1) return { ok: false, reason: '烹饪数量需至少为 1' };
+        if (n > rec.maxCraftable) {
+          const scaled = rec.requirements.map((q) => ({ name: q.name, have: q.have, need: q.need * n }));
+          return { ok: false, reason: formatMissingReqs(scaled) };
+        }
         return { ok: true };
       }
       case 'BUILD_OR_UPGRADE': {
@@ -293,6 +312,16 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         if (cmd.action === 'shower' && (!curVm.facilities.toilet.hasShower || curVm.facilities.toilet.showerCooldown > 0)) return { ok: false, reason: '当前无法淋浴' };
         return { ok: true };
       }
+      case 'SLEEP': {
+        const h = Math.max(1, Math.min(12, Math.floor(cmd.hours)));
+        if (curVm.sleepSummary.isWinter && !curVm.sleepSummary.hasHeatedBed) {
+          return { ok: false, reason: '冬季睡觉需要先研发 [火炕]' };
+        }
+        if (curVm.sleepSummary.isWinter && curVm.sleepSummary.fuelHave < h) {
+          return { ok: false, reason: `冬季生火燃料不足（需要 ${curVm.sleepSummary.fuelItemName} ${curVm.sleepSummary.fuelHave}/${h}）` };
+        }
+        return { ok: true };
+      }
       case 'TRANSFER_ITEM':
       case 'TRANSFER_MATERIALS_TO_BOX':
       case 'TOGGLE_SECURITY_ITEM': {
@@ -333,7 +362,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       }
       case 'COOK_RECIPE': {
         const rec = curVm.studio.cook.find((r) => r.id === cmd.outputItemId);
-        return rec?.timeCostHours ?? 1;
+        const unit = rec?.timeCostHours ?? 1;
+        const n = Math.max(1, Math.floor(cmd.count ?? 1));
+        return Math.max(0.1, Math.round(unit * n * 100) / 100);
       }
       default:
         return 0;
@@ -400,6 +431,31 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
     }
   };
 
+  const handleItemRightClick = (
+    e: React.MouseEvent,
+    item: GameViewModel['bag']['items'][number],
+    sourceBox: 'bag' | 'bigBox'
+  ): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedBagItemId(item.itemId);
+    if (sourceBox === 'bag') {
+      if (item.canUse) {
+        dispatchWithFeedback({ type: 'USE_ITEM', itemId: item.itemId }, `使用 ${item.name}`);
+      } else if (item.equipped && item.equipSlot) {
+        dispatchWithFeedback({ type: 'UNEQUIP_SLOT', slot: item.equipSlot }, `卸下 ${item.name}`);
+      } else if (item.canEquip) {
+        dispatchWithFeedback({ type: 'EQUIP_ITEM', itemId: item.itemId }, `装备 ${item.name}`);
+      } else if (vm.bigBox.accessible) {
+        dispatchWithFeedback({ type: 'TRANSFER_ITEM', fromBox: 'bag', toBox: 'bigBox', itemId: item.itemId, count: 1 }, `存入 ${item.name}`);
+      }
+      return;
+    }
+    if (vm.bigBox.accessible) {
+      dispatchWithFeedback({ type: 'TRANSFER_ITEM', fromBox: 'bigBox', toBox: 'bag', itemId: item.itemId, count: 1 }, `取出 ${item.name}`);
+    }
+  };
+
   useEffect(() => {
     const manifest = injectedManifest ?? createFallbackAssetManifest();
     const stage = createPixiStage(
@@ -407,6 +463,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       (cmd) => dispatchWithFeedback(cmd, '执行指令中...'),
       (buildingId) => {
         setActiveFacilityId(buildingId);
+        setSideTab('bag');
+      },
+      (buildingId) => {
+        setHighlightedBuildId(buildingId);
+        setActiveFacilityId('__build__');
+        setOutboundMap(false);
         setSideTab('bag');
       }
     );
@@ -550,14 +612,35 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             {vm.scene.current === 'home' && !vm.battle && !vm.dungeon.active && (
-              <button
-                type="button"
-                className={`kr2d-btn ${outboundMap ? '' : 'primary'}`}
-                style={{ padding: '4px 12px', fontSize: 12 }}
-                onClick={() => setOutboundMap((v) => !v)}
-              >
-                {outboundMap ? '返回营地' : '出门'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={`kr2d-btn ${activeFacilityId === '__build__' ? 'primary' : ''}`}
+                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  onClick={() => {
+                    if (activeFacilityId === '__build__') {
+                      setActiveFacilityId(null);
+                    } else {
+                      setHighlightedBuildId(null);
+                      setOutboundMap(false);
+                      setActiveFacilityId('__build__');
+                    }
+                  }}
+                >
+                  {activeFacilityId === '__build__' ? '返回营地' : '建造'}
+                </button>
+                <button
+                  type="button"
+                  className={`kr2d-btn ${outboundMap ? '' : 'primary'}`}
+                  style={{ padding: '4px 12px', fontSize: 12 }}
+                  onClick={() => {
+                    setActiveFacilityId(null);
+                    setOutboundMap((v) => !v);
+                  }}
+                >
+                  {outboundMap ? '返回营地' : '出门'}
+                </button>
+              </>
             )}
             {vm.scene.current === 'place' && !vm.battle && (
               <button
@@ -760,6 +843,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       {vm.groundLoot.map((g) => (
                         <div
                           key={g.itemId}
+                          title="右键快捷拾取"
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            dispatchWithFeedback({ type: 'TAKE_GROUND_LOOT', itemId: g.itemId, count: 'all' }, `拾取 ${g.name}`);
+                          }}
                           style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -830,7 +919,102 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               </div>
             )}
 
-            {vm.scene.current === 'home' && activeFacilityId && !vm.battle && !vm.dungeon.active && (() => {
+            {vm.scene.current === 'home' && !outboundMap && !vm.battle && !vm.dungeon.active && activeFacilityId === '__build__' && (() => {
+              const buildList = vm.camp.filter((b) => !b.owned || b.buildingId === highlightedBuildId);
+              return (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 10,
+                    zIndex: 8,
+                    background: 'rgba(20, 18, 15, 0.95)',
+                    border: '1px solid #574636',
+                    borderRadius: 10,
+                    padding: 14,
+                    overflowY: 'auto',
+                    color: '#F2EDE4',
+                    backdropFilter: 'blur(4px)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B' }}>
+                    <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>
+                      🔨 营地建造（待建 {vm.camp.filter((b) => !b.owned).length} 项）
+                    </strong>
+                    <button
+                      type="button"
+                      className="kr2d-btn"
+                      style={{ padding: '4px 10px', fontSize: 11.5 }}
+                      onClick={() => setActiveFacilityId(null)}
+                    >
+                      ← 返回营地
+                    </button>
+                  </div>
+
+                  {buildList.length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: '#4ADE80', padding: '16px 0' }}>
+                      营地全部基础设施均已建造完成！
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {buildList.map((b, idx) => {
+                        const vis = artManifest.resolveBuilding(b.buildingId, idx);
+                        const isHi = highlightedBuildId === b.buildingId;
+                        return (
+                          <div
+                            key={b.buildingId}
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'minmax(110px, 1fr) minmax(110px, 1.1fr) minmax(130px, 1.5fr) auto',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '8px 10px',
+                              borderRadius: 8,
+                              background: isHi ? '#26201B' : '#141210',
+                              border: `1px solid ${isHi ? '#D95D24' : '#2C2722'}`,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                              {vis.spriteUrl && (
+                                <img src={vis.spriteUrl} alt={b.name} style={{ width: 28, height: 28, objectFit: 'contain', flexShrink: 0 }} />
+                              )}
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: 12.5, fontWeight: 700, color: b.owned ? '#2DD4BF' : '#F2EDE4' }}>{b.name}</div>
+                                <div style={{ fontSize: 10.5, color: '#A69C8E' }}>耗时 {b.timeNeed}h</div>
+                              </div>
+                            </div>
+                            <div style={{ fontSize: 11, lineHeight: 1.35 }}>
+                              {b.requirements.map((q) => (
+                                <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6, display: 'inline-block' }}>
+                                  {q.name} {q.have}/{q.need}
+                                </span>
+                              ))}
+                              {!b.unlocked && b.prereqLabel && (
+                                <div style={{ fontSize: 10.5, color: '#EAB308', marginTop: 2 }}>{b.prereqLabel}</div>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 11, color: '#C4BCB0', lineHeight: 1.35 }}>
+                              {b.desc || '营地生存设施。'}
+                            </div>
+                            <button
+                              type="button"
+                              className={`kr2d-btn ${b.canBuild ? 'primary' : ''}`}
+                              disabled={!b.canBuild || b.owned}
+                              title={b.disabledReason}
+                              style={{ padding: '4px 12px', fontSize: 11.5 }}
+                              onClick={() => dispatchWithFeedback({ type: 'BUILD_OR_UPGRADE', buildingId: b.buildingId }, `建造 ${b.name}`)}
+                            >
+                              {b.owned ? '已建' : !b.unlocked ? '未解锁' : b.canBuild ? '建造' : '材料不足'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {vm.scene.current === 'home' && activeFacilityId && activeFacilityId !== '__build__' && !vm.battle && !vm.dungeon.active && (() => {
               const facBld = vm.camp.find((b) => b.buildingId === activeFacilityId);
               const upgradeChain = vm.upgrades.find((u) => u.baseBuildingId === activeFacilityId);
               const renderUpgradeBar = () =>
@@ -915,38 +1099,57 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     </button>
                   </div>
 
-                  {role === 'sleep' && (
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: 10, borderRadius: 8, background: '#141210', border: '1px solid #36312B' }}>
-                        <div style={{ fontSize: 12.5 }}>
-                          预计恢复：
-                          <span style={{ color: '#4ADE80', marginLeft: 6 }}>体力 +{Math.round(vm.sleepSummary.perHourPs * sleepHoursInput)}</span>
-                          <span style={{ color: '#F87171', marginLeft: 8 }}>生命 +{Math.round(vm.sleepSummary.perHourHp * sleepHoursInput)}</span>
-                          <span style={{ color: '#38BDF8', marginLeft: 8 }}>精神 +{Math.round(vm.sleepSummary.perHourSan * sleepHoursInput)}</span>
+                  {role === 'sleep' && (() => {
+                    const estPs = Math.floor(sleepHoursInput * 10 * vm.sleepSummary.sleepBonus);
+                    const estHp = Math.floor(sleepHoursInput * 0.5 * vm.sleepSummary.sleepBonus);
+                    const estSan = Math.floor(sleepHoursInput * 0.5 * vm.sleepSummary.sleepBonus);
+                    const winterFuelOk = !vm.sleepSummary.isWinter || (vm.sleepSummary.hasHeatedBed && vm.sleepSummary.fuelHave >= sleepHoursInput);
+                    const canSleepNow = vm.sleepSummary.canSleep && winterFuelOk;
+                    return (
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: 10, borderRadius: 8, background: '#141210', border: '1px solid #36312B' }}>
+                          <div style={{ fontSize: 12.5 }}>
+                            预计恢复：
+                            <span style={{ color: '#4ADE80', marginLeft: 6 }}>体力 {estPs}</span>
+                            <span style={{ color: '#F87171', marginLeft: 8 }}>生命 {estHp}</span>
+                            <span style={{ color: '#38BDF8', marginLeft: 8 }}>精神 {estSan}</span>
+                            {vm.sleepSummary.isWinter && vm.sleepSummary.hasHeatedBed && (
+                              <span style={{ color: '#F59E0B', marginLeft: 8 }}>
+                                需 {vm.sleepSummary.fuelItemName} {vm.sleepSummary.fuelHave}/{sleepHoursInput} · 体温 +10
+                              </span>
+                            )}
+                          </div>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginLeft: 'auto' }}>
+                            耗时(小时)：
+                            <input
+                              type="number"
+                              min={1}
+                              max={12}
+                              value={sleepHoursInput}
+                              onChange={(e) => setSleepHoursInput(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
+                              style={{ width: 56, padding: '4px 6px', borderRadius: 6, background: '#1C1917', color: '#F2EDE4', border: '1px solid #574636', fontSize: 12.5 }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className={`kr2d-btn ${canSleepNow ? 'primary' : ''}`}
+                            disabled={!canSleepNow}
+                            title={!canSleepNow ? (vm.sleepSummary.disabledReason ?? '燃料不足') : undefined}
+                            style={{ padding: '5px 14px', fontSize: 12 }}
+                            onClick={() => dispatchWithFeedback({ type: 'SLEEP', hours: sleepHoursInput }, `休息睡眠 (${sleepHoursInput}h)`)}
+                          >
+                            睡觉
+                          </button>
                         </div>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginLeft: 'auto' }}>
-                          耗时(小时)：
-                          <input
-                            type="number"
-                            min={1}
-                            max={12}
-                            value={sleepHoursInput}
-                            onChange={(e) => setSleepHoursInput(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
-                            style={{ width: 56, padding: '4px 6px', borderRadius: 6, background: '#1C1917', color: '#F2EDE4', border: '1px solid #574636', fontSize: 12.5 }}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          className="kr2d-btn primary"
-                          style={{ padding: '5px 14px', fontSize: 12 }}
-                          onClick={() => dispatchWithFeedback({ type: 'SLEEP', hours: sleepHoursInput }, `休息睡眠 (${sleepHoursInput}h)`)}
-                        >
-                          睡觉
-                        </button>
+                        {vm.sleepSummary.isWinter && !vm.sleepSummary.hasHeatedBed && (
+                          <div style={{ marginTop: 6, fontSize: 11.5, color: '#F87171' }}>
+                            ❄ 冬季严寒，需先在科研台研发 [火炕] 后才可入睡。
+                          </div>
+                        )}
+                        {renderUpgradeBar()}
                       </div>
-                      {renderUpgradeBar()}
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {role === 'well' && (
                     <div>
@@ -991,36 +1194,47 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
                   {role === 'storage' && (
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 12, color: '#D6CFC2' }}>
-                          大箱子容量：{vm.bigBox.used}/{vm.bigBox.capacity} 格 · 保险箱防盗：{vm.securityBox.protectedItems.length}/{vm.securityBox.capacity}
+                          大箱子容量：{vm.bigBox.used}/{vm.bigBox.capacity} 格
                         </span>
-                        <button
-                          type="button"
-                          className="kr2d-btn"
-                          style={{ padding: '3px 8px', fontSize: 11 }}
-                          onClick={() => dispatchWithFeedback({ type: 'TRANSFER_MATERIALS_TO_BOX' }, '一键存材料')}
-                        >
-                          一键存背包材料
-                        </button>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="kr2d-btn primary"
+                            style={{ padding: '3px 9px', fontSize: 11 }}
+                            onClick={() => dispatchWithFeedback({ type: 'TRANSFER_MATERIALS_TO_BOX' }, '已全部放入材料')}
+                          >
+                            全部放入
+                          </button>
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '3px 9px', fontSize: 11 }}
+                            onClick={() => dispatchWithFeedback({ type: 'SORT_CONTAINER', boxId: 'bigBox' }, '大箱子整理完毕')}
+                          >
+                            整理
+                          </button>
+                        </div>
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 6 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 6 }}>
                         {vm.bigBox.items.length === 0 ? (
                           <div style={{ fontSize: 12, color: '#A69C8E' }}>大箱子为空，可在右侧背包存入物资。</div>
                         ) : (
                           vm.bigBox.items.map((it) => {
                             const icon = artManifest.resolveItemIcon(it.itemId);
-                            const locked = vm.securityBox.protectedItems.includes(it.itemId);
                             return (
-                              <div key={it.itemId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 7px', borderRadius: 6, background: '#141210', border: '1px solid #36312B' }}>
+                              <div
+                                key={it.itemId}
+                                title="右键快捷取入背包"
+                                onContextMenu={(e) => handleItemRightClick(e, it, 'bigBox')}
+                                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 7px', borderRadius: 6, background: '#141210', border: '1px solid #36312B', cursor: 'pointer' }}
+                              >
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                                   {icon && <img src={icon} alt={it.name} style={{ width: 24, height: 24, objectFit: 'contain' }} />}
-                                  <span style={{ fontSize: 12, color: bagItemColor(it) }}>{it.name} ×{it.count}</span>
+                                  <span style={{ fontSize: 12, color: bagItemColor(it), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.name} ×{it.count}</span>
                                 </div>
-                                <div style={{ display: 'flex', gap: 3 }}>
-                                  <button type="button" className="kr2d-btn" style={{ padding: '2px 5px', fontSize: 10 }} onClick={() => dispatchWithFeedback({ type: 'TRANSFER_ITEM', fromBox: 'bigBox', toBox: 'bag', itemId: it.itemId, count: 1 })}>取1</button>
-                                  <button type="button" className={`kr2d-btn ${locked ? 'primary' : ''}`} style={{ padding: '2px 5px', fontSize: 10 }} onClick={() => dispatchWithFeedback({ type: 'TOGGLE_SECURITY_ITEM', itemId: it.itemId })}>{locked ? '🔒' : '🔓'}</button>
-                                </div>
+                                <button type="button" className="kr2d-btn" style={{ padding: '2px 6px', fontSize: 10.5 }} onClick={() => dispatchWithFeedback({ type: 'TRANSFER_ITEM', fromBox: 'bigBox', toBox: 'bag', itemId: it.itemId, count: 1 })}>取1</button>
                               </div>
                             );
                           })
@@ -1090,50 +1304,216 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     </div>
                   )}
 
-                  {stationKey && (
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                        <input
-                          type="text"
-                          value={filterText}
-                          onChange={(e) => setFilterText(e.target.value)}
-                          placeholder="搜索配方..."
-                          style={{ flex: 1, padding: '4px 8px', borderRadius: 6, background: '#141210', color: '#F2EDE4', border: '1px solid #36312B', fontSize: 12 }}
-                        />
-                        <label style={{ fontSize: 11, color: '#A69C8E', display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <input type="checkbox" checked={showLockedRecipes} onChange={(e) => setShowLockedRecipes(e.target.checked)} />
-                          显示未解锁
-                        </label>
-                      </div>
-                      {vm.studio[stationKey]
-                        .filter((r) => (showLockedRecipes || r.unlocked) && (!filterText.trim() || r.name.includes(filterText.trim())))
-                        .slice(0, 25)
-                        .map((r) => (
-                          <div className="kr2d-row" key={r.id}>
-                            <div>
-                              <div style={{ fontSize: 12.5, fontWeight: 600 }}>{r.name} <span style={{ fontSize: 10.5, color: '#A69C8E' }}>({r.timeCostHours}h)</span></div>
-                              <div style={{ fontSize: 11 }}>
-                                {r.requirements.map((q) => (
-                                  <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
-                                    {q.name} {q.have}/{q.need}
-                                  </span>
-                                ))}
-                              </div>
+                  {stationKey && (() => {
+                    const isBatchWorkshop = stationKey === 'make' || stationKey === 'cook' || stationKey === 'alchemy' || stationKey === 'magic';
+                    const filteredRecipes = vm.studio[stationKey]
+                      .filter((r) => (showLockedRecipes || r.unlocked) && (!filterText.trim() || r.name.includes(filterText.trim()) || r.desc.includes(filterText.trim())));
+                    const activeRec = isBatchWorkshop
+                      ? (filteredRecipes.find((r) => r.id === selectedStationRecipeId) ?? filteredRecipes[0] ?? null)
+                      : null;
+                    const safeCount = Math.max(1, Math.floor(batchCount || 1));
+                    const batchTotalHours = activeRec ? Math.max(0.1, Math.round(activeRec.timeCostHours * safeCount * 100) / 100) : 0;
+                    const batchCanExec = Boolean(activeRec && activeRec.unlocked && activeRec.canExecute && safeCount >= 1 && safeCount <= activeRec.maxCraftable);
+                    const batchCommand: GameCommand | null = activeRec
+                      ? stationKey === 'cook'
+                        ? { type: 'COOK_RECIPE', outputItemId: activeRec.id, count: safeCount }
+                        : { type: 'CRAFT_ITEM', station: stationKey as 'make' | 'alchemy' | 'magic', recipeId: activeRec.id, count: safeCount }
+                      : null;
+
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <input
+                            type="text"
+                            value={filterText}
+                            onChange={(e) => setFilterText(e.target.value)}
+                            placeholder="搜索配方或描述..."
+                            style={{ flex: 1, padding: '4px 8px', borderRadius: 6, background: '#141210', color: '#F2EDE4', border: '1px solid #36312B', fontSize: 12 }}
+                          />
+                          <label style={{ fontSize: 11, color: '#A69C8E', display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <input type="checkbox" checked={showLockedRecipes} onChange={(e) => setShowLockedRecipes(e.target.checked)} />
+                            显示未解锁
+                          </label>
+                        </div>
+
+                        {isBatchWorkshop ? (
+                          <>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 260, overflowY: 'auto', paddingRight: 2 }}>
+                              {filteredRecipes.slice(0, 40).map((r) => {
+                                const isSel = activeRec?.id === r.id;
+                                const icon = artManifest.resolveItemIcon(r.id);
+                                return (
+                                  <div
+                                    key={r.id}
+                                    onClick={() => {
+                                      setSelectedStationRecipeId(r.id);
+                                      setBatchCount(1);
+                                    }}
+                                    style={{
+                                      display: 'grid',
+                                      gridTemplateColumns: 'minmax(110px, 1.1fr) minmax(110px, 1.1fr) minmax(130px, 1.5fr) auto',
+                                      alignItems: 'center',
+                                      gap: 8,
+                                      padding: '6px 8px',
+                                      borderRadius: 7,
+                                      background: isSel ? '#26201B' : '#141210',
+                                      border: `1px solid ${isSel ? '#D95D24' : '#2C2722'}`,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                      {icon && <img src={icon} alt={r.name} style={{ width: 24, height: 24, objectFit: 'contain', flexShrink: 0 }} />}
+                                      <div style={{ minWidth: 0 }}>
+                                        <div style={{ fontSize: 12, fontWeight: 700, color: r.unlocked ? '#F2EDE4' : '#78716C', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                          {r.name}{r.yieldAmount > 1 ? ` ×${r.yieldAmount}` : ''}
+                                        </div>
+                                        <div style={{ fontSize: 10.5, color: '#A69C8E' }}>{formatHoursLabel(r.timeCostHours)}</div>
+                                      </div>
+                                    </div>
+                                    <div style={{ fontSize: 11, lineHeight: 1.35 }}>
+                                      {r.requirements.map((q) => (
+                                        <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6, display: 'inline-block' }}>
+                                          {q.name} {q.have}/{q.need}
+                                        </span>
+                                      ))}
+                                    </div>
+                                    <div style={{ fontSize: 11, color: '#C4BCB0', lineHeight: 1.35 }}>
+                                      {r.desc || '普通生存成品。'}
+                                    </div>
+                                    <span style={{ fontSize: 10.5, fontWeight: 700, color: r.maxCraftable > 0 ? '#4ADE80' : '#78716C', whiteSpace: 'nowrap' }}>
+                                      {!r.unlocked ? '未解锁' : r.maxCraftable > 0 ? `可造 ${r.maxCraftable}` : '缺料'}
+                                    </span>
+                                  </div>
+                                );
+                              })}
                             </div>
-                            <button
-                              type="button"
-                              className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
-                              disabled={!r.canExecute}
-                              title={r.disabledReason}
-                              onClick={() => dispatchWithFeedback(r.command, r.name)}
-                            >
-                              {r.completed ? '已研发' : r.unlocked ? (r.canExecute ? (stationKey === 'science' ? '研发' : stationKey === 'cook' ? '烹饪' : '制作') : (r.disabledReason ?? '材料不足')) : '未解锁'}
-                            </button>
-                          </div>
-                        ))}
-                      {role === 'cooker' && renderUpgradeBar()}
-                    </div>
-                  )}
+
+                            {activeRec && batchCommand && (
+                              <div
+                                style={{
+                                  marginTop: 4,
+                                  padding: '10px 12px',
+                                  borderRadius: 8,
+                                  background: '#141210',
+                                  border: '1px solid #574636',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 8,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <span style={{ fontSize: 11, color: '#A69C8E' }}>清单</span>
+                                    <strong style={{ fontSize: 13, color: '#FDE68A' }}>
+                                      {activeRec.name}{activeRec.yieldAmount > 1 ? ` (每次×${activeRec.yieldAmount})` : ''}
+                                    </strong>
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                    <span style={{ fontSize: 11, color: '#A69C8E', marginRight: 2 }}>个数</span>
+                                    <button
+                                      type="button"
+                                      className="kr2d-btn"
+                                      style={{ padding: '2px 7px', fontSize: 11 }}
+                                      onClick={() => setBatchCount((c) => Math.max(1, c - 1))}
+                                    >
+                                      -
+                                    </button>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={99}
+                                      value={safeCount}
+                                      onChange={(e) => setBatchCount(Math.max(1, Math.min(99, Math.floor(Number(e.target.value) || 1))))}
+                                      style={{
+                                        width: 48,
+                                        padding: '2px 5px',
+                                        borderRadius: 5,
+                                        background: '#1C1917',
+                                        color: safeCount > activeRec.maxCraftable ? '#F87171' : '#F2EDE4',
+                                        border: `1px solid ${safeCount > activeRec.maxCraftable ? '#F87171' : '#574636'}`,
+                                        fontSize: 12,
+                                        textAlign: 'center',
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="kr2d-btn"
+                                      style={{ padding: '2px 7px', fontSize: 11 }}
+                                      onClick={() => setBatchCount((c) => Math.min(Math.max(1, activeRec.maxCraftable || 99), c + 1))}
+                                    >
+                                      +
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="kr2d-btn"
+                                      style={{ padding: '2px 7px', fontSize: 11 }}
+                                      disabled={activeRec.maxCraftable < 1}
+                                      onClick={() => setBatchCount(Math.max(1, activeRec.maxCraftable))}
+                                    >
+                                      最大({activeRec.maxCraftable})
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                                  <div style={{ fontSize: 11.5, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                                    <span style={{ color: '#A69C8E' }}>总消耗：</span>
+                                    {activeRec.requirements.map((q) => {
+                                      const totalNeed = q.need * safeCount;
+                                      return (
+                                        <span key={q.itemId} style={{ color: q.have >= totalNeed ? '#4ADE80' : '#F87171', fontWeight: 600 }}>
+                                          {q.name} {totalNeed}/{q.have}
+                                        </span>
+                                      );
+                                    })}
+                                    <span style={{ color: '#A69C8E', marginLeft: 4 }}>
+                                      总耗时：<strong style={{ color: '#FDE68A' }}>{formatHoursLabel(batchTotalHours)}</strong>
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className={`kr2d-btn ${batchCanExec ? 'primary' : ''}`}
+                                    disabled={!batchCanExec}
+                                    title={!batchCanExec ? (safeCount > activeRec.maxCraftable ? '材料不足' : activeRec.disabledReason) : undefined}
+                                    style={{ padding: '5px 16px', fontSize: 12 }}
+                                    onClick={() => dispatchWithFeedback(batchCommand, `${stationKey === 'cook' ? '烹饪' : '制作'} ${activeRec.name} ×${safeCount}`)}
+                                  >
+                                    执行
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          filteredRecipes.slice(0, 25).map((r) => (
+                            <div className="kr2d-row" key={r.id}>
+                              <div>
+                                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{r.name} <span style={{ fontSize: 10.5, color: '#A69C8E' }}>({formatHoursLabel(r.timeCostHours)})</span></div>
+                                {r.desc && <div style={{ fontSize: 11, color: '#C4BCB0', marginTop: 1 }}>{r.desc}</div>}
+                                <div style={{ fontSize: 11 }}>
+                                  {r.requirements.map((q) => (
+                                    <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
+                                      {q.name} {q.have}/{q.need}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
+                                disabled={!r.canExecute}
+                                title={r.disabledReason}
+                                onClick={() => dispatchWithFeedback(r.command, r.name)}
+                              >
+                                {r.completed ? '已研发' : r.unlocked ? (r.canExecute ? '研发' : (r.disabledReason ?? '材料不足')) : '未解锁'}
+                              </button>
+                            </div>
+                          ))
+                        )}
+                        {role === 'cooker' && renderUpgradeBar()}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })()}
@@ -1309,7 +1689,17 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     离开地点或回家时，未收入背包的物资将自动丢弃；背包满时请先到「背包」丢弃多余物品。
                   </div>
                   {vm.groundLoot.map((g) => (
-                    <div className="kr2d-row" key={g.itemId} style={{ padding: '5px 0' }}>
+                    <div
+                      className="kr2d-row"
+                      key={g.itemId}
+                      title="右键快捷拾取"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        dispatchWithFeedback({ type: 'TAKE_GROUND_LOOT', itemId: g.itemId, count: 'all' }, `拾取 ${g.name}`);
+                      }}
+                      style={{ padding: '5px 0', cursor: 'pointer' }}
+                    >
                       <div style={{ fontSize: 12.5, fontWeight: 600 }}>
                         {g.name} <span style={{ color: '#4ADE80' }}>×{g.count}</span>
                       </div>
@@ -2076,7 +2466,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       type="button"
                       className={`kr2d-bag-cell ${selectedBagItem?.itemId === item.itemId ? 'selected' : ''}`}
                       onClick={() => setSelectedBagItemId(item.itemId)}
-                      title={`${item.name} ×${item.count}`}
+                      onContextMenu={(e) => handleItemRightClick(e, item, activeBoxId)}
+                      title={`${item.name} ×${item.count}（右键快捷${activeBoxId === 'bag' ? (item.canUse ? '使用' : item.equipped ? '卸下' : item.canEquip ? '装备' : '存入') : '取出'}）`}
                     >
                       {item.equipped && <span className="kr2d-bag-equipped" title="已装备" />}
                       <div className="kr2d-bag-icon-wrap">
@@ -2161,7 +2552,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             丢弃
                           </button>
                         )}
-                        {selectedBagItem.equipType && !selectedBagItem.equipped && (
+                        {selectedBagItem.canEquip && !selectedBagItem.equipped && (
                           <button
                             type="button"
                             className="kr2d-btn"
@@ -2169,6 +2560,16 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             onClick={() => dispatchWithFeedback({ type: 'EQUIP_ITEM', itemId: selectedBagItem.itemId }, `装备 ${selectedBagItem.name}`)}
                           >
                             装备
+                          </button>
+                        )}
+                        {selectedBagItem.equipped && selectedBagItem.equipSlot && (
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '4px 9px', fontSize: 11 }}
+                            onClick={() => dispatchWithFeedback({ type: 'UNEQUIP_SLOT', slot: selectedBagItem.equipSlot! }, `卸下 ${selectedBagItem.name}`)}
+                          >
+                            卸下
                           </button>
                         )}
                         {vm.bigBox.accessible && (
@@ -2206,17 +2607,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             >
                               {activeBoxId === 'bag' ? '存5' : '取5'}
                             </button>
-                            <button
-                              type="button"
-                              className={`kr2d-btn ${vm.securityBox.protectedItems.includes(selectedBagItem.itemId) ? 'primary' : ''}`}
-                              style={{ padding: '4px 7px', fontSize: 11 }}
-                              title={`保险箱防盗格（已用 ${vm.securityBox.protectedItems.length}/${vm.securityBox.capacity}），标记后免疫强盗失窃`}
-                              onClick={() =>
-                                dispatchWithFeedback({ type: 'TOGGLE_SECURITY_ITEM', itemId: selectedBagItem.itemId })
-                              }
-                            >
-                              {vm.securityBox.protectedItems.includes(selectedBagItem.itemId) ? '🔒防盗中' : '🔓保险箱'}
-                            </button>
+
                             <button
                               type="button"
                               className="kr2d-btn"
@@ -2244,6 +2635,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     )}
                     <div style={{ fontSize: 12, color: '#D6CFC2', lineHeight: 1.5 }}>
                       {selectedBagItem.desc || '普通生存物资。'}
+                    </div>
+                    <div style={{ fontSize: 10.5, color: '#8C8275', marginTop: 4 }}>
+                      💡 右键道具格可快捷使用 / 装备 / 卸下{vm.bigBox.accessible ? ' / 转移' : ''}
                     </div>
                   </>
                 ) : (

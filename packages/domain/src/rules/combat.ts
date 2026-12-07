@@ -1,7 +1,7 @@
 import type { RandomPort } from '../prng.js';
 import type { CombatPreview, CombatWeaponPreview, DomainCatalogView, DomainEvent, ReincarnationRecord, WorldState } from '../state/world-state.js';
 import { createInitialWorldState } from '../state/world-state.js';
-import { addItemsToBox, consumeRequiredItems, getTotalItemCount, useConsumableItem } from './inventory.js';
+import { addItemsToBox, consumeItemDurability, consumeRequiredItems, getTotalItemCount, useConsumableItem } from './inventory.js';
 import { advanceTime, clampVital } from './time.js';
 
 export function startCombat(
@@ -369,11 +369,10 @@ export function resolveCombatAction(
       nextMstHp = Math.max(0, nextMstHp - playerDmg);
       events.push({ type: 'COMBAT_HIT', actor: 'player', damage: playerDmg, remainingHp: nextMstHp });
 
-      const nextDurable = { ...cur.player.durable };
-      if (weaponId && nextDurable[weaponId] !== undefined) {
-        nextDurable[weaponId] = Math.max(0, nextDurable[weaponId]! - 1);
-        events.push({ type: 'DURABILITY_CHANGED', itemId: weaponId, remaining: nextDurable[weaponId]! });
-        cur = { ...cur, player: { ...cur.player, durable: nextDurable } };
+      if (weaponId) {
+        const worn = consumeItemDurability(cur, weaponId, 1, catalog);
+        cur = worn.nextState;
+        events.push(...worn.events);
       }
     }
   }
@@ -420,6 +419,15 @@ export function resolveCombatAction(
   const mstDmg = Math.max(1, Math.round(cur.battle.monsterDamage * dmgTakenMul));
   const nextPlayerHp = clampVital(cur.player.vitals.hp - mstDmg, catalog.balance.MAX_STATE);
   events.push({ type: 'COMBAT_HIT', actor: 'monster', damage: mstDmg, remainingHp: nextPlayerHp });
+
+  for (const armorSlot of ['head', 'body', 'foot'] as const) {
+    const armorId = cur.player.equip[armorSlot];
+    if (armorId) {
+      const wornArmor = consumeItemDurability(cur, armorId, 1, catalog);
+      cur = wornArmor.nextState;
+      events.push(...wornArmor.events);
+    }
+  }
 
   const dead = nextPlayerHp <= 0;
   if (dead) {

@@ -26,7 +26,8 @@ interface EmberParticle {
 export function createPixiStage(
   manifest: AssetManifestPort,
   onDispatch: (cmd: GameCommand) => void,
-  onSelectBuilding?: (buildingId: string) => void
+  onSelectBuilding?: (buildingId: string) => void,
+  onOpenBuild?: (buildingId: string) => void
 ): PixiStageController {
   let app: Application | null = null;
   let rootLayer: Container | null = null;
@@ -246,6 +247,8 @@ export function createPixiStage(
       node.on('pointertap', () => {
         if (b.owned && onSelectBuilding) {
           onSelectBuilding(b.buildingId);
+        } else if (onOpenBuild) {
+          onOpenBuild(b.buildingId);
         } else {
           onDispatch({ type: 'BUILD_OR_UPGRADE', buildingId: b.buildingId });
         }

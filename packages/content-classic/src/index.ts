@@ -57,6 +57,8 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
       bossMonsterId: 'maou',
       reincarnationKeepLimit: 3,
       securityBoxScienceId: 'securityBox',
+      heatedBedScienceId: 'heatedBed',
+      fuelItemId: 'wood',
       elitePrefixId: 'upper',
       factions: [
         {
