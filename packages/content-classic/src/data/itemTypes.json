@@ -1,0 +1,50 @@
+{
+  "quest": {
+    "name": "特殊",
+    "color": "#ADAD73"
+  },
+  "special": {
+    "name": "技能提升",
+    "color": "#ADAD73"
+  },
+  "equip": {
+    "name": "装备",
+    "color": "#7E3558"
+  },
+  "food": {
+    "name": "食材",
+    "color": "#9694D8"
+  },
+  "weapon": {
+    "name": "武器",
+    "color": "#DD6820"
+  },
+  "cooked": {
+    "name": "食品",
+    "color": "#A67575"
+  },
+  "bullet": {
+    "name": "弹药",
+    "color": "#CBCB7D"
+  },
+  "met": {
+    "name": "材料",
+    "color": "#74AB6A"
+  },
+  "poizon": {
+    "name": "药剂",
+    "color": "#AB6DAB"
+  },
+  "tool": {
+    "name": "工具",
+    "color": "#222222"
+  },
+  "art": {
+    "name": "工艺品",
+    "color": "#116666"
+  },
+  "?": {
+    "name": "未知",
+    "color": "#000000"
+  }
+}

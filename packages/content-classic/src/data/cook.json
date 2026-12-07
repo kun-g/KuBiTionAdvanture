@@ -1,0 +1,518 @@
+[
+  {
+    "name": "magicBread",
+    "require": [
+      "bread",
+      "dust"
+    ]
+  },
+  {
+    "name": "iceWater",
+    "require": [
+      "water",
+      "ice"
+    ]
+  },
+  {
+    "name": "fireWater",
+    "require": [
+      "water",
+      "fire"
+    ]
+  },
+  {
+    "name": "hotWater",
+    "require": [
+      "water",
+      "wood"
+    ]
+  },
+  {
+    "name": "hotCoffee",
+    "require": [
+      "coffee",
+      "wood"
+    ]
+  },
+  {
+    "name": "salad",
+    "require": [
+      "flower",
+      "seed"
+    ]
+  },
+  {
+    "name": "salad",
+    "require": [
+      "veg",
+      "seed"
+    ]
+  },
+  {
+    "name": "salad",
+    "require": [
+      "veg",
+      "flower"
+    ]
+  },
+  {
+    "name": "salad",
+    "require": [
+      "veg",
+      "jam"
+    ]
+  },
+  {
+    "name": "salad",
+    "require": [
+      "veg",
+      "seed"
+    ]
+  },
+  {
+    "name": "salad",
+    "require": [
+      "seed",
+      "jam"
+    ]
+  },
+  {
+    "name": "vegMeat",
+    "require": [
+      "meat",
+      "veg"
+    ]
+  },
+  {
+    "name": "vegMeat",
+    "require": [
+      "meat",
+      "carrot"
+    ]
+  },
+  {
+    "name": "vegSalad",
+    "require": [
+      "veg",
+      "carrot"
+    ]
+  },
+  {
+    "name": "vegSalad",
+    "require": [
+      "salad",
+      "carrot"
+    ]
+  },
+  {
+    "name": "vegSalad",
+    "require": [
+      "salad",
+      "veg"
+    ]
+  },
+  {
+    "name": "vegSalad",
+    "require": [
+      "fruit",
+      "veg"
+    ]
+  },
+  {
+    "name": "meatSoap",
+    "require": [
+      "meat",
+      "water"
+    ]
+  },
+  {
+    "name": "vegSoap",
+    "require": [
+      "veg",
+      "water"
+    ]
+  },
+  {
+    "name": "vegSoap",
+    "require": [
+      "carrot",
+      "water"
+    ]
+  },
+  {
+    "name": "coffee",
+    "require": [
+      "water",
+      "seed"
+    ]
+  },
+  {
+    "name": "vodka",
+    "require": [
+      "water",
+      "alco"
+    ]
+  },
+  {
+    "name": "cocktail",
+    "require": [
+      "fruit",
+      "alco"
+    ]
+  },
+  {
+    "name": "juice",
+    "require": [
+      "water",
+      "fruit"
+    ]
+  },
+  {
+    "name": "juice",
+    "require": [
+      "water",
+      "jam"
+    ]
+  },
+  {
+    "name": "jam",
+    "require": [
+      "flower",
+      "fruit"
+    ]
+  },
+  {
+    "name": "jam",
+    "require": [
+      "seed",
+      "fruit"
+    ]
+  },
+  {
+    "name": "jam",
+    "require": [
+      "salad",
+      "fruit"
+    ]
+  },
+  {
+    "name": "jam",
+    "require": [
+      "ice",
+      "fruit"
+    ]
+  },
+  {
+    "name": "jam",
+    "require": [
+      "wheat",
+      "fruit"
+    ]
+  },
+  {
+    "name": "flowerTea",
+    "require": [
+      "water",
+      "flower"
+    ]
+  },
+  {
+    "name": "hotFlowerTea",
+    "require": [
+      "flowerTea",
+      "wood"
+    ]
+  },
+  {
+    "name": "jamBread",
+    "require": [
+      "jam",
+      "flour"
+    ]
+  },
+  {
+    "name": "jamBread",
+    "require": [
+      "jam",
+      "bread"
+    ]
+  },
+  {
+    "name": "fruitAlco",
+    "require": [
+      "juice",
+      "alco"
+    ]
+  },
+  {
+    "name": "fruitAlco",
+    "require": [
+      "juice",
+      "vodka"
+    ]
+  },
+  {
+    "name": "fruitAlco",
+    "require": [
+      "jam",
+      "alco"
+    ]
+  },
+  {
+    "name": "fruitAlco",
+    "require": [
+      "jam",
+      "vodka"
+    ]
+  },
+  {
+    "name": "mixJuice",
+    "require": [
+      "carrot",
+      "fruit"
+    ]
+  },
+  {
+    "name": "bread",
+    "require": [
+      "wheat",
+      "water"
+    ]
+  },
+  {
+    "name": "woodBread",
+    "require": [
+      "wood",
+      "bread"
+    ]
+  },
+  {
+    "name": "fruitBread",
+    "require": [
+      "fruit",
+      "bread"
+    ]
+  },
+  {
+    "name": "seedBread",
+    "require": [
+      "seed",
+      "bread"
+    ]
+  },
+  {
+    "name": "seedBread",
+    "require": [
+      "seed",
+      "flour"
+    ]
+  },
+  {
+    "name": "sandwich",
+    "require": [
+      "bread",
+      "veg"
+    ]
+  },
+  {
+    "name": "flowerBread",
+    "require": [
+      "bread",
+      "flower"
+    ]
+  },
+  {
+    "name": "hamburger",
+    "require": [
+      "bread",
+      "meat"
+    ]
+  },
+  {
+    "name": "fishHamburger",
+    "require": [
+      "bread",
+      "fish"
+    ]
+  },
+  {
+    "name": "bigHamburger",
+    "require": [
+      "hamburger",
+      "meat"
+    ]
+  },
+  {
+    "name": "hornBread",
+    "require": [
+      "horn",
+      "bread"
+    ]
+  },
+  {
+    "name": "boneMeat",
+    "require": [
+      "bone",
+      "meat"
+    ]
+  },
+  {
+    "name": "fullFamilyTong",
+    "require": [
+      "wing",
+      "meat"
+    ]
+  },
+  {
+    "name": "beanJelly",
+    "require": [
+      "herb",
+      "water"
+    ]
+  },
+  {
+    "name": "bakeWing",
+    "require": [
+      "wing",
+      "wood"
+    ]
+  },
+  {
+    "name": "boilEgg",
+    "require": [
+      "spiderEgg",
+      "water"
+    ]
+  },
+  {
+    "name": "hotWater",
+    "require": [
+      "wood",
+      "water"
+    ]
+  },
+  {
+    "name": "fishMeat",
+    "require": [
+      "fish",
+      "meat"
+    ]
+  },
+  {
+    "name": "woodFish",
+    "require": [
+      "fish",
+      "wood"
+    ]
+  },
+  {
+    "name": "woodMeat",
+    "require": [
+      "meat",
+      "wood"
+    ]
+  },
+  {
+    "name": "fishSoap",
+    "require": [
+      "fish",
+      "water"
+    ]
+  },
+  {
+    "name": "seafood",
+    "require": [
+      "fish",
+      "jellyfish"
+    ]
+  },
+  {
+    "name": "iceAlco",
+    "require": [
+      "ice",
+      "beer"
+    ]
+  },
+  {
+    "name": "iceAlco",
+    "require": [
+      "ice",
+      "fruitAlco"
+    ]
+  },
+  {
+    "name": "iceAlco",
+    "require": [
+      "ice",
+      "vodka"
+    ]
+  },
+  {
+    "name": "warmAlco",
+    "require": [
+      "wood",
+      "beer"
+    ]
+  },
+  {
+    "name": "warmAlco",
+    "require": [
+      "wood",
+      "fruitAlco"
+    ]
+  },
+  {
+    "name": "warmAlco",
+    "require": [
+      "wood",
+      "vodka"
+    ]
+  },
+  {
+    "name": "humanCook",
+    "require": [
+      "humanMeat"
+    ]
+  },
+  {
+    "name": "dragonScaleSoap",
+    "require": [
+      "dragonScale"
+    ]
+  },
+  {
+    "name": "dragonBoneSoap",
+    "require": [
+      "dragonBone",
+      "water"
+    ]
+  },
+  {
+    "name": "rowFish",
+    "require": [
+      "fish",
+      "knife"
+    ]
+  },
+  {
+    "name": "rowJellyfish",
+    "require": [
+      "jellyfish",
+      "knife"
+    ]
+  },
+  {
+    "name": "fishBall",
+    "require": [
+      "fish",
+      "stick"
+    ]
+  },
+  {
+    "name": "meatBall",
+    "require": [
+      "meat",
+      "stick"
+    ]
+  }
+]

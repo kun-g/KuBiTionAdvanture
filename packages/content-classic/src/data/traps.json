@@ -1,0 +1,69 @@
+{
+  "antiRogue": {
+    "desc": "[防盗]",
+    "require": {
+      "gold": 1,
+      "teeth": 2
+    },
+    "itemGet": {
+      "humanMeat": 2
+    },
+    "chance": 0,
+    "science": "antiRogue"
+  },
+  "meatTrap": {
+    "desc": "[生肉]",
+    "require": {
+      "meat": 1
+    },
+    "itemGet": {
+      "meat": 2,
+      "teeth": 2
+    },
+    "chance": 0.2
+  },
+  "fruitTrap": {
+    "desc": "[浆果]",
+    "require": {
+      "fruit": 2
+    },
+    "itemGet": {
+      "meat": 2,
+      "feather": 2
+    },
+    "chance": 0.3
+  },
+  "vegTrap": {
+    "desc": "[生菜]",
+    "require": {
+      "veg": 2
+    },
+    "itemGet": {
+      "meat": 2,
+      "shit": 2
+    },
+    "chance": 0.3
+  },
+  "carrotTrap": {
+    "desc": "[胡萝]",
+    "require": {
+      "carrot": 2
+    },
+    "itemGet": {
+      "meat": 2,
+      "fur": 2
+    },
+    "chance": 0.3
+  },
+  "seedTrap": {
+    "desc": "[种子]",
+    "require": {
+      "seed": 2
+    },
+    "itemGet": {
+      "meat": 2,
+      "wing": 2
+    },
+    "chance": 0.1
+  }
+}

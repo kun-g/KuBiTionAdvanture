@@ -1,0 +1,119 @@
+{
+  "build": {
+    "name": "建造",
+    "desc": "建造建筑物。",
+    "require": {}
+  },
+  "makeTable": {
+    "name": "制造台",
+    "desc": "可以制作各种工具。",
+    "require": {
+      "wood": 8
+    },
+    "timeNeed": 4
+  },
+  "trap": {
+    "name": "陷阱",
+    "desc": "陷阱可以诱捕小动物。",
+    "require": {
+      "wood": 10,
+      "part": 4
+    },
+    "timeNeed": 4,
+    "building": "makeTable"
+  },
+  "alchemyTable": {
+    "name": "炼金台",
+    "desc": "可以提炼各种药剂。",
+    "require": {
+      "wood": 10,
+      "part": 5
+    },
+    "timeNeed": 4,
+    "building": "makeTable"
+  },
+  "magicTable": {
+    "name": "秘术台",
+    "desc": "可以研制魔法武器与卷轴。",
+    "require": {
+      "wood": 10,
+      "gem": 2
+    },
+    "timeNeed": 4,
+    "building": "makeTable"
+  },
+  "scienceTable": {
+    "name": "科研台",
+    "desc": "可以研发各种科技。",
+    "require": {
+      "wood": 10,
+      "part": 5
+    },
+    "timeNeed": 4
+  },
+  "alco": {
+    "name": "酿酒桶",
+    "desc": "可以酿造酒。",
+    "require": {
+      "wood": 10,
+      "iron": 5
+    },
+    "timeNeed": 4,
+    "building": "cooker"
+  },
+  "cooker": {
+    "name": "炊具",
+    "desc": "允许你烹饪食物。",
+    "require": {
+      "wood": 10,
+      "iron": 5
+    },
+    "timeNeed": 4
+  },
+  "well": {
+    "name": "井",
+    "desc": "源源不断的水将从这里溢出。",
+    "require": {
+      "pickaxe": 3,
+      "wood": 10
+    },
+    "timeNeed": 4,
+    "building": "makeTable"
+  },
+  "farm": {
+    "name": "农田",
+    "desc": "可以种植农作物。",
+    "require": {
+      "wood": 10,
+      "fertilizer": 10
+    },
+    "timeNeed": 4,
+    "building": "makeTable"
+  },
+  "toilet": {
+    "name": "卫生间",
+    "desc": "可以收集粪便，升级后可以洗澡。",
+    "require": {
+      "wood": 10,
+      "part": 5
+    },
+    "timeNeed": 4,
+    "building": "makeTable"
+  },
+  "sleepPlace": {
+    "name": "床铺",
+    "desc": "你可以在这里回复体力与精力。",
+    "require": {
+      "bark": 2
+    },
+    "timeNeed": 4
+  },
+  "bigBox": {
+    "name": "大箱子",
+    "desc": "存放许多东西。",
+    "require": {
+      "wood": 12
+    },
+    "timeNeed": 4
+  }
+}

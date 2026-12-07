@@ -1,0 +1,219 @@
+{
+  "gold": {
+    "name": "商队",
+    "give": "gold",
+    "max": 200,
+    "time": 24,
+    "day": 24
+  },
+  "gold_2": {
+    "name": "商船",
+    "give": "gold",
+    "max": 400,
+    "time": 48,
+    "day": 48
+  },
+  "gold_3": {
+    "name": "巨型商船",
+    "give": "gold",
+    "max": 2000,
+    "time": 60,
+    "day": 96
+  },
+  "winterWood": {
+    "name": "冬季救援队",
+    "give": "wood",
+    "season": "winter",
+    "max": 50,
+    "time": 24
+  },
+  "winterWater": {
+    "name": "冬季救援队",
+    "give": "hotWater",
+    "season": "winter",
+    "max": 50,
+    "time": 24
+  },
+  "healer": {
+    "name": "治疗师",
+    "give": "healPotion",
+    "max": 10,
+    "time": 24
+  },
+  "wood": {
+    "name": "伐木工",
+    "give": "wood",
+    "max": 40,
+    "time": 96
+  },
+  "wheat": {
+    "name": "农民",
+    "give": "wheat",
+    "max": 40,
+    "time": 24
+  },
+  "carrot": {
+    "name": "农民",
+    "give": "carrot",
+    "max": 40,
+    "time": 24
+  },
+  "veg": {
+    "name": "农民",
+    "give": "veg",
+    "max": 40,
+    "time": 24
+  },
+  "seed": {
+    "name": "种子商贩",
+    "give": "seed",
+    "max": 100,
+    "time": 96
+  },
+  "water": {
+    "name": "卖水者",
+    "give": "water",
+    "max": 40,
+    "time": 96
+  },
+  "iron": {
+    "name": "矿工",
+    "give": "iron",
+    "max": 40,
+    "time": 48
+  },
+  "crystal": {
+    "name": "矿工",
+    "give": "crystal",
+    "max": 6,
+    "time": 48
+  },
+  "gem": {
+    "name": "矿工",
+    "give": "gem",
+    "max": 3,
+    "time": 48
+  },
+  "powder": {
+    "name": "火药商",
+    "give": "powder",
+    "max": 100,
+    "time": 48
+  },
+  "bullet": {
+    "name": "军火商",
+    "give": "bullet",
+    "max": 100,
+    "time": 48
+  },
+  "arrow": {
+    "name": "贩箭者",
+    "give": "arrow",
+    "max": 80,
+    "time": 48
+  },
+  "part": {
+    "name": "工匠",
+    "give": "part",
+    "max": 40,
+    "time": 72
+  },
+  "meat": {
+    "name": "猎人",
+    "give": "meat",
+    "max": 40,
+    "time": 24
+  },
+  "fur": {
+    "name": "猎人",
+    "give": "fur",
+    "max": 10,
+    "time": 24
+  },
+  "wing": {
+    "name": "猎人",
+    "give": "wing",
+    "max": 40,
+    "time": 24
+  },
+  "farmUpgrade": {
+    "name": "种植大师",
+    "give": "farmUpgrade",
+    "max": 1,
+    "time": 24,
+    "day": 50,
+    "type": "upgrade"
+  },
+  "strUpgrade": {
+    "name": "击剑教头",
+    "give": "strUpgrade",
+    "max": 1,
+    "time": 24,
+    "day": 50,
+    "type": "upgrade"
+  },
+  "shootUpgrade": {
+    "name": "王牌猎人",
+    "give": "shootUpgrade",
+    "max": 1,
+    "time": 24,
+    "day": 50,
+    "type": "upgrade"
+  },
+  "defUpgrade": {
+    "name": "防御大师",
+    "give": "defUpgrade",
+    "max": 1,
+    "time": 24,
+    "day": 50,
+    "type": "upgrade"
+  },
+  "agileUpgrade": {
+    "name": "迅捷忍者",
+    "give": "agileUpgrade",
+    "max": 1,
+    "time": 24,
+    "day": 50,
+    "type": "upgrade"
+  },
+  "alcoUpgrade": {
+    "name": "酿酒大师",
+    "give": "alcoUpgrade",
+    "max": 1,
+    "time": 24,
+    "day": 50,
+    "type": "upgrade"
+  },
+  "magicUpgrade": {
+    "name": "黑衣贤者",
+    "give": "magicUpgrade",
+    "max": 1,
+    "time": 24,
+    "day": 50,
+    "type": "upgrade"
+  },
+  "scroll": {
+    "name": "卷轴商人",
+    "give": "scroll",
+    "max": 2,
+    "type": "dungeon"
+  },
+  "hpPotion": {
+    "name": "药剂师",
+    "give": "hpPotion",
+    "max": 10,
+    "type": "dungeon"
+  },
+  "healPotion": {
+    "name": "药剂师",
+    "give": "healPotion",
+    "max": 10,
+    "type": "dungeon"
+  },
+  "psPotion": {
+    "name": "药剂师",
+    "give": "psPotion",
+    "max": 10,
+    "type": "dungeon"
+  }
+}

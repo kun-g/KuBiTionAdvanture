@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-pages/
+apps/web/dist/
+.vite/
+coverage/
+.DS_Store
+*.log
+npm-debug.log*

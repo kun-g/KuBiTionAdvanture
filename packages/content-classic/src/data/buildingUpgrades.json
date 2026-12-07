@@ -1,0 +1,315 @@
+{
+  "cookerUpdate": {
+    "cooker_1": {
+      "timeNeed": 4,
+      "require": {
+        "iron": 4,
+        "wood": 4
+      }
+    },
+    "cooker_2": {
+      "timeNeed": 4,
+      "require": {
+        "iron": 20,
+        "wood": 20
+      },
+      "science": "cooker_1"
+    },
+    "cooker_3": {
+      "timeNeed": 4,
+      "require": {
+        "iron": 80,
+        "wood": 80
+      },
+      "science": "cooker_2"
+    },
+    "cooker_4": {
+      "timeNeed": 4,
+      "require": {
+        "gold": 80,
+        "wood": 160
+      },
+      "science": "cooker_3"
+    },
+    "cooker_5": {
+      "timeNeed": 4,
+      "require": {
+        "gold": 200,
+        "wood": 200
+      },
+      "science": "cooker_4"
+    }
+  },
+  "wellUpdate": {
+    "wellDig_1": {
+      "timeNeed": 4,
+      "require": {
+        "pickaxe": 1,
+        "wood": 4
+      }
+    },
+    "wellDig_2": {
+      "timeNeed": 4,
+      "require": {
+        "pickaxe": 2,
+        "wood": 5
+      },
+      "science": "wellDig_1"
+    },
+    "wellDig_3": {
+      "timeNeed": 4,
+      "require": {
+        "pickaxe": 3,
+        "wood": 6
+      },
+      "science": "wellDig_2"
+    },
+    "wellDig_4": {
+      "timeNeed": 4,
+      "require": {
+        "pickaxe": 5,
+        "wood": 7
+      },
+      "science": "wellDig_3"
+    },
+    "wellDig_5": {
+      "timeNeed": 4,
+      "require": {
+        "pickaxe": 7,
+        "wood": 8
+      },
+      "science": "wellDig_4"
+    },
+    "wellDig_6": {
+      "timeNeed": 4,
+      "require": {
+        "pickaxe": 10,
+        "wood": 10
+      },
+      "science": "wellDig_5"
+    }
+  },
+  "bigBoxUpdate": {
+    "bigBoxSize_1": {
+      "timeNeed": 4,
+      "require": {
+        "part": 4,
+        "wood": 4
+      }
+    },
+    "bigBoxSize_2": {
+      "timeNeed": 4,
+      "require": {
+        "part": 8,
+        "wood": 8
+      },
+      "science": "bigBoxSize_1"
+    },
+    "bigBoxSize_3": {
+      "timeNeed": 4,
+      "require": {
+        "part": 12,
+        "wood": 12
+      },
+      "science": "bigBoxSize_2"
+    },
+    "bigBoxSize_4": {
+      "timeNeed": 4,
+      "require": {
+        "part": 20,
+        "wood": 20
+      },
+      "science": "bigBoxSize_3"
+    },
+    "bigBoxSize_5": {
+      "timeNeed": 4,
+      "require": {
+        "part": 32,
+        "wood": 32
+      },
+      "science": "bigBoxSize_4"
+    },
+    "bigBoxSize_6": {
+      "timeNeed": 4,
+      "require": {
+        "part": 48,
+        "wood": 48
+      },
+      "science": "bigBoxSize_5"
+    },
+    "bigBoxSize_7": {
+      "timeNeed": 4,
+      "require": {
+        "part": 64,
+        "wood": 64
+      },
+      "science": "bigBoxSize_6"
+    },
+    "bigBoxSize_8": {
+      "timeNeed": 4,
+      "require": {
+        "part": 96,
+        "wood": 96
+      },
+      "science": "bigBoxSize_7"
+    },
+    "bigBoxSize_9": {
+      "timeNeed": 4,
+      "require": {
+        "part": 128,
+        "wood": 128
+      },
+      "science": "bigBoxSize_8"
+    },
+    "bigBoxSize_10": {
+      "timeNeed": 4,
+      "require": {
+        "part": 160,
+        "wood": 160
+      },
+      "science": "bigBoxSize_9"
+    },
+    "bigBoxSize_11": {
+      "timeNeed": 4,
+      "require": {
+        "part": 192,
+        "wood": 192
+      },
+      "science": "bigBoxSize_10"
+    },
+    "bigBoxSize_12": {
+      "timeNeed": 4,
+      "require": {
+        "part": 256,
+        "wood": 256
+      },
+      "science": "bigBoxSize_11"
+    },
+    "bigBoxSize_13": {
+      "timeNeed": 4,
+      "require": {
+        "part": 288,
+        "wood": 288
+      },
+      "science": "bigBoxSize_12"
+    },
+    "bigBoxSize_14": {
+      "timeNeed": 4,
+      "require": {
+        "part": 320,
+        "wood": 320
+      },
+      "science": "bigBoxSize_13"
+    },
+    "bigBoxSize_15": {
+      "timeNeed": 4,
+      "require": {
+        "part": 352,
+        "wood": 352
+      },
+      "science": "bigBoxSize_14"
+    },
+    "bigBoxSize_16": {
+      "timeNeed": 4,
+      "require": {
+        "part": 384,
+        "wood": 384
+      },
+      "science": "bigBoxSize_15"
+    },
+    "bigBoxSize_17": {
+      "timeNeed": 4,
+      "require": {
+        "part": 416,
+        "wood": 416
+      },
+      "science": "bigBoxSize_16"
+    },
+    "bigBoxSize_18": {
+      "timeNeed": 4,
+      "require": {
+        "part": 448,
+        "wood": 448
+      },
+      "science": "bigBoxSize_17"
+    },
+    "bigBoxSize_19": {
+      "timeNeed": 4,
+      "require": {
+        "part": 480,
+        "wood": 480
+      },
+      "science": "bigBoxSize_18"
+    },
+    "bigBoxSize_20": {
+      "timeNeed": 4,
+      "require": {
+        "part": 512,
+        "wood": 512
+      },
+      "science": "bigBoxSize_19"
+    },
+    "bigBoxSize_21": {
+      "timeNeed": 4,
+      "require": {
+        "part": 544,
+        "wood": 544
+      },
+      "science": "bigBoxSize_20"
+    },
+    "bigBoxSize_22": {
+      "timeNeed": 4,
+      "require": {
+        "part": 576,
+        "wood": 576
+      },
+      "science": "bigBoxSize_21"
+    }
+  },
+  "toiletUpdate": {
+    "showerPlace": {
+      "timeNeed": 4,
+      "require": {
+        "wood": 30
+      }
+    },
+    "marshGasTank": {
+      "timeNeed": 4,
+      "require": {
+        "wood": 100
+      },
+      "science": "showerPlace"
+    }
+  },
+  "sleepPlaceUpdate": {
+    "bed_1": {
+      "timeNeed": 4,
+      "require": {
+        "wood": 20
+      }
+    },
+    "bed_2": {
+      "timeNeed": 4,
+      "require": {
+        "hay": 30
+      },
+      "science": "bed_1"
+    },
+    "bed_3": {
+      "timeNeed": 4,
+      "require": {
+        "fur": 10,
+        "silk": 2
+      },
+      "science": "bed_2"
+    },
+    "bed_4": {
+      "timeNeed": 4,
+      "require": {
+        "feather": 20,
+        "silk": 2
+      },
+      "science": "bed_3"
+    }
+  }
+}
