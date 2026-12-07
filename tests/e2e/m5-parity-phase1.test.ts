@@ -122,31 +122,38 @@ describe('M5 Parity Phase 1 Black-Box Acceptance (Core Early-Game Survival Loop)
     const catalog = createClassicCatalog();
     const engine = createGameEngine({ catalog, seed: 20261210 });
 
-    // Place player outdoors in winter without warm equipment
+    // Place player outdoors in winter with extreme cold bodyTemp (-32) and low stamina (3)
     const base = engine.getState();
     engine.loadState({
       ...base,
       season: 'winter',
       time: { day: 46, hour: 23 },
       scene: { current: 'place', placeId: 'forest', activeEventId: null },
+      player: {
+        ...base.player,
+        vitals: { ...base.player.vitals, ps: 3, temp: -32 },
+      },
     });
 
     const coldVm = engine.getViewModel();
-    expect(coldVm.clock.bodyTemp).toBeLessThan(-4);
+    expect(coldVm.clock.bodyTemp).toBeLessThan(-30);
     expect(coldVm.clock.tempStatus.id).toBe('veryCold');
     expect(coldVm.clock.tempStatus.label).toBe('极寒');
 
     const hpBefore = engine.getState().player.vitals.hp;
     const psBefore = engine.getState().player.vitals.ps;
     engine.dispatch({ type: 'COLLECT_RESOURCE', placeId: 'forest', resourceId: 'fruitCluster', times: 1 });
-    expect(engine.getState().player.vitals.hp).toBeLessThan(hpBefore);
     expect(engine.getState().player.vitals.ps).toBeLessThan(psBefore);
+    expect(engine.getState().player.vitals.hp).toBeLessThan(hpBefore);
 
-    // Equip warm winter gear (jacket + glove + shoe) -> perceived body temperature rises substantially
+    // Equip warm winter gear (jacket + glove + shoe) and return home / rest -> bodyTemp warms up gradually
     const s2 = engine.getState();
     engine.loadState({
       ...s2,
+      season: 'spring',
       battle: { active: false, monsterId: null, monsterName: null, prefixId: null, monsterHp: 0, monsterMaxHp: 0, monsterDamage: 0 },
+      scene: { current: 'home', placeId: null, activeEventId: null },
+      player: { ...s2.player, vitals: { ...s2.player.vitals, ps: 80, hp: 90 } },
       containers: {
         ...s2.containers,
         bag: { ...s2.containers.bag!, items: { ...s2.containers.bag!.items, jacket: 1, glove: 1, shoe: 1 } },
@@ -155,9 +162,10 @@ describe('M5 Parity Phase 1 Black-Box Acceptance (Core Early-Game Survival Loop)
     expect(engine.dispatch({ type: 'EQUIP_ITEM', itemId: 'jacket' }).ok).toBe(true);
     expect(engine.dispatch({ type: 'EQUIP_ITEM', itemId: 'glove' }).ok).toBe(true);
     expect(engine.dispatch({ type: 'EQUIP_ITEM', itemId: 'shoe' }).ok).toBe(true);
+    expect(engine.dispatch({ type: 'SLEEP', hours: 8 }).ok).toBe(true);
 
     const warmVm = engine.getViewModel();
-    expect(warmVm.clock.bodyTemp).toBeGreaterThan(coldVm.clock.bodyTemp + 15);
+    expect(warmVm.clock.bodyTemp).toBeGreaterThan(coldVm.clock.bodyTemp + 5);
     expect(warmVm.clock.tempStatus.id).not.toBe('veryCold');
   });
 

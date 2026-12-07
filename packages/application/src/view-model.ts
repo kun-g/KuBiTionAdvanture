@@ -482,7 +482,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   const night = isNightHour(state.time.hour, catalog);
   const weather: WeatherState = state.weather ?? { type: 'clear', label: '晴朗', tempDelta: 0, sanDeltaPerHour: 0, remainingHours: 8 };
   const envTemp = computeEnvTemperature(state.season, night, weather.tempDelta);
-  const bodyTemp = computeBodyTemperature(state, catalog, envTemp);
+  const bodyTemp = Math.round(state.player.vitals.temp * 10) / 10;
   const tempStatus = describeBodyTemperature(bodyTemp);
   const passives = computePassiveBonuses(state, catalog);
 

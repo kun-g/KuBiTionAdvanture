@@ -355,16 +355,8 @@ export function resolveCombatAction(
     }
 
     if (nextDist <= effectiveRange) {
-      const basePlayerDmg = weaponDef?.damage ?? 12;
-      const skillMul =
-        (wType === 'shoot'
-          ? 1 + (cur.player.skills.shoot ?? 0) * 0.15
-          : wType === 'magic'
-            ? 1 + (cur.player.skills.magic ?? 0) * 0.15
-            : 1 + (cur.player.skills.melee ?? 0) * 0.15) *
-        (1 + (cur.player.skills.fighter ?? 0));
-      const defMult = cur.battle.prefixId === 'def' ? 0.8 : 1.0;
-      const playerDmg = Math.max(1, Math.round(basePlayerDmg * skillMul * defMult));
+      const dmgCalc = computeSingleWeaponDamage(cur, weaponId ?? null, catalog);
+      const playerDmg = dmgCalc.damage;
 
       nextMstHp = Math.max(0, nextMstHp - playerDmg);
       events.push({ type: 'COMBAT_HIT', actor: 'player', damage: playerDmg, remainingHp: nextMstHp });
@@ -528,7 +520,34 @@ export function computeSingleWeaponDamage(
   if (wType === 'magic' && weaponDef?.require?.san && state.player.vitals.san < weaponDef.require.san) {
     return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '理智不足' };
   }
-  const basePlayerDmg = weaponDef?.damage ?? 12;
+  const maxHp = catalog.balance.MAX_STATE;
+  const generation = state.generation ?? 0;
+  let equipBuff = 0;
+  for (const eqId of Object.values(state.player.equip)) {
+    if (!eqId) continue;
+    const eqDef = catalog.getItem(eqId);
+    if (!eqDef) continue;
+    if (wType === 'melee' && typeof eqDef.meleeMul === 'number') equipBuff += eqDef.meleeMul;
+    if (wType === 'shoot' && typeof eqDef.shootMul === 'number') equipBuff += eqDef.shootMul;
+    if (wType === 'magic' && typeof eqDef.magicMul === 'number') equipBuff += eqDef.magicMul;
+    const hpToKey = wType === 'shoot' ? 'hpTo_shoot' : wType === 'magic' ? 'hpTo_magic' : 'hpTo_melee';
+    const hpToCoef = eqDef[hpToKey];
+    if (typeof hpToCoef === 'number' && hpToCoef !== 0) {
+      equipBuff += hpToCoef * (1 - state.player.vitals.hp / maxHp);
+    }
+    if (typeof eqDef.reiToAtk === 'number' && eqDef.reiToAtk !== 0) {
+      equipBuff += eqDef.reiToAtk * generation;
+    }
+  }
+
+  let basePlayerDmg = weaponDef?.damage ?? 12;
+  if (typeof weaponDef?.curse === 'number' && weaponDef.curse !== 0) {
+    basePlayerDmg += (state.battle.monsterMaxHp ?? 0) * weaponDef.curse;
+  }
+  if (typeof weaponDef?.reiToDmg === 'number' && weaponDef.reiToDmg !== 0) {
+    basePlayerDmg += weaponDef.reiToDmg * generation;
+  }
+
   const skillMul =
     (wType === 'shoot'
       ? 1 + (state.player.skills.shoot ?? 0) * 0.15
@@ -536,9 +555,16 @@ export function computeSingleWeaponDamage(
         ? 1 + (state.player.skills.magic ?? 0) * 0.15
         : 1 + (state.player.skills.melee ?? 0) * 0.15) *
     (1 + (state.player.skills.fighter ?? 0));
-  const defMult = state.battle.prefixId === 'def' ? 0.8 : 1.0;
+  const prefixMul =
+    state.battle.prefixId === 'def' && wType === 'melee'
+      ? 0.8
+      : state.battle.prefixId === 'magic' && wType === 'magic'
+        ? 0.5
+        : 1.0;
+
+  const finalDmg = Math.max(1, Math.round(basePlayerDmg * (1 + equipBuff) * skillMul * prefixMul));
   return {
-    damage: Math.max(1, Math.round(basePlayerDmg * skillMul * defMult)),
+    damage: finalDmg,
     range: effectiveRange,
     canAttack: true,
   };
