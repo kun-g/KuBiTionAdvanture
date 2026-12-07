@@ -27,7 +27,8 @@ export function createPixiStage(
   manifest: AssetManifestPort,
   onDispatch: (cmd: GameCommand) => void,
   onSelectBuilding?: (buildingId: string) => void,
-  onOpenBuild?: (buildingId: string) => void
+  onOpenBuild?: (buildingId: string) => void,
+  onOpenMarket?: () => void
 ): PixiStageController {
   let app: Application | null = null;
   let rootLayer: Container | null = null;
@@ -416,7 +417,9 @@ export function createPixiStage(
         });
       }
       c.on('pointertap', () => {
-        if (id === 'home') onDispatch({ type: 'RETURN_HOME' });
+        if (id === '__market__') {
+          if (onOpenMarket) onOpenMarket();
+        } else if (id === 'home') onDispatch({ type: 'RETURN_HOME' });
         else onDispatch({ type: 'TRAVEL_TO', placeId: id });
       });
       rootLayer?.addChild(c);
@@ -429,6 +432,13 @@ export function createPixiStage(
       const sub = `${p.timeNeed}h · ${shortRes}`;
       drawNode(p.placeId, p.name, sub, pos.x, pos.y, pos.color, vm.scene.placeId === p.placeId, p.isNew);
     });
+    if (vm.market.unlocked) {
+      const townIdx = unlockedPlaces.findIndex((p) => p.placeId === 'town');
+      const anchor = townIdx >= 0 ? manifest.resolvePlace('town', townIdx + 1) : { x: homePos.x + 110, y: homePos.y - 30 };
+      const mx = Math.min(W - 60, anchor.x + 86);
+      const my = Math.max(60, anchor.y - 26);
+      drawNode('__market__', '集市', '以物易物', mx, my, 0xf59e0b, false, true);
+    }
 
     // Bottom-left legend showing discovered places progress
     const legendBg = new pixi.Graphics();

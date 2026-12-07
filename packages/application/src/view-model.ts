@@ -166,6 +166,7 @@ export interface BagItemView {
   readonly durable?: number;
   readonly maxDurable?: number;
   readonly restoreTags: readonly ('nutrition' | 'hydration' | 'hp' | 'san')[];
+  readonly tradeValue: number;
 }
 
 export interface SkillView {
@@ -396,6 +397,21 @@ export interface GameViewModel {
   readonly combatPreview: CombatPreview | null;
   readonly battle: BattleState | null;
   readonly nameLookup: Readonly<Record<string, string>>;
+  readonly market: {
+    readonly unlocked: boolean;
+    readonly tradeMul: number;
+    readonly trades: ReadonlyArray<{
+      readonly tradeId: string;
+      readonly merchantName: string;
+      readonly giveItemId: string;
+      readonly giveItemName: string;
+      readonly giveItemDesc: string;
+      readonly giveItemValue: number;
+      readonly stock: number;
+      readonly maxStock: number;
+      readonly refreshRemainingHours: number;
+    }>;
+  };
 }
 
 function mapReqList(state: WorldState, req: Readonly<Record<string, number>>, catalog: ContentCatalogPort): readonly RequirementView[] {
@@ -475,6 +491,10 @@ function projectContainerItems(
         durable,
         maxDurable,
         restoreTags,
+        tradeValue:
+          itemId === catalog.initialLoadout.tradeCouponItemId
+            ? (def?.value ?? 30)
+            : Math.round((def?.value ?? 0) * (catalog.balance.TRADE_MUL ?? 0.75) * 100) / 100,
       };
     });
 }
@@ -931,18 +951,10 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       command: { type: 'RETURN_HOME' },
       enabled: true,
     });
-    if (atTradePlace) {
-      availableActions.push({
-        id: 'town-event',
-        label: '造访城镇广场（触发城镇事务，1h）',
-        subLabel: `当前城镇声望 Lv.${state.townProgress?.townEventLevel ?? 0}`,
-        command: { type: 'TRIGGER_TOWN_EVENT' },
-        enabled: true,
-        timeCostHours: 1,
-      });
-    }
+
     if (currentPlaceDef.resource) {
       for (const [resourceId, res] of Object.entries(currentPlaceDef.resource)) {
+        if (res.event && !state.events[res.event]?.experienced) continue;
         const remain = state.places[activePlaceId]?.remainingResources[resourceId] ?? 0;
         const psNeed = Math.round((res.require?.ps ?? 0) * passives.collectCostMul * 100) / 100;
         const timeCost = Math.max(0.1, Math.round(res.timeNeed * passives.collectCostMul * 100) / 100);
@@ -1102,12 +1114,17 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
 
   const placeResources =
     state.scene.current === 'place' && state.scene.placeId && activePlaceDef?.resource
-      ? Object.entries(activePlaceDef.resource).map(([resourceId, rdef]) => {
+      ? Object.entries(activePlaceDef.resource)
+          .filter(([, rdef]) => !rdef.event || Boolean(state.events[rdef.event]?.experienced))
+          .map(([resourceId, rdef]) => {
           const cap = rdef.initAmount ?? 15;
           const remaining = state.places[state.scene.placeId!]?.remainingResources[resourceId] ?? cap;
           const timeNeed = Math.max(0.1, Math.round(rdef.timeNeed * passives.collectCostMul * 100) / 100);
           const psCost = Math.round((rdef.require?.ps ?? 0) * passives.collectCostMul * 100) / 100;
-          const regen = describeRegenSpeed(rdef.circle ?? 0, state.season);
+          const regen =
+            remaining >= cap
+              ? { level: 'stopped' as const, label: '停止', color: '#64748B' }
+              : describeRegenSpeed(rdef.circle ?? 0, state.season);
           const yields = Object.entries(rdef.things).map(([itemId, count]) => ({
             itemId,
             name: catalog.getItem(itemId)?.name ?? itemId,
@@ -1294,6 +1311,36 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         if (d?.name) map[id] = d.name;
       }
       return map;
+    })(),
+    market: (() => {
+      const tradeEvId = catalog.initialLoadout.tradeEventId;
+      const unlocked = !tradeEvId || Boolean(state.events[tradeEvId]?.experienced);
+      const list = (catalog.listTradeIds?.() ?? [])
+        .map((tradeId) => {
+          const def = catalog.getTrade?.(tradeId);
+          if (!def) return null;
+          if (def.day && state.time.day < def.day) return null;
+          if (def.season && state.season !== def.season) return null;
+          const ts = state.trades?.[tradeId] ?? { stock: def.max, refreshRemainingHours: def.time };
+          const giveDef = catalog.getItem(def.give);
+          return {
+            tradeId,
+            merchantName: def.name,
+            giveItemId: def.give,
+            giveItemName: giveDef?.name ?? def.give,
+            giveItemDesc: giveDef?.desc ?? '',
+            giveItemValue: giveDef?.value ?? 10,
+            stock: ts.stock,
+            maxStock: def.max,
+            refreshRemainingHours: Math.ceil(ts.refreshRemainingHours),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      return {
+        unlocked,
+        tradeMul: catalog.balance.TRADE_MUL ?? 0.75,
+        trades: list,
+      };
     })(),
   };
 }

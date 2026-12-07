@@ -50,7 +50,7 @@ const runtimeCode =
   collectTsSource(path.join(ROOT, 'packages', 'application', 'src')) +
   collectTsSource(path.join(ROOT, 'packages', 'plugins', 'renderer-2d', 'src'));
 
-const REQUIRED_CONSUMED_FIELDS = ['d_1', 'd_2', 'want', 'giveDesc', 'get', 'chanceGet', 'place', 'mst', 'forever', 'action', 'timeNeed'];
+const REQUIRED_CONSUMED_FIELDS = ['d_1', 'd_2', 'want', 'giveDesc', 'get', 'chanceGet', 'place', 'mst', 'forever', 'action', 'timeNeed', 'event'];
 for (const field of REQUIRED_CONSUMED_FIELDS) {
   const pattern = new RegExp(`\\.${field}\\b`);
   if (!pattern.test(runtimeCode)) {

@@ -19,6 +19,7 @@ export type GameCommand =
   | { readonly type: 'DRAW_WELL_WATER'; readonly amount?: number }
   | { readonly type: 'USE_TOILET'; readonly action: 'excrete' | 'shower' }
   | { readonly type: 'TRADE'; readonly tradeId: string; readonly count?: number; readonly payItemId?: string }
+  | { readonly type: 'EXECUTE_BARTER'; readonly tradeId: string; readonly count: number; readonly offerItems: Readonly<Record<string, number>> }
   | { readonly type: 'FEED_TRAMP'; readonly foodItemId: string }
   | { readonly type: 'TRIGGER_TOWN_EVENT' }
   | { readonly type: 'USE_ITEM'; readonly itemId: string }

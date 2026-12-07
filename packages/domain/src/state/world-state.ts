@@ -293,6 +293,7 @@ export interface CatalogPlaceDef {
     readonly timeNeed: number;
     readonly action?: string;
     readonly circle?: number;
+    readonly event?: string;
     readonly require?: Readonly<Record<string, number>>;
     readonly initAmount?: number;
   }>>;
@@ -419,6 +420,7 @@ export interface DomainCatalogView {
     readonly toiletBuildingId?: string | null;
     readonly toiletOutputItemId?: string | null;
     readonly tradePlaceId?: string | null;
+    readonly tradeEventId?: string | null;
     readonly tradeCurrencyItemId?: string | null;
     readonly tradeCouponItemId?: string | null;
     readonly trampEventId?: string | null;

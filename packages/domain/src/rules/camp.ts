@@ -25,6 +25,9 @@ export function collectResource(
   if (!placeDef || !resDef) {
     return { ok: false, errorCode: 'UNKNOWN_RESOURCE', nextState: state, events: [] };
   }
+  if (resDef.event && !state.events[resDef.event]?.experienced) {
+    return { ok: false, errorCode: 'RESOURCE_EVENT_LOCKED', nextState: state, events: [] };
+  }
   const count = Math.max(1, Math.floor(times));
   const placeState = state.places[placeId];
   const remain = placeState?.remainingResources[resourceId] ?? resDef.initAmount ?? 15;

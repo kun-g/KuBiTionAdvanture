@@ -10,6 +10,7 @@ import {
   createSeededRng,
   drawWellWater,
   equipItem,
+  executeBarterTrade,
   executeTrade,
   feedTramp,
   harvestBrewing,
@@ -263,6 +264,13 @@ export function createGameEngine(options: {
         case 'TRADE': {
           const res = executeTrade(state, command.tradeId, command.count ?? 1, command.payItemId, catalog);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'TRADE_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'EXECUTE_BARTER': {
+          const res = executeBarterTrade(state, command.tradeId, command.count, command.offerItems, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'BARTER_FAILED');
           nextState = res.nextState;
           events = res.events;
           break;
