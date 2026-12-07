@@ -39,8 +39,8 @@ describe('M26: Full-Bleed RPG Bag Cells, Full-Height Sub-Views, Pure Tripod Cook
       path.join(process.cwd(), 'packages', 'plugins', 'renderer-2d', 'src', 'canvas', 'pixi-stage.ts'),
       'utf8'
     );
-    expect(stageSrc).toContain('(b) => manifest.hasBuildingSlot(b.buildingId) && b.owned');
+    expect(stageSrc).toContain('(b) => manifest.hasBuildingSlot(b.buildingId) && (b.owned || b.unlocked)');
     expect(stageSrc).not.toContain('营地篝火 ·');
-    expect(stageSrc).toContain('isCooker ? 92 : 76');
+    expect(stageSrc).toContain('isCooker ? 108 : 74 * depthScale');
   });
 });

@@ -4,7 +4,7 @@ import path from 'node:path';
 const ROOT = process.cwd();
 const PUBLIC_DIR = path.join(ROOT, 'apps', 'web', 'public');
 const manifestSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'assets', 'classic-manifest.ts'), 'utf8');
-const spriteUrls = [...new Set([...manifestSrc.matchAll(/['"](\/assets\/sprites\/[^'"]+)['"]/g)].map(m => m[1]))];
+const spriteUrls = [...new Set([...manifestSrc.matchAll(/['"](\/assets\/(?:sprites\/[^'"]+|[^/'"]+\.(?:png|jpg|jpeg|webp)))['"]/g)].map(m => m[1]))];
 const iconUrls = [...new Set([...manifestSrc.matchAll(/['"](\/assets\/icons\/[^'"]+)['"]/g)].map(m => m[1]))];
 const npcUrls = [...new Set([...manifestSrc.matchAll(/['"](\/assets\/npc\/[^'"]+)['"]/g)].map(m => m[1]))];
 const audioUrls = [...new Set([...manifestSrc.matchAll(/['"](\/assets\/audio\/[^'"]+)['"]/g)].map(m => m[1]))];
