@@ -35,6 +35,7 @@ export const PlaceResourceSchema = z.object({
   name: z.string().min(1),
   things: NumberMap,
   timeNeed: z.number(),
+  action: z.string().optional(),
   circle: z.number().optional(),
   require: NumberMap.optional(),
   initAmount: z.number().optional(),

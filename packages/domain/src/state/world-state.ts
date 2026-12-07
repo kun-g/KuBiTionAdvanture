@@ -239,7 +239,7 @@ export type DomainEvent =
   | { readonly type: 'DUNGEON_STEPPED'; readonly action: 'enter' | 'next_room' | 'next_stair' | 'leave' | 'boss'; readonly stair: number; readonly room: number }
   | { readonly type: 'DUNGEON_LOOT_FOUND'; readonly stair: number; readonly loot: Readonly<Record<string, number>> }
   | { readonly type: 'EVENT_BLOCKED_DIALOG'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[] }
-  | { readonly type: 'EVENT_RESOLVED'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[]; readonly unlockedPlaces?: readonly string[] }
+  | { readonly type: 'EVENT_RESOLVED'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[]; readonly unlockedPlaces?: readonly string[]; readonly giftItems?: Readonly<Record<string, number>> }
   | { readonly type: 'ACTION_REJECTED'; readonly commandType: string; readonly reasonCode: string };
 
 export interface CatalogPlaceDef {
@@ -256,6 +256,7 @@ export interface CatalogPlaceDef {
     readonly name: string;
     readonly things: Readonly<Record<string, number>>;
     readonly timeNeed: number;
+    readonly action?: string;
     readonly circle?: number;
     readonly require?: Readonly<Record<string, number>>;
     readonly initAmount?: number;
@@ -443,6 +444,8 @@ export interface DomainCatalogView {
     readonly event?: string;
     readonly d_1?: readonly string[];
     readonly d_2?: readonly string[];
+    readonly handlerType?: 'tramp' | 'boss' | 'reincarnation' | 'faction' | 'thief' | 'trainer';
+    readonly giftItems?: Readonly<Record<string, number>>;
   } | undefined;
   getSkill?(id: string): CatalogSkillDef | undefined;
   listSkillIds?(): readonly string[];

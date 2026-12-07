@@ -76,8 +76,15 @@ describe('M4 P0 Progressive Unlock & Scene Isolation Black-Box Acceptance', () =
     expect(collectActions.every((a) => a.command.type === 'COLLECT_RESOURCE' && a.command.placeId === 'forest')).toBe(true);
     expect(forestVm.events.map((e) => e.eventId)).toEqual(['tramp']);
 
-    // 2. Resolving 'tramp' unlocks 'town' (银溪镇)
-    expect(engine.dispatch({ type: 'RESOLVE_EVENT', eventId: 'tramp' }).ok).toBe(true);
+    // 2. Feeding 'tramp' via dedicated FEED_TRAMP unlocks 'town' (银溪镇)
+    const stT = engine.getState();
+    engine.loadState({
+      ...stT,
+      containers: { ...stT.containers, bag: { ...stT.containers.bag!, items: { ...stT.containers.bag!.items, bread: 4 } } },
+    });
+    for (let i = 0; i < 4; i++) {
+      expect(engine.dispatch({ type: 'FEED_TRAMP', foodItemId: 'bread' }).ok).toBe(true);
+    }
     const afterTramp = engine.getViewModel();
     expect(afterTramp.places.find((p) => p.placeId === 'town')?.unlocked).toBe(true);
     expect(engine.dispatch({ type: 'TRAVEL_TO', placeId: 'town' }).ok).toBe(true);

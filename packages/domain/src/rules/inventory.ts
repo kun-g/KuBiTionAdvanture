@@ -407,7 +407,7 @@ export function takeGroundLoot(
     const avail = nextLoot[id] ?? 0;
     if (avail <= 0) continue;
     const isNewStack = (nextBagItems[id] ?? 0) <= 0;
-    if (isNewStack && Object.keys(nextBagItems).length >= passives.bagCapacity) {
+    if (isNewStack && Object.values(nextBagItems).filter((c) => c > 0).length >= passives.bagCapacity) {
       if (itemId !== 'all') {
         return { ok: false, errorCode: 'BAG_FULL', nextState: state, events: [] };
       }

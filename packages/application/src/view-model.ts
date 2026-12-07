@@ -68,6 +68,7 @@ export interface WorldEventView {
   readonly desc: string;
   readonly want: readonly RequirementView[];
   readonly experienced: boolean;
+  readonly handlerType?: string;
   readonly unlocked: boolean;
   readonly canResolve: boolean;
 }
@@ -340,10 +341,13 @@ export interface GameViewModel {
   readonly placeResources: ReadonlyArray<{
     readonly resourceId: string;
     readonly name: string;
+    readonly actionLabel: string;
     readonly remaining: number;
     readonly cap: number;
     readonly timeNeed: number;
     readonly psCost: number;
+    readonly yields: ReadonlyArray<{ readonly itemId: string; readonly name: string; readonly count: number }>;
+    readonly toolRequirements: ReadonlyArray<{ readonly label: string; readonly satisfied: boolean }>;
     readonly regen: RegenSpeedInfo;
     readonly canCollect: boolean;
   }>;
@@ -439,13 +443,13 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   const equippedIds = new Set(Object.values(state.player.equip).filter((x): x is string => Boolean(x)));
   const bagBox = state.containers.bag ?? { items: {}, capacity: passives.bagCapacity };
   const bagItems = projectContainerItems(bagBox.items, state, equippedIds, catalog);
-  const used = bagItems.reduce((sum, i) => sum + i.count, 0);
+  const used = bagItems.length;
 
   const bigBoxBldId = catalog.initialLoadout.bigBoxBuildingId;
   const bigBoxOwned = bigBoxBldId ? Boolean(state.buildings[bigBoxBldId]?.owned) : true;
   const bigBoxRaw = state.containers.bigBox ?? { items: {}, capacity: passives.bigBoxCapacity };
   const bigBoxItems = projectContainerItems(bigBoxRaw.items, state, equippedIds, catalog);
-  const bigBoxUsed = bigBoxItems.reduce((sum, i) => sum + i.count, 0);
+  const bigBoxUsed = bigBoxItems.length;
 
   const camp: CampBuildingView[] = catalog
     .listBuildingIds()
@@ -732,6 +736,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         desc: def.desc ?? '',
         want: mapReqList(state, wantMap, catalog),
         experienced,
+        ...(def.handlerType ? { handlerType: def.handlerType } : {}),
         unlocked,
         canResolve,
       };
@@ -963,13 +968,31 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
           const timeNeed = Math.max(0.1, Math.round(rdef.timeNeed * passives.collectCostMul * 100) / 100);
           const psCost = Math.round((rdef.require?.ps ?? 0) * passives.collectCostMul * 100) / 100;
           const regen = describeRegenSpeed(rdef.circle ?? 0, state.season);
+          const yields = Object.entries(rdef.things).map(([itemId, count]) => ({
+            itemId,
+            name: catalog.getItem(itemId)?.name ?? itemId,
+            count,
+          }));
+          const toolRequirements: Array<{ readonly label: string; readonly satisfied: boolean }> = [];
+          if (psCost > 0) {
+            toolRequirements.push({ label: `体力 ${psCost}`, satisfied: state.player.vitals.ps >= psCost });
+          }
+          for (const [reqKey, reqVal] of Object.entries(rdef.require ?? {})) {
+            if (reqKey === 'ps') continue;
+            const reqName = catalog.getItem(reqKey)?.name ?? reqKey;
+            const have = getTotalItemCount(state, reqKey);
+            toolRequirements.push({ label: `${reqName} ${reqVal}`, satisfied: have >= reqVal });
+          }
           return {
             resourceId,
             name: rdef.name,
+            actionLabel: rdef.action ?? '采集',
             remaining,
             cap,
             timeNeed,
             psCost,
+            yields,
+            toolRequirements,
             regen,
             canCollect: remaining >= 1 && state.player.vitals.ps >= psCost,
           };
