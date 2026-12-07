@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.32",
+      "release": "kubition-m39-all-building-upgrade-sprites.zip",
+      "syncedAt": "2026-12-07T13:32:35.204Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/37",
+      "notes": "M39: All 5 Upgradable Camp Buildings 100% Visual Evolution Sprites"
+    },
+    {
       "version": "v0.1.31",
       "release": "kubition-m38-zero-hardcoding-audit.zip",
       "syncedAt": "2026-12-07T13:16:55.161Z",
