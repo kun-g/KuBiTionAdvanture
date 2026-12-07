@@ -74,8 +74,14 @@ for (const k of extractSectionKeys('buildings')) {
 for (const k of extractSectionKeys('places')) {
   if (k !== 'home' && !places[k]) errors.push(`classic-manifest.ts places key '${k}' does not exist in places.json`);
 }
-for (const k of extractSectionKeys('monsters')) {
+const manifestMonsterKeys = new Set(extractSectionKeys('monsters'));
+for (const k of manifestMonsterKeys) {
   if (!monsters[k]) errors.push(`classic-manifest.ts monsters key '${k}' does not exist in monsters.json`);
+}
+for (const k of Object.keys(monsters)) {
+  if (!manifestMonsterKeys.has(k)) {
+    errors.push(`monsters.json key '${k}' is missing a portrait mapping in classic-manifest.ts`);
+  }
 }
 for (const k of extractSectionKeys('itemIcons')) {
   if (!items[k]) errors.push(`classic-manifest.ts itemIcons key '${k}' does not exist in items.json`);
