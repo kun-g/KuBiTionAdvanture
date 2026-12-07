@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { DomainEvent, GameCommand, GameViewModel, PluginContext } from '@kubition/application';
+import type { BagItemView, DomainEvent, GameCommand, GameViewModel, PluginContext } from '@kubition/application';
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
 
@@ -11,8 +11,21 @@ interface Props {
 type SideTab = 'actions' | 'studio' | 'camp' | 'events' | 'bag' | 'log';
 type StudioSubTab = 'make' | 'alchemy' | 'science' | 'magic' | 'cook';
 
+const SEASON_LABELS: Record<GameViewModel['clock']['season'], string> = {
+  spring: '春',
+  summer: '夏',
+  autumn: '秋',
+  winter: '冬',
+};
+
 function vitalColor(v: number): string {
   return v < 30 ? '#EF4444' : v < 60 ? '#EAB308' : '#2DD4BF';
+}
+
+function bagItemColor(item: BagItemView): string {
+  if (item.equipType || item.type === 'weapon' || item.type === 'tool') return '#F59E0B';
+  if (item.canUse || item.type === 'food' || item.type === 'cooked') return '#93C5FD';
+  return '#F2EDE4';
 }
 
 export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): React.ReactElement {
@@ -20,6 +33,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [sceneTab, setSceneTab] = useState<VisualTab>('camp');
   const [sideTab, setSideTab] = useState<SideTab>('actions');
   const [studioTab, setStudioTab] = useState<StudioSubTab>('make');
+  const [showLockedRecipes, setShowLockedRecipes] = useState(false);
+  const [showLockedBuildings, setShowLockedBuildings] = useState(false);
+  const [selectedBagItemId, setSelectedBagItemId] = useState<string | null>(null);
   const [filterText, setFilterText] = useState('');
   const [logs, setLogs] = useState<string[]>([]);
   const [animLabel, setAnimLabel] = useState<string | null>(null);
@@ -54,6 +70,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       setVm(nextVm);
       if (nextVm.battle) setSceneTab('battle');
       else if (nextVm.dungeon.active) setSceneTab('dungeon');
+      else if (nextVm.scene.current === 'place' && sceneTabRef.current === 'camp') setSceneTab('map');
+      else if (nextVm.scene.current === 'home' && sceneTabRef.current === 'dungeon') setSceneTab('camp');
       stage.update(nextVm, nextVm.battle ? 'battle' : nextVm.dungeon.active ? 'dungeon' : sceneTabRef.current, events);
       if (events.length > 0) {
         setLogs((prev) => [...events.map((e) => `${e.type}`), ...prev].slice(0, 30));
@@ -73,17 +91,33 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   }, [sceneTab, vm]);
 
   const v = vm.player.vitals;
-  const studioItems = vm.studio[studioTab].filter(
-    (r) => !filterText.trim() || r.name.includes(filterText.trim()) || r.id.includes(filterText.trim())
-  );
+  const allStationItems = vm.studio[studioTab];
+  const unlockedStationCount = allStationItems.filter((r) => r.unlocked).length;
+  const lockedStationCount = allStationItems.length - unlockedStationCount;
+  const studioItems = allStationItems.filter((r) => {
+    if (!showLockedRecipes && !r.unlocked) return false;
+    if (!filterText.trim()) return true;
+    const q = filterText.trim();
+    return r.name.includes(q) || r.id.includes(q);
+  });
+
+  const unlockedBuildings = vm.camp.filter((b) => b.unlocked || b.owned);
+  const lockedBuildingCount = vm.camp.length - unlockedBuildings.length;
+  const visibleBuildings = showLockedBuildings ? vm.camp : unlockedBuildings;
+
+  const bagSlots = Array.from({ length: Math.max(12, vm.bag.capacity) }, (_, i) => vm.bag.items[i] ?? null);
+  const selectedBagItem =
+    vm.bag.items.find((i) => i.itemId === selectedBagItemId) ?? vm.bag.items[0] ?? null;
 
   return (
     <div className="kr2d-shell">
       <section className="kr2d-main">
         <div className="kr2d-vitals">
           <div className="kr2d-clock">
-            <span>Day {vm.clock.day} · {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00</span>
-            <span className="kr2d-pill">{vm.clock.isNight ? '🌙 夜晚' : '☀️ 白天'} · {vm.clock.season} · {vm.clock.envTemp}°C</span>
+            <span>第 {vm.clock.day} 日 · {String(Math.floor(vm.clock.hour)).padStart(2, '0')}:00</span>
+            <span className="kr2d-pill">
+              {vm.clock.isNight ? '🌙 夜晚' : '☀️ 白天'} · {SEASON_LABELS[vm.clock.season]} · {vm.clock.envTemp}°C · {vm.scene.placeName}
+            </span>
           </div>
           <div className="kr2d-bars">
             {([['生命', v.hp], ['饱食', v.full], ['水分', v.moist], ['体力', v.ps], ['理智', v.san]] as const).map(([lbl, val]) => (
@@ -96,11 +130,20 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         </div>
 
         <div className="kr2d-tabs desktop-only">
-          {([['camp', '营地视图'], ['map', '节点大地图'], ['dungeon', `地牢 (${vm.dungeon.deepest}/${vm.dungeon.maxFloor})`], ['battle', '战斗演出']] as const).map(([id, label]) => (
-            <button key={id} type="button" className={`kr2d-tab ${sceneTab === id ? 'active' : ''}`} onClick={() => setSceneTab(id)}>
-              {label}
+          <button type="button" className={`kr2d-tab ${sceneTab === 'camp' ? 'active' : ''}`} onClick={() => setSceneTab('camp')}>
+            营地视图
+          </button>
+          <button type="button" className={`kr2d-tab ${sceneTab === 'map' ? 'active' : ''}`} onClick={() => setSceneTab('map')}>
+            节点大地图
+          </button>
+          {vm.dungeon.unlocked && (
+            <button type="button" className={`kr2d-tab ${sceneTab === 'dungeon' ? 'active' : ''}`} onClick={() => setSceneTab('dungeon')}>
+              地牢 ({vm.dungeon.deepest}/{vm.dungeon.maxFloor})
             </button>
-          ))}
+          )}
+          <button type="button" className={`kr2d-tab ${sceneTab === 'battle' ? 'active' : ''}`} onClick={() => setSceneTab('battle')}>
+            战斗演出
+          </button>
         </div>
 
         <div className="kr2d-stage-wrap">
@@ -122,7 +165,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             ['actions', '行动'],
             ['studio', '工坊'],
             ['camp', '建造'],
-            ['events', '奇遇'],
+            ['events', vm.events.length > 0 ? `奇遇(${vm.events.length})` : '奇遇'],
             ['bag', '背包'],
             ['log', '日志'],
           ] as const).map(([id, label]) => (
@@ -134,18 +177,29 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         <div className="kr2d-side-body">
           {sideTab === 'actions' && (
             <>
+              <div style={{ fontSize: 11.5, color: '#A69C8E', marginBottom: 6 }}>
+                当前位置：<strong style={{ color: '#F2EDE4' }}>{vm.scene.placeName}</strong>
+              </div>
               {vm.availableActions.map((a) => (
                 <div className="kr2d-row" key={a.id}>
                   <div>
-                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>{a.label}</div>
-                    {a.disabledReason && <div style={{ fontSize: 11, color: '#A69C8E' }}>{a.disabledReason}</div>}
+                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                      {a.label}
+                      {a.badge && <span className="kr2d-badge-new">{a.badge}</span>}
+                    </div>
+                    {a.subLabel && <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>{a.subLabel}</div>}
+                    {a.disabledReason && <div style={{ fontSize: 11, color: '#F87171', marginTop: 2 }}>{a.disabledReason}</div>}
                   </div>
-                  <button type="button" className="kr2d-btn primary" disabled={!a.enabled} onClick={() => dispatchWithFeedback(a.command, `${a.label}...`)}>
-                    执行
+                  <button
+                    type="button"
+                    className="kr2d-btn primary"
+                    disabled={!a.enabled}
+                    onClick={() => dispatchWithFeedback(a.command, `${a.label}...`)}
+                  >
+                    {a.command.type === 'TRAVEL_TO' ? '出发' : '执行'}
                   </button>
                 </div>
               ))}
-
             </>
           )}
 
@@ -153,11 +207,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             <>
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
                 {([
-                  ['make', `制造(${vm.studio.make.length})`],
-                  ['alchemy', `炼金(${vm.studio.alchemy.length})`],
-                  ['science', `科技(${vm.studio.science.length})`],
-                  ['magic', `魔法(${vm.studio.magic.length})`],
-                  ['cook', `烹饪(${vm.studio.cook.length})`],
+                  ['make', `制造(${vm.studio.make.filter((r) => r.unlocked).length})`],
+                  ['alchemy', `炼金(${vm.studio.alchemy.filter((r) => r.unlocked).length})`],
+                  ['science', `科技(${vm.studio.science.filter((r) => r.unlocked).length})`],
+                  ['magic', `魔法(${vm.studio.magic.filter((r) => r.unlocked).length})`],
+                  ['cook', `烹饪(${vm.studio.cook.filter((r) => r.unlocked).length})`],
                 ] as const).map(([st, lbl]) => (
                   <button
                     key={st}
@@ -170,90 +224,228 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   </button>
                 ))}
               </div>
+              <div className="kr2d-toggle-row">
+                <span>已解锁 {unlockedStationCount} / {allStationItems.length}</span>
+                {lockedStationCount > 0 && (
+                  <label className="kr2d-toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={showLockedRecipes}
+                      onChange={(e) => setShowLockedRecipes(e.target.checked)}
+                    />
+                    显示未解锁 ({lockedStationCount})
+                  </label>
+                )}
+              </div>
               <input
                 type="text"
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
                 placeholder="搜索配方或科技名称..."
-                style={{ width: '100%', padding: '6px 9px', marginBottom: 8, background: '#151412', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, fontSize: 12 }}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '6px 9px', marginBottom: 8, background: '#151412', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, fontSize: 12 }}
               />
-              {studioItems.slice(0, 40).map((r) => (
-                <div className="kr2d-row" key={`${r.station}-${r.id}`}>
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>{r.name} <span style={{ fontSize: 11, color: '#A69C8E' }}>({r.timeCostHours}h)</span></div>
-                    <div style={{ fontSize: 11, color: '#A69C8E' }}>
-                      {r.requirements.map((q) => `${q.name} ${q.have}/${q.need}`).join(' · ') || '无材料消耗'}
+              {studioItems.length === 0 ? (
+                <div className="kr2d-empty">暂无已解锁的配方，请先建造对应工坊或研发前置科技。</div>
+              ) : (
+                studioItems.slice(0, 40).map((r) => (
+                  <div className="kr2d-row" key={`${r.station}-${r.id}`}>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>{r.name} <span style={{ fontSize: 11, color: '#A69C8E' }}>({r.timeCostHours}h)</span></div>
+                      <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>
+                        {r.requirements.map((q) => (
+                          <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                            {q.name} {q.have}/{q.need}
+                          </span>
+                        ))}
+                        {r.requirements.length === 0 && '无材料消耗'}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
+                      disabled={!r.canExecute}
+                      onClick={() => dispatchWithFeedback(r.command, `${r.name}...`)}
+                    >
+                      {r.completed ? '已研发' : r.canExecute ? (r.station === 'science' ? '研发' : '制作') : (r.disabledReason ?? '不可用')}
+                    </button>
+                  </div>
+                ))
+              )}
+            </>
+          )}
+
+          {sideTab === 'camp' && (
+            <>
+              <div className="kr2d-toggle-row">
+                <span>可建造 {unlockedBuildings.length} / {vm.camp.length}</span>
+                {lockedBuildingCount > 0 && (
+                  <label className="kr2d-toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={showLockedBuildings}
+                      onChange={(e) => setShowLockedBuildings(e.target.checked)}
+                    />
+                    显示未解锁 ({lockedBuildingCount})
+                  </label>
+                )}
+              </div>
+              {visibleBuildings.map((b) => (
+                <div className="kr2d-row" key={b.buildingId}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                      {b.name}
+                      <span style={{ fontSize: 11, color: b.owned ? '#2DD4BF' : '#A69C8E', marginLeft: 6 }}>
+                        {b.owned ? `Lv.${b.level}` : `耗时 ${b.timeNeed}h`}
+                      </span>
+                    </div>
+                    {b.desc && <div style={{ fontSize: 11.5, color: '#D6CFC2', marginTop: 2 }}>{b.desc}</div>}
+                    <div style={{ fontSize: 11, marginTop: 3 }}>
+                      {b.requirements.map((q) => (
+                        <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                          {q.name} {q.have}/{q.need}
+                        </span>
+                      ))}
+                    </div>
+                    {!b.unlocked && b.prereqLabel && (
+                      <div style={{ fontSize: 11, color: '#EAB308', marginTop: 2 }}>{b.prereqLabel}</div>
+                    )}
                   </div>
                   <button
                     type="button"
-                    className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
-                    disabled={!r.canExecute}
-                    onClick={() => dispatchWithFeedback(r.command, `${r.name}...`)}
+                    className={`kr2d-btn ${b.canBuild ? 'primary' : ''}`}
+                    disabled={!b.canBuild}
+                    onClick={() => dispatchWithFeedback({ type: 'BUILD_OR_UPGRADE', buildingId: b.buildingId }, `建造 ${b.name}...`)}
                   >
-                    {r.completed ? '已研发' : r.canExecute ? '制作' : (r.disabledReason ?? '不可用')}
+                    {!b.unlocked ? '未解锁' : b.owned ? '升级' : '建造'}
                   </button>
                 </div>
               ))}
             </>
           )}
-
-          {sideTab === 'camp' && vm.camp.filter((b) => b.buildingId !== 'build').map((b) => (
-            <div className="kr2d-row" key={b.buildingId}>
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>{b.name} (Lv.{b.level})</div>
-                <div style={{ fontSize: 11, color: '#A69C8E' }}>{b.owned ? '已建造' : '未建造'}</div>
-              </div>
-              <button
-                type="button"
-                className={`kr2d-btn ${b.canBuild ? 'primary' : ''}`}
-                disabled={!b.canBuild}
-                onClick={() => dispatchWithFeedback({ type: 'BUILD_OR_UPGRADE', buildingId: b.buildingId }, `建造 ${b.name}...`)}
-              >
-                {b.owned ? '升级' : '建造'}
-              </button>
-            </div>
-          ))}
 
           {sideTab === 'events' && (
             <>
               <div style={{ fontSize: 11.5, color: '#A69C8E', marginBottom: 8 }}>
-                NPC 与机关奇遇（已完成 {vm.events.filter((e) => e.experienced).length} / {vm.events.length}）
+                {vm.scene.placeName}奇遇（全局已完成 {vm.eventStats.completed} / {vm.eventStats.total}）
               </div>
-              {vm.events.filter((e) => e.unlocked).slice(0, 30).map((ev) => (
-                <div className="kr2d-row" key={ev.eventId}>
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>{ev.name}</div>
-                    <div style={{ fontSize: 11, color: '#A69C8E' }}>
-                      {ev.desc || (ev.want.length ? ev.want.map((w) => `需 ${w.name} ${w.have}/${w.need}`).join(' · ') : '触发交互')}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className={`kr2d-btn ${ev.canResolve ? 'primary' : ''}`}
-                    disabled={!ev.canResolve}
-                    onClick={() => dispatchWithFeedback({ type: 'RESOLVE_EVENT', eventId: ev.eventId }, `触发 ${ev.name}...`)}
-                  >
-                    {ev.experienced ? '已完成' : '交互'}
-                  </button>
+              {vm.events.length === 0 ? (
+                <div className="kr2d-empty">
+                  {vm.scene.current === 'home'
+                    ? '当前位于营地，出门探索野外地点后才会遭遇当地 NPC 与机关奇遇。'
+                    : `当前在「${vm.scene.placeName}」暂无可触发的新奇遇。`}
                 </div>
-              ))}
+              ) : (
+                vm.events.map((ev) => (
+                  <div className="kr2d-row" key={ev.eventId}>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>{ev.name}</div>
+                      <div style={{ fontSize: 11.5, color: '#D6CFC2', marginTop: 2 }}>{ev.desc || '触发交互'}</div>
+                      {ev.want.length > 0 && (
+                        <div style={{ fontSize: 11, marginTop: 2 }}>
+                          {ev.want.map((w) => (
+                            <span key={w.itemId} style={{ color: w.have >= w.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                              需 {w.name} {w.have}/{w.need}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className={`kr2d-btn ${ev.canResolve ? 'primary' : ''}`}
+                      disabled={!ev.canResolve}
+                      onClick={() => dispatchWithFeedback({ type: 'RESOLVE_EVENT', eventId: ev.eventId }, `触发 ${ev.name}...`)}
+                    >
+                      {ev.experienced ? '已完成' : '交互'}
+                    </button>
+                  </div>
+                ))
+              )}
             </>
           )}
 
-          {sideTab === 'bag' && vm.bag.items.map((item) => (
-            <div className="kr2d-row" key={item.itemId}>
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>{item.name} ×{item.count}</div>
-                <div style={{ fontSize: 11, color: '#A69C8E', fontFamily: 'monospace' }}>{item.itemId}</div>
+          {sideTab === 'bag' && (
+            <>
+              <div className="kr2d-toggle-row">
+                <span>背包容量 {vm.bag.items.length} / {vm.bag.capacity} 格</span>
+                <span>总计 {vm.bag.used} 件</span>
               </div>
-              {item.canUse && (
-                <button type="button" className="kr2d-btn" onClick={() => dispatchWithFeedback({ type: 'USE_ITEM', itemId: item.itemId })}>
-                  使用
-                </button>
-              )}
-            </div>
-          ))}
+              <div className="kr2d-bag-grid">
+                {bagSlots.slice(0, 12).map((item, idx) =>
+                  item ? (
+                    <button
+                      key={item.itemId}
+                      type="button"
+                      className={`kr2d-bag-cell ${selectedBagItem?.itemId === item.itemId ? 'selected' : ''}`}
+                      onClick={() => setSelectedBagItemId(item.itemId)}
+                    >
+                      {item.equipped && <span className="kr2d-bag-equipped" title="已装备" />}
+                      <span className="kr2d-bag-name" style={{ color: bagItemColor(item) }}>{item.name}</span>
+                      {item.maxDurable !== undefined && item.durable !== undefined && (
+                        <div className="kr2d-bag-dur-track">
+                          <div
+                            className="kr2d-bag-dur-fill"
+                            style={{ width: `${Math.max(0, Math.min(100, (item.durable / Math.max(1, item.maxDurable)) * 100))}%` }}
+                          />
+                        </div>
+                      )}
+                      <span className="kr2d-bag-count">{item.count}</span>
+                    </button>
+                  ) : (
+                    <div key={`empty-${idx}`} className="kr2d-bag-cell empty" />
+                  )
+                )}
+              </div>
+
+              <div className="kr2d-detail-card">
+                {selectedBagItem ? (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <div>
+                        <strong style={{ fontSize: 13.5, color: bagItemColor(selectedBagItem) }}>{selectedBagItem.name}</strong>
+                        <span style={{ fontSize: 11, color: '#A69C8E', marginLeft: 8 }}>×{selectedBagItem.count}</span>
+                        {selectedBagItem.equipped && (
+                          <span style={{ fontSize: 10.5, color: '#2DD4BF', marginLeft: 8 }}>已装备</span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {selectedBagItem.canUse && (
+                          <button
+                            type="button"
+                            className="kr2d-btn primary"
+                            style={{ padding: '4px 10px', fontSize: 11.5 }}
+                            onClick={() => dispatchWithFeedback({ type: 'USE_ITEM', itemId: selectedBagItem.itemId }, `使用 ${selectedBagItem.name}`)}
+                          >
+                            使用
+                          </button>
+                        )}
+                        {selectedBagItem.equipType && !selectedBagItem.equipped && (
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '4px 10px', fontSize: 11.5 }}
+                            onClick={() => dispatchWithFeedback({ type: 'EQUIP_ITEM', itemId: selectedBagItem.itemId }, `装备 ${selectedBagItem.name}`)}
+                          >
+                            装备
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {selectedBagItem.maxDurable !== undefined && selectedBagItem.durable !== undefined && (
+                      <div style={{ fontSize: 11, color: '#38BDF8', marginBottom: 4 }}>
+                        耐久度：{selectedBagItem.durable} / {selectedBagItem.maxDurable}
+                      </div>
+                    )}
+                    <div style={{ fontSize: 12, color: '#D6CFC2', lineHeight: 1.5 }}>
+                      {selectedBagItem.desc || '普通生存物资。'}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: 12, color: '#A69C8E' }}>背包空空如也，出门采集些物资吧。</div>
+                )}
+              </div>
+            </>
+          )}
 
           {sideTab === 'log' && (
             <div style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12, color: '#2DD4BF' }}>

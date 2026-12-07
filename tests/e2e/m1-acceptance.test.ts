@@ -23,13 +23,13 @@ function runSurvivalScript(seed: number) {
     return res;
   };
 
-  // 1. Travel & collect real resources across town and forest
-  exec({ type: 'TRAVEL_TO', placeId: 'town' });
-  exec({ type: 'COLLECT_RESOURCE', placeId: 'town', resourceId: 'tree', times: 2 });
+  // 1. Travel & collect real resources across starter unlocked places (forest and river)
+  exec({ type: 'TRAVEL_TO', placeId: 'river' });
+  exec({ type: 'COLLECT_RESOURCE', placeId: 'river', resourceId: 'tree', times: 2 });
   exec({ type: 'TRAVEL_TO', placeId: 'forest' });
   exec({ type: 'COLLECT_RESOURCE', placeId: 'forest', resourceId: 'tree', times: 3 });
 
-  // 2. Return home, build workbench (makeTable requires 8 wood), craft knife/stick
+  // 2. Return home, build workbench (makeTable requires 8 wood)
   exec({ type: 'RETURN_HOME' });
   const woodCount = engine.getState().containers.bag?.items.wood ?? 0;
   if (woodCount < 8) {
@@ -80,12 +80,10 @@ describe('M1 Black-Box Behavioral Acceptance', () => {
     const catalog = createClassicCatalog();
     const engine = createGameEngine({ catalog, seed: 42 });
 
-    // Start combat with 'atk' prefix (+40% damage)
     const start = engine.dispatch({ type: 'START_COMBAT', monsterId: 'robber_1', forcedPrefixId: 'atk' });
     expect(start.ok).toBe(true);
     expect(engine.getState().battle.monsterDamage).toBe(Math.round(14 * 1.4));
 
-    // Fight until player dies from monster hits
     let died = false;
     for (let i = 0; i < 20; i++) {
       const turn = engine.dispatch({ type: 'COMBAT_ACTION', action: 'attack' });
@@ -97,12 +95,10 @@ describe('M1 Black-Box Behavioral Acceptance', () => {
     expect(died).toBe(true);
     expect(engine.getState().dead).toBe(true);
 
-    // Non-reincarnate commands rejected while dead
     const blocked = engine.dispatch({ type: 'SLEEP', hours: 2 });
     expect(blocked.ok).toBe(false);
     expect(blocked.errorCode).toBe('PLAYER_DEAD');
 
-    // Reincarnate increments generation and resets vitals
     const rebirth = engine.dispatch({ type: 'REINCARNATE' });
     expect(rebirth.ok).toBe(true);
     expect(engine.getState().dead).toBe(false);
@@ -133,12 +129,10 @@ describe('M1 Black-Box Behavioral Acceptance', () => {
     engine.dispatch({ type: 'SLEEP', hours: 2 });
     expect(p1Ticks).toBe(2);
 
-    // Hot-swap to renderer-b
     await host.switchRenderer(makeMockRenderer('renderer-b', (vm) => { p2Ticks++; p2Snapshot = vm; }));
     expect(host.getActiveRendererId()).toBe('renderer-b');
     engine.dispatch({ type: 'SLEEP', hours: 2 });
 
-    // renderer-a must NOT receive events after unmount (zero leak)
     expect(p1Ticks).toBe(2);
     expect(p2Ticks).toBe(2);
     expect((p2Snapshot as GameViewModel | null)?.clock.hour).toBe(10);
@@ -149,18 +143,15 @@ describe('M1 Black-Box Behavioral Acceptance', () => {
     const engine = createGameEngine({ catalog, seed: 7 });
     const storage = createMemorySaveStorage();
 
-    // 1. Insufficient materials craft is rejected atomically
     const before = JSON.stringify(engine.getState());
     const badCraft = engine.dispatch({ type: 'CRAFT_ITEM', station: 'make', recipeId: 'knife', count: 1 });
     expect(badCraft.ok).toBe(false);
     expect(badCraft.errorCode).toBe('INSUFFICIENT_MATERIALS');
     expect(JSON.stringify(engine.getState())).toBe(before);
 
-    // 2. Corrupt or wrong-version save JSON throws fast
     expect(() => storage.importJson('{bad json')).toThrow('INVALID_SAVE_JSON');
     expect(() => storage.importJson(JSON.stringify({ schemaVersion: 999 }))).toThrow('UNSUPPORTED_SAVE_VERSION');
 
-    // 3. Broken cross-reference in catalog bundle throws fast
     expect(() =>
       validateClassicBundle({
         items: { wood: { name: '木头', type: 'met' } },

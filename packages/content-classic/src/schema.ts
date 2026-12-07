@@ -33,6 +33,13 @@ export const PlaceResourceSchema = z.object({
 export const PlaceSchema = z.object({
   name: z.string().min(1),
   timeNeed: z.number().optional(),
+  requireEvent: z.string().optional(),
+  science: z.string().optional(),
+  season: z.enum(['spring', 'summer', 'autumn', 'winter']).optional(),
+  entry: z.string().optional(),
+  event: z.record(z.string(), z.union([z.boolean(), z.number()])).optional(),
+  things: NumberMap.optional(),
+  mst: z.record(z.string(), z.unknown()).optional(),
   resource: z.record(z.string(), PlaceResourceSchema).optional(),
 }).passthrough();
 
@@ -41,6 +48,8 @@ export const BuildingSchema = z.object({
   desc: z.string().optional(),
   require: NumberMap.optional(),
   timeNeed: z.number().optional(),
+  building: z.string().optional(),
+  science: z.string().optional(),
 }).passthrough();
 
 export const MonsterSchema = z.object({

@@ -23,7 +23,7 @@ describe('M3 Optional Agent/AI Plugins & Art Asset Pipeline', () => {
     });
     await host.mount(agent.plugin);
 
-    // Agent acts autonomously to gather resources
+    // Agent acts autonomously from camp
     const step1 = agent.stepOnce();
     expect(step1.status).toBe('acted');
     expect(engine.getState().time.hour).toBeGreaterThan(6);
@@ -72,15 +72,16 @@ describe('M3 Optional Agent/AI Plugins & Art Asset Pipeline', () => {
     expect(invokeAgentTool(ctx, 'hack_gold', {}).ok).toBe(false);
   });
 
-  it('Scenario J: AssetManifest maps all dark-woodblock sprite assets and every file exists on disk', () => {
+  it('Scenario J: AssetManifest maps all dark-woodblock sprite assets (incl. transparent PNG buildings & parchment map) and every file exists on disk', () => {
     const manifest = createClassicArtManifest();
     const urls = manifest.listReferencedSpriteUrls();
-    expect(urls.length).toBe(12);
+    expect(urls.length).toBe(13);
     for (const url of urls) {
       const diskPath = path.resolve(process.cwd(), 'apps/web/public', url.replace(/^\//, ''));
       expect(fs.existsSync(diskPath), `Missing sprite on disk: ${diskPath}`).toBe(true);
     }
-    expect(manifest.resolveBuilding('makeTable', 0).spriteUrl).toBe('/assets/sprites/building_makeTable.jpg');
+    expect(manifest.scenes.worldMapBackdrop).toBe('/assets/sprites/world_map_backdrop.jpg');
+    expect(manifest.resolveBuilding('makeTable', 0).spriteUrl).toBe('/assets/sprites/building_makeTable.png');
     expect(manifest.resolveMonster('robber_1').spriteUrl).toBe('/assets/sprites/monster_robber_1.jpg');
   });
 });

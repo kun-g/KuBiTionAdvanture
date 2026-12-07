@@ -29,9 +29,9 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
       starterHandEquip: 'axe',
       starterDurable: { axe: 30 },
       starterOwnedBuildings: ['build'],
-      starterVisitedPlaces: ['town'],
+      starterVisitedPlaces: [],
       defaultPatrolMonsterId: 'robber_1',
-      defaultExplorePlaceId: 'town',
+      defaultExplorePlaceId: null,
     },
     getItem: (k) => {
       const item = valid.items[k];

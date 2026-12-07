@@ -1,4 +1,9 @@
-import type { DomainCatalogView, DomainEvent, WorldState } from '../state/world-state.js';
+import {
+  isBuildingUnlocked,
+  type DomainCatalogView,
+  type DomainEvent,
+  type WorldState,
+} from '../state/world-state.js';
 import { addItemsToBox, consumeRequiredItems } from './inventory.js';
 import { advanceTime, clampVital } from './time.js';
 
@@ -9,6 +14,9 @@ export function collectResource(
   times: number,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'place' || state.scene.placeId !== placeId) {
+    return { ok: false, errorCode: 'NOT_AT_PLACE', nextState: state, events: [] };
+  }
   const placeDef = catalog.getPlace(placeId);
   const resDef = placeDef?.resource?.[resourceId];
   if (!placeDef || !resDef) {
@@ -66,6 +74,9 @@ export function buildOrUpgrade(
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   const def = catalog.getBuilding(buildingId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_BUILDING', nextState: state, events: [] };
+  if (!isBuildingUnlocked(state, def)) {
+    return { ok: false, errorCode: 'BUILDING_PREREQUISITE_LOCKED', nextState: state, events: [] };
+  }
   const consumed = consumeRequiredItems(state, def.require ?? {});
   if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
 

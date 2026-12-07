@@ -99,6 +99,34 @@ export type DomainEvent =
   | { readonly type: 'EVENT_RESOLVED'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[] }
   | { readonly type: 'ACTION_REJECTED'; readonly commandType: string; readonly reasonCode: string };
 
+export interface CatalogPlaceDef {
+  readonly name: string;
+  readonly timeNeed?: number;
+  readonly requireEvent?: string;
+  readonly science?: string;
+  readonly season?: Season;
+  readonly entry?: string;
+  readonly event?: Readonly<Record<string, boolean | number>>;
+  readonly things?: Readonly<Record<string, number>>;
+  readonly mst?: Readonly<Record<string, unknown>>;
+  readonly resource?: Readonly<Record<string, {
+    readonly name: string;
+    readonly things: Readonly<Record<string, number>>;
+    readonly timeNeed: number;
+    readonly require?: Readonly<Record<string, number>>;
+    readonly initAmount?: number;
+  }>>;
+}
+
+export interface CatalogBuildingDef {
+  readonly name: string;
+  readonly desc?: string;
+  readonly require?: Readonly<Record<string, number>>;
+  readonly timeNeed?: number;
+  readonly building?: string;
+  readonly science?: string;
+}
+
 /** Minimal read-only catalog shape needed by pure domain rules */
 export interface DomainCatalogView {
   readonly balance: {
@@ -132,23 +160,8 @@ export interface DomainCatalogView {
     readonly equipType?: string;
     readonly effect?: Readonly<Record<string, number>>;
   } | undefined;
-  getPlace(id: string): {
-    readonly name: string;
-    readonly timeNeed?: number;
-    readonly resource?: Readonly<Record<string, {
-      readonly name: string;
-      readonly things: Readonly<Record<string, number>>;
-      readonly timeNeed: number;
-      readonly require?: Readonly<Record<string, number>>;
-      readonly initAmount?: number;
-    }>>;
-  } | undefined;
-  getBuilding(id: string): {
-    readonly name: string;
-    readonly desc?: string;
-    readonly require?: Readonly<Record<string, number>>;
-    readonly timeNeed?: number;
-  } | undefined;
+  getPlace(id: string): CatalogPlaceDef | undefined;
+  getBuilding(id: string): CatalogBuildingDef | undefined;
   getRecipe(station: 'make' | 'alchemy' | 'magic', id: string): {
     readonly timeNeed?: number;
     readonly amount?: number;
@@ -192,6 +205,21 @@ export interface DomainCatalogView {
   listBuildingIds(): readonly string[];
   listPlaceIds(): readonly string[];
   listPrefixIds(): readonly string[];
+}
+
+export function isPlaceUnlocked(state: WorldState, placeDef: CatalogPlaceDef | undefined): boolean {
+  if (!placeDef) return false;
+  if (placeDef.requireEvent && !state.events[placeDef.requireEvent]?.experienced) return false;
+  if (placeDef.science && !state.player.skills[placeDef.science]) return false;
+  if (placeDef.season && state.season !== placeDef.season) return false;
+  return true;
+}
+
+export function isBuildingUnlocked(state: WorldState, buildingDef: CatalogBuildingDef | undefined): boolean {
+  if (!buildingDef) return false;
+  if (buildingDef.building && !state.buildings[buildingDef.building]?.owned) return false;
+  if (buildingDef.science && !state.player.skills[buildingDef.science]) return false;
+  return true;
 }
 
 export function createInitialWorldState(

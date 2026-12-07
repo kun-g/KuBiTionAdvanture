@@ -21,7 +21,9 @@ export interface AssetManifestPort {
   readonly scenes: Readonly<{
     readonly campBackdrop?: string;
     readonly dungeonCorridor?: string;
+    readonly worldMapBackdrop?: string;
   }>;
+  hasBuildingSlot(buildingId: string): boolean;
   resolveBuilding(buildingId: string, index: number): BuildingVisual;
   resolvePlace(placeId: string, index: number): PlaceVisual;
   resolveMonster(monsterId: string): MonsterVisual;
@@ -43,6 +45,9 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
 
   return {
     scenes,
+    hasBuildingSlot(buildingId: string): boolean {
+      return Object.prototype.hasOwnProperty.call(buildings, buildingId);
+    },
     resolveBuilding(buildingId: string, index: number): BuildingVisual {
       const hit = buildings[buildingId];
       if (hit) return hit;
@@ -53,10 +58,11 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
     resolvePlace(placeId: string, index: number): PlaceVisual {
       const hit = places[placeId];
       if (hit) return hit;
-      const angle = (index * 1.15) % (Math.PI * 2);
+      const col = index % 4;
+      const row = Math.floor(index / 4) % 3;
       return {
-        x: Math.round(380 + Math.cos(angle) * 210),
-        y: Math.round(235 + Math.sin(angle) * 140),
+        x: 240 + col * 140,
+        y: 115 + row * 125,
         color: 0xa69c8e,
       };
     },
@@ -67,6 +73,7 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
       const urls = new Set<string>();
       if (scenes.campBackdrop) urls.add(scenes.campBackdrop);
       if (scenes.dungeonCorridor) urls.add(scenes.dungeonCorridor);
+      if (scenes.worldMapBackdrop) urls.add(scenes.worldMapBackdrop);
       for (const b of Object.values(buildings)) if (b.spriteUrl) urls.add(b.spriteUrl);
       for (const m of Object.values(monsters)) if (m.spriteUrl) urls.add(m.spriteUrl);
       return [...urls];

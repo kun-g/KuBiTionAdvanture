@@ -7,6 +7,7 @@ import {
   createInitialWorldState,
   createSeededRng,
   equipItem,
+  isPlaceUnlocked,
   reincarnateWorld,
   researchScience,
   resolveCombatAction,
@@ -96,6 +97,7 @@ export function createGameEngine(options: {
         case 'TRAVEL_TO': {
           const placeDef = catalog.getPlace(command.placeId);
           if (!placeDef) return reject(command.type, 'UNKNOWN_PLACE');
+          if (!isPlaceUnlocked(state, placeDef)) return reject(command.type, 'PLACE_LOCKED');
           const from = state.scene.current;
           const moved: WorldState = {
             ...state,
