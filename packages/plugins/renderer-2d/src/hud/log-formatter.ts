@@ -93,6 +93,18 @@ export function formatEventLog(
         text: `转移物资：${resolveName(ev.itemId, nameLookup)} ×${ev.count}（${ev.fromBox === 'bag' ? '背包 → 大箱子' : '大箱子 → 背包'}）`,
         tone: 'system',
       };
+    case 'BATCH_TRANSFERRED_TO_BOX': {
+      if (ev.movedCount > 0 && ev.skippedFullCount > 0) {
+        return { text: `已存入/合并 ${ev.movedCount} 项至大箱子，其余 ${ev.skippedFullCount} 项因箱满跳过`, tone: 'system' };
+      }
+      if (ev.movedCount > 0) {
+        return { text: `已存入/合并 ${ev.movedCount} 项至大箱子`, tone: 'gain' };
+      }
+      if (ev.skippedFullCount > 0) {
+        return { text: `大箱子已满且无可合并的同款物品（跳过 ${ev.skippedFullCount} 项）`, tone: 'warn' };
+      }
+      return { text: `背包中暂无可存入或可合并的物品`, tone: 'info' };
+    }
     case 'ITEM_BROKEN':
       return {
         text: `你的 ${ev.name} 损坏了！${ev.replacedWithSpare ? '（已自动切换备用件）' : '（已自动卸下）'}`,
