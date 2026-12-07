@@ -33,3 +33,5 @@ export function createRenderer2DPlugin(options?: { readonly manifest?: AssetMani
     },
   };
 }
+
+export { formatEventLog, type LogEntry } from './hud/log-formatter.js';

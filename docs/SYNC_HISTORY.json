@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.13",
+      "release": "kubition-m20-wilderness-isolation-and-qol.zip",
+      "syncedAt": "2026-12-07T09:56:18.101Z",
+      "prUrl": "",
+      "notes": "自动同步上线"
+    },
+    {
       "version": "v0.1.12",
       "release": "kubition-m19-core-formula-parity.zip",
       "syncedAt": "2026-12-07T09:41:06.210Z",
