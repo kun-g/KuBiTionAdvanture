@@ -4,6 +4,7 @@ export interface BuildingVisual {
   readonly color: number;
   readonly shape: 'tent' | 'bench' | 'chest' | 'cauldron' | 'trap' | 'box';
   readonly spriteUrl?: string;
+  readonly tierSprites?: Readonly<Record<number, string>>;
 }
 
 export interface PlaceVisual {
@@ -28,6 +29,7 @@ export interface AssetManifestPort {
   }>;
   hasBuildingSlot(buildingId: string): boolean;
   resolveBuilding(buildingId: string, index: number): BuildingVisual;
+  resolveBuildingSprite(buildingId: string, upgradeLevel?: number): string | undefined;
   resolvePlace(placeId: string, index: number): PlaceVisual;
   resolveMonster(monsterId: string): MonsterVisual;
   resolvePlaceBackdrop(placeId: string | null): string | undefined;
@@ -67,6 +69,21 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
       const col = index % 4;
       const row = Math.floor(index / 4);
       return { x: 150 + col * 155, y: 265 + row * 56, color: 0x78716c, shape: 'box' };
+    },
+    resolveBuildingSprite(buildingId: string, upgradeLevel = 0): string | undefined {
+      const hit = buildings[buildingId];
+      if (!hit) return undefined;
+      if (hit.tierSprites) {
+        const lvl = Math.max(0, Math.floor(upgradeLevel));
+        const tiers = Object.keys(hit.tierSprites)
+          .map((k) => Number(k))
+          .filter((n) => Number.isFinite(n) && n <= lvl)
+          .sort((a, b) => b - a);
+        if (tiers.length > 0) {
+          return hit.tierSprites[tiers[0]!];
+        }
+      }
+      return hit.spriteUrl;
     },
     resolvePlace(placeId: string, index: number): PlaceVisual {
       const hit = places[placeId];
@@ -110,7 +127,10 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
       if (scenes.defaultPlaceBackdrop) urls.add(scenes.defaultPlaceBackdrop);
       if (scenes.playerPortrait) urls.add(scenes.playerPortrait);
       for (const u of Object.values(scenes.placeBackdrops ?? {})) if (u) urls.add(u);
-      for (const b of Object.values(buildings)) if (b.spriteUrl) urls.add(b.spriteUrl);
+      for (const b of Object.values(buildings)) {
+        if (b.spriteUrl) urls.add(b.spriteUrl);
+        for (const u of Object.values(b.tierSprites ?? {})) if (u) urls.add(u);
+      }
       for (const m of Object.values(monsters)) if (m.spriteUrl) urls.add(m.spriteUrl);
       return [...urls];
     },

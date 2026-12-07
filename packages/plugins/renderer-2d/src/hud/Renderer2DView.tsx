@@ -1294,9 +1294,17 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     const estSan = Math.floor(sleepHoursInput * 0.5 * vm.sleepSummary.sleepBonus);
                     const winterFuelOk = !vm.sleepSummary.isWinter || (vm.sleepSummary.hasHeatedBed && vm.sleepSummary.fuelHave >= sleepHoursInput);
                     const canSleepNow = vm.sleepSummary.canSleep && winterFuelOk;
+                    const bedThumbUrl = artManifest.resolveBuildingSprite(activeFacilityId, vm.sleepSummary.tierLevel);
                     return (
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: 10, borderRadius: 8, background: '#141210', border: '1px solid #36312B' }}>
+                          {bedThumbUrl && (
+                            <img
+                              src={bedThumbUrl}
+                              alt={vm.sleepSummary.tierLabel}
+                              style={{ width: 54, height: 54, objectFit: 'contain', borderRadius: 8, background: '#1C1917', border: '1px solid #36312B', padding: 3, flexShrink: 0 }}
+                            />
+                          )}
                           <div style={{ fontSize: 12.5 }}>
                             预计恢复：
                             <span style={{ color: '#4ADE80', marginLeft: 6 }}>体力 {estPs}</span>
