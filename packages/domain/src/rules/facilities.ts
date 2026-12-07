@@ -9,7 +9,7 @@ import type {
   WorldState,
 } from '../state/world-state.js';
 import { addItemsToBox, computePassiveBonuses, consumeRequiredItems, hasRequiredItems, getTotalItemCount } from './inventory.js';
-import { advanceTime, clampVital } from './time.js';
+import { advanceTime, clampVital, TRAP_CYCLE_HOURS } from './time.js';
 
 function getFacilities(state: WorldState) {
   return state.facilities ?? { farm: [], traps: [], alco: [], wellWater: 10 };
@@ -216,6 +216,23 @@ export function harvestTrap(
     ok: true,
     nextState: added.nextState,
     events: [...added.events, { type: 'TRAP_HARVESTED', slotId, trapId: slot.trapId, reward: slot.reward }],
+  };
+}
+
+export function removeTrap(
+  state: WorldState,
+  slotId: string
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
+  const fac = getFacilities(state);
+  const slot = fac.traps.find((t) => t.id === slotId);
+  if (!slot) return { ok: false, errorCode: 'UNKNOWN_TRAP_SLOT', nextState: state, events: [] };
+
+  const nextTraps = fac.traps.filter((t) => t.id !== slotId);
+  return {
+    ok: true,
+    nextState: { ...state, facilities: { ...fac, traps: nextTraps } },
+    events: [{ type: 'TRAP_REMOVED', slotId, trapId: slot.trapId }],
   };
 }
 
@@ -798,6 +815,36 @@ export function normalizeWorldState(state: WorldState, catalog: DomainCatalogVie
         durable: nextDurable,
       },
     };
+  }
+
+  // 3. Self-heal legacy saves with stuck/overflowed waiting traps (elapsedHours >= TRAP_CYCLE_HOURS or invalid)
+  const fac = cur.facilities;
+  if (fac && fac.traps.length > 0) {
+    const passives = computePassiveBonuses(cur, catalog);
+    let trapsChanged = false;
+    const healedTraps = fac.traps.map((t) => {
+      if (t.triggered) return t;
+      const def = catalog.getTrap?.(t.trapId);
+      const baseChance = def?.chance ?? 0.2;
+      if (!Number.isFinite(t.elapsedHours) || t.elapsedHours < 0) {
+        trapsChanged = true;
+        return { ...t, elapsedHours: 0 };
+      }
+      if (baseChance > 0 && t.elapsedHours >= TRAP_CYCLE_HOURS) {
+        trapsChanged = true;
+        const effChance = Math.min(1, Math.max(0.05, baseChance + passives.trapChanceBonus));
+        const maxHours = Math.max(1, Math.ceil(1 / effChance)) * TRAP_CYCLE_HOURS;
+        if (t.elapsedHours >= maxHours) {
+          return { ...t, elapsedHours: 0, triggered: true };
+        }
+        const rem = Math.round((t.elapsedHours % TRAP_CYCLE_HOURS) * 100) / 100;
+        return { ...t, elapsedHours: rem };
+      }
+      return t;
+    });
+    if (trapsChanged) {
+      cur = { ...cur, facilities: { ...fac, traps: healedTraps } };
+    }
   }
 
   return cur;

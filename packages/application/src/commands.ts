@@ -14,6 +14,7 @@ export type GameCommand =
   | { readonly type: 'HARVEST_CROP'; readonly slotId: string }
   | { readonly type: 'SET_TRAP'; readonly trapId: string }
   | { readonly type: 'HARVEST_TRAP'; readonly slotId: string }
+  | { readonly type: 'REMOVE_TRAP'; readonly slotId: string }
   | { readonly type: 'START_BREWING'; readonly recipeId: string }
   | { readonly type: 'HARVEST_BREWING'; readonly slotId: string }
   | { readonly type: 'DRAW_WELL_WATER'; readonly amount?: number }

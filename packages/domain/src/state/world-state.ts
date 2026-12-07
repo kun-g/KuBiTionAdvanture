@@ -140,6 +140,7 @@ export interface TrapSlotState {
   readonly id: string;
   readonly trapId: string;
   readonly elapsedHours: number;
+  readonly cycleCount?: number;
   readonly triggered: boolean;
   readonly reward: Readonly<Record<string, number>>;
 }
@@ -253,6 +254,7 @@ export type DomainEvent =
   | { readonly type: 'FARM_HARVESTED'; readonly slotId: string; readonly cropId: string; readonly itemId: string; readonly amount: number }
   | { readonly type: 'TRAP_SET'; readonly slotId: string; readonly trapId: string }
   | { readonly type: 'TRAP_HARVESTED'; readonly slotId: string; readonly trapId: string; readonly reward: Readonly<Record<string, number>> }
+  | { readonly type: 'TRAP_REMOVED'; readonly slotId: string; readonly trapId: string }
   | { readonly type: 'ALCO_STARTED'; readonly slotId: string; readonly recipeId: string }
   | { readonly type: 'ALCO_HARVESTED'; readonly slotId: string; readonly recipeId: string; readonly itemId: string; readonly amount: number }
   | { readonly type: 'WELL_DRAWN'; readonly amount: number; readonly remaining: number }

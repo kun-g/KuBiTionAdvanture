@@ -195,6 +195,17 @@ function regeneratePlaceResources(
   return { nextPlaces, placesUpdated };
 }
 
+export const TRAP_CYCLE_HOURS = 6;
+
+export function resolveTrapCycleRoll(seed: number, slotId: string, cycleIndex: number): number {
+  let h = (seed ^ (cycleIndex * 2654435761)) >>> 0;
+  for (let i = 0; i < slotId.length; i++) {
+    h = Math.imul(h ^ slotId.charCodeAt(i), 16777619) >>> 0;
+  }
+  h = (h ^ (h >>> 16)) >>> 0;
+  return (h % 10000) / 10000;
+}
+
 function advanceFacilitiesAndTrades(
   state: WorldState,
   hours: number,
@@ -223,10 +234,25 @@ function advanceFacilitiesAndTrades(
   const traps = fac.traps.map((t) => {
     if (t.triggered) return t;
     const def = catalog.getTrap?.(t.trapId);
-    const effChance = Math.max(0.1, (def?.chance ?? 0.2) + passives.trapChanceBonus);
-    const triggerHours = Math.max(6, Math.round(6 / effChance));
-    const elapsedHours = Math.round((t.elapsedHours + hours) * 100) / 100;
-    return { ...t, elapsedHours, triggered: elapsedHours >= triggerHours };
+    const baseChance = def?.chance ?? 0.2;
+    if (baseChance <= 0) {
+      // Sentry / anti-robber trap: stays armed in sentry mode, never triggers a hunting catch
+      const elapsedHours = Math.round((t.elapsedHours + hours) * 100) / 100;
+      return { ...t, elapsedHours, triggered: false };
+    }
+    const effChance = Math.min(1, Math.max(0.05, baseChance + passives.trapChanceBonus));
+    const maxCycles = Math.max(1, Math.ceil(1 / effChance));
+    let elapsed = Math.round((t.elapsedHours + hours) * 100) / 100;
+    let cycleCount = t.cycleCount ?? 0;
+    while (elapsed >= TRAP_CYCLE_HOURS) {
+      elapsed = Math.round((elapsed - TRAP_CYCLE_HOURS) * 100) / 100;
+      cycleCount += 1;
+      const roll = resolveTrapCycleRoll(state.seed, t.id, cycleCount);
+      if (roll < effChance || cycleCount >= maxCycles) {
+        return { ...t, elapsedHours: 0, cycleCount, triggered: true };
+      }
+    }
+    return { ...t, elapsedHours: Math.max(0, elapsed), cycleCount, triggered: false };
   });
 
   const wellCap = 10 + passives.wellBonus * 5;

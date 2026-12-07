@@ -16,6 +16,7 @@ import {
   harvestBrewing,
   harvestCrop,
   harvestTrap,
+  removeTrap,
   isPlaceUnlocked,
   learnSkill,
   chooseFaction,
@@ -229,6 +230,13 @@ export function createGameEngine(options: {
         case 'HARVEST_TRAP': {
           const res = harvestTrap(state, command.slotId);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'TRAP_HARVEST_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'REMOVE_TRAP': {
+          const res = removeTrap(state, command.slotId);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TRAP_REMOVE_FAILED');
           nextState = res.nextState;
           events = res.events;
           break;
