@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import {
   computeBodyTemperature,
   computeEnvTemperature,
@@ -375,6 +376,8 @@ export interface GameViewModel {
     readonly toolRequirements: ReadonlyArray<{ readonly label: string; readonly satisfied: boolean }>;
     readonly regen: RegenSpeedInfo;
     readonly canCollect: boolean;
+    readonly canExecute: boolean;
+    readonly disabledReason?: string;
   }>;
   readonly sleepSummary: {
     readonly tierLevel: number;
@@ -982,7 +985,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     availableActions.push({
       id: 'sleep-6',
       label: '营地休息 (6h)',
-      subLabel: '回复体力、生命与理智',
+      subLabel: t('ui.sleepDesc'),
       command: { type: 'SLEEP', hours: 6 },
       enabled: true,
       timeCostHours: 6,
@@ -1151,7 +1154,14 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
             yields,
             toolRequirements,
             regen,
-            canCollect: remaining >= 1 && state.player.vitals.ps >= psCost,
+            canCollect: remaining >= 1 && state.player.vitals.ps >= psCost && toolRequirements.every((req) => req.satisfied),
+            canExecute: remaining >= 1 && state.player.vitals.ps >= psCost && toolRequirements.every((req) => req.satisfied),
+            disabledReason:
+              remaining < 1
+                ? '该资源点已枯竭'
+                : !toolRequirements.every((req) => req.satisfied)
+                  ? `缺少条件：${toolRequirements.filter((req) => !req.satisfied).map((req) => req.label).join('、')}`
+                  : undefined,
           };
         })
       : [];

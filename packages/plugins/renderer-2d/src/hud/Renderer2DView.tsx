@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { BagItemView, DomainEvent, GameCommand, GameViewModel, PluginContext } from '@kubition/application';
+import { t, type BagItemView, type DomainEvent, type GameCommand, type GameViewModel, type PluginContext } from '@kubition/application';
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
 import { formatEventLog, type LogEntry } from './log-formatter.js';
@@ -154,7 +154,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       case 'COLLECT_RESOURCE': {
         const res = curVm.placeResources.find((r) => r.resourceId === cmd.resourceId);
         if (!res) return { ok: false, reason: '当前地点无此资源' };
-        if (!res.canCollect) return { ok: false, reason: res.remaining <= 0 ? '该资源已枯竭' : '体力或工具不足，无法采集' };
+        if (!res.canExecute) return { ok: false, reason: res.disabledReason ?? '体力或工具不足，无法采集' };
         return { ok: true };
       }
       case 'SCAVENGE': {
@@ -469,7 +469,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             </span>
           </div>
           <div className="kr2d-bars">
-            {([['生命', v.hp], ['饱食', v.full], ['水分', v.moist], ['体力', v.ps], ['理智', v.san]] as const).map(([lbl, val]) => (
+            {([[t('vital.hp'), v.hp], [t('vital.full'), v.full], [t('vital.moist'), v.moist], [t('vital.ps'), v.ps], [t('vital.san'), v.san]] as const).map(([lbl, val]) => (
               <div className="kr2d-vital" key={lbl}>
                 <div className="kr2d-vital-row"><span>{lbl}</span><strong>{Math.round(val)}</strong></div>
                 <div className="kr2d-track"><div className="kr2d-fill" style={{ width: `${Math.min(100, val)}%`, background: vitalColor(val) }} /></div>
@@ -586,32 +586,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                       <span style={{ fontSize: 12, fontWeight: 700, color: '#FDE68A' }}>🧭 {vm.scene.placeName} · 实景探索</span>
-                      <div style={{ display: 'flex', gap: 5 }}>
-                        <button
-                          type="button"
-                          className={`kr2d-btn ${vm.placeExploration.canScavenge ? 'primary' : ''}`}
-                          style={{ padding: '3px 9px', fontSize: 11 }}
-                          disabled={!vm.placeExploration.canScavenge}
-                          title={`${vm.placeExploration.scavengeSummary} · 耗时 ${vm.placeExploration.scavengeHours}h · 体力 -${vm.placeExploration.scavengePsCost}`}
-                          onClick={() => dispatchWithFeedback({ type: 'SCAVENGE', placeId: vm.scene.placeId! }, '野外拾荒')}
-                        >
-                          拾荒 ({vm.placeExploration.scavengeSummary})
-                        </button>
-                        {vm.placeExploration.huntSummary !== '暂无野兽出没' && (
-                          <button
-                            type="button"
-                            className="kr2d-btn"
-                            style={{ padding: '3px 9px', fontSize: 11, borderColor: '#B91C1C', color: '#FCA5A5' }}
-                            disabled={!vm.placeExploration.canHunt}
-                            title={`可能遭遇：${vm.placeExploration.huntSummary} · 体力 -${vm.placeExploration.huntPsCost}`}
-                            onClick={() => dispatchWithFeedback({ type: 'HUNT', placeId: vm.scene.placeId! }, '主动狩猎')}
-                          >
-                            狩猎 ({vm.placeExploration.huntSummary})
-                          </button>
-                        )}
-                      </div>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 6 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: 6 }}>
                       {vm.placeResources.map((r) => (
                         <div
                           key={r.resourceId}
@@ -619,6 +595,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
+                            gap: 6,
                             padding: '5px 8px',
                             borderRadius: 6,
                             background: 'rgba(34, 30, 26, 0.9)',
@@ -635,15 +612,21 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             <div style={{ fontSize: 10.5, color: '#D6CFC2', marginTop: 1 }}>
                               产出：{r.yields.map((y) => `${y.name} ${y.count}`).join(' · ')}
                             </div>
-                            <div style={{ fontSize: 10, color: '#A69C8E', marginTop: 1 }}>
-                              {r.timeNeed}h{r.toolRequirements.length > 0 ? ` · ${r.toolRequirements.map((t) => t.label).join(' · ')}` : ''}
+                            <div style={{ fontSize: 10, color: '#A69C8E', marginTop: 1, display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                              <span>{r.timeNeed}h</span>
+                              {r.toolRequirements.map((req, ri) => (
+                                <span key={`${r.resourceId}-req-${ri}`} style={{ color: req.satisfied ? '#4ADE80' : '#F87171', fontWeight: req.satisfied ? 500 : 700 }}>
+                                  {req.label}
+                                </span>
+                              ))}
                             </div>
                           </div>
                           <button
                             type="button"
-                            className={`kr2d-btn ${r.canCollect ? 'primary' : ''}`}
+                            className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
                             style={{ padding: '3px 9px', fontSize: 11, flexShrink: 0 }}
-                            disabled={!r.canCollect}
+                            disabled={!r.canExecute}
+                            title={r.disabledReason}
                             onClick={() =>
                               dispatchWithFeedback(
                                 { type: 'COLLECT_RESOURCE', placeId: vm.scene.placeId!, resourceId: r.resourceId, times: 1 },
@@ -655,6 +638,78 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           </button>
                         </div>
                       ))}
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '5px 8px',
+                          borderRadius: 6,
+                          background: 'rgba(34, 30, 26, 0.9)',
+                          border: '1px solid #4A4238',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: '#FDE68A' }}>拾荒</div>
+                          <div style={{ fontSize: 10.5, color: '#D6CFC2', marginTop: 1 }}>
+                            产出：{vm.placeExploration.scavengeSummary}
+                          </div>
+                          <div style={{ fontSize: 10, color: '#A69C8E', marginTop: 1, display: 'flex', gap: 6 }}>
+                            <span>{vm.placeExploration.scavengeHours}h</span>
+                            <span style={{ color: vm.player.vitals.ps >= vm.placeExploration.scavengePsCost ? '#4ADE80' : '#F87171', fontWeight: 600 }}>
+                              {t('vital.ps')} {vm.placeExploration.scavengePsCost}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className={`kr2d-btn ${vm.placeExploration.canScavenge ? 'primary' : ''}`}
+                          style={{ padding: '3px 9px', fontSize: 11, flexShrink: 0 }}
+                          disabled={!vm.placeExploration.canScavenge}
+                          onClick={() => dispatchWithFeedback({ type: 'SCAVENGE', placeId: vm.scene.placeId! }, '野外拾荒')}
+                        >
+                          拾荒
+                        </button>
+                      </div>
+
+                      {vm.placeExploration.huntSummary !== '暂无野兽出没' && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '5px 8px',
+                            borderRadius: 6,
+                            background: 'rgba(38, 24, 22, 0.9)',
+                            border: '1px solid #7F1D1D',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: '#FCA5A5' }}>狩猎</div>
+                            <div style={{ fontSize: 10.5, color: '#D6CFC2', marginTop: 1 }}>
+                              出没：{vm.placeExploration.huntSummary}
+                            </div>
+                            <div style={{ fontSize: 10, color: '#A69C8E', marginTop: 1, display: 'flex', gap: 6 }}>
+                              <span>1h</span>
+                              <span style={{ color: vm.player.vitals.ps >= vm.placeExploration.huntPsCost ? '#4ADE80' : '#F87171', fontWeight: 600 }}>
+                                {t('vital.ps')} {vm.placeExploration.huntPsCost}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ padding: '3px 9px', fontSize: 11, flexShrink: 0, borderColor: '#B91C1C', color: '#FCA5A5' }}
+                            disabled={!vm.placeExploration.canHunt}
+                            onClick={() => dispatchWithFeedback({ type: 'HUNT', placeId: vm.scene.placeId! }, '主动狩猎')}
+                          >
+                            狩猎
+                          </button>
+                        </div>
+                      )}
                     </div>
                     {(vm.placeExploration.hasTramp || vm.events.length > 0 || vm.thief.canAttempt) && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7, paddingTop: 6, borderTop: '1px dashed #36312B' }}>
@@ -1290,7 +1345,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           disabled={!vm.facilities.toilet.hasShower || vm.facilities.toilet.showerCooldown > 0}
                           onClick={() => dispatchWithFeedback({ type: 'USE_TOILET', action: 'shower' }, '沐浴舒缓')}
                         >
-                          淋浴（回理智）{!vm.facilities.toilet.hasShower ? ' · 需升级大水缸' : vm.facilities.toilet.showerCooldown > 0 ? ` · 冷却 ${vm.facilities.toilet.showerCooldown}h` : ''}
+                          {t('ui.toiletShower')}{!vm.facilities.toilet.hasShower ? ' · 需升级大水缸' : vm.facilities.toilet.showerCooldown > 0 ? ` · 冷却 ${vm.facilities.toilet.showerCooldown}h` : ''}
                         </button>
                       </div>
                       {renderUpgradeBar()}
@@ -2465,7 +2520,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             ? '需先在「设施升级」中升级淋浴间'
                             : vm.facilities.toilet.showerCooldown > 0
                               ? `冷却中（剩余 ${Math.ceil(vm.facilities.toilet.showerCooldown)}h）`
-                              : '恢复大量理智与体力'}
+                              : '恢复大量精神与体力'}
                       </div>
                     </div>
                     <button
@@ -3095,7 +3150,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             </div>
             <div style={{ fontSize: 11.5, color: '#A69C8E', marginBottom: 8 }}>
               施舍进度：<strong style={{ color: '#4ADE80' }}>{vm.placeExploration.tramp.foodValue} / {vm.placeExploration.tramp.targetValue}</strong>
-              （每次施舍回复理智；饮品按 0.5 折算；满 50 解锁银溪镇）
+              {t('ui.trampHint')}
             </div>
             {trampFeedback && (
               <div style={{ fontSize: 12, color: '#FCA5A5', marginBottom: 8 }}>
@@ -3190,7 +3245,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       : vm.deathCause === 'hypothermia'
                         ? '失温冻毙'
                         : vm.deathCause === 'insanity'
-                          ? '理智崩溃'
+                          ? t('ui.sanityCollapse')
                           : vm.deathCause?.startsWith('combat:')
                             ? '战死沙场'
                             : '精疲力竭'}
