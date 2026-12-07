@@ -23,23 +23,23 @@ export function createClassicArtManifest(): AssetManifestPort {
         town: resolveAssetUrl('/assets/sprites/place_town.jpg'),
       },
     },
-    // 12 calibrated ground-plane perspective slots on the camp lawn (y in 318..424, below treeline y≈315, centered around firepit 380,384)
+    // 12 panoramic 3-zone ground-plane slots (1368x475 world = 1.8x viewport, centered on central bonfire 684,384)
     buildings: {
-      // Back row along the treeline ground edge (y = 318..326)
-      farm: { x: 96, y: 326, color: 0x65a30d, shape: 'box', spriteUrl: resolveAssetUrl('/assets/sprites/building_farm.png') },
-      toilet: { x: 268, y: 318, color: 0x78716c, shape: 'tent', spriteUrl: resolveAssetUrl('/assets/sprites/building_toilet.png') },
-      scienceTable: { x: 380, y: 318, color: 0x4f46e5, shape: 'bench', spriteUrl: resolveAssetUrl('/assets/sprites/building_scienceTable.png') },
-      well: { x: 492, y: 318, color: 0x38bdf8, shape: 'box', spriteUrl: resolveAssetUrl('/assets/sprites/building_well.png') },
-      alco: { x: 664, y: 326, color: 0xb45309, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/sprites/building_alco.png') },
-      // Mid row flanking the central clearing & tripod cooker straddling the bonfire
-      sleepPlace: { x: 176, y: 342, color: 0x8c5a3c, shape: 'tent', spriteUrl: resolveAssetUrl('/assets/sprites/building_sleepPlace.png'), tierSprites: { 0: resolveAssetUrl('/assets/sprites/building_sleepPlace.png'), 1: resolveAssetUrl('/assets/building_bed_lv1.png'), 2: resolveAssetUrl('/assets/building_bed_lv2.png'), 3: resolveAssetUrl('/assets/building_bed_lv3.png'), 4: resolveAssetUrl('/assets/building_bed_lv4.png') } },
-      cooker: { x: 380, y: 356, color: 0xd97706, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/building_cooker_tripod.png') },
-      makeTable: { x: 584, y: 342, color: 0xa16207, shape: 'bench', spriteUrl: resolveAssetUrl('/assets/sprites/building_makeTable.png') },
-      // Front row on foreground grass
-      alchemyTable: { x: 96, y: 422, color: 0x0d9488, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/sprites/building_alchemyTable.png') },
-      trap: { x: 244, y: 424, color: 0x64748b, shape: 'trap', spriteUrl: resolveAssetUrl('/assets/sprites/building_trap.png') },
-      magicTable: { x: 516, y: 424, color: 0x9333ea, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/sprites/building_magicTable.png') },
-      bigBox: { x: 664, y: 422, color: 0x7c2d12, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/sprites/building_bigBox.png') },
+      // Left zone: living & agriculture (x = 118..432)
+      farm: { x: 118, y: 348, color: 0x65a30d, shape: 'box', spriteUrl: resolveAssetUrl('/assets/sprites/building_farm.png') },
+      well: { x: 236, y: 332, color: 0x38bdf8, shape: 'box', spriteUrl: resolveAssetUrl('/assets/sprites/building_well.png') },
+      toilet: { x: 342, y: 326, color: 0x78716c, shape: 'tent', spriteUrl: resolveAssetUrl('/assets/sprites/building_toilet.png') },
+      sleepPlace: { x: 432, y: 378, color: 0x8c5a3c, shape: 'tent', spriteUrl: resolveAssetUrl('/assets/sprites/building_sleepPlace.png'), tierSprites: { 0: resolveAssetUrl('/assets/sprites/building_sleepPlace.png'), 1: resolveAssetUrl('/assets/building_bed_lv1.png'), 2: resolveAssetUrl('/assets/building_bed_lv2.png'), 3: resolveAssetUrl('/assets/building_bed_lv3.png'), 4: resolveAssetUrl('/assets/building_bed_lv4.png') } },
+      // Center zone: default first-screen core around central bonfire (684, 384)
+      trap: { x: 548, y: 416, color: 0x64748b, shape: 'trap', spriteUrl: resolveAssetUrl('/assets/sprites/building_trap.png') },
+      cooker: { x: 684, y: 356, color: 0xd97706, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/building_cooker_tripod_v2.png') },
+      bigBox: { x: 816, y: 418, color: 0x7c2d12, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/sprites/building_bigBox.png') },
+      makeTable: { x: 896, y: 336, color: 0xa16207, shape: 'bench', spriteUrl: resolveAssetUrl('/assets/sprites/building_makeTable.png') },
+      // Right zone: science, alchemy, magic & brewing (x = 1012..1262)
+      scienceTable: { x: 1012, y: 332, color: 0x4f46e5, shape: 'bench', spriteUrl: resolveAssetUrl('/assets/sprites/building_scienceTable.png') },
+      alchemyTable: { x: 1062, y: 418, color: 0x0d9488, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/sprites/building_alchemyTable.png') },
+      magicTable: { x: 1186, y: 404, color: 0x9333ea, shape: 'cauldron', spriteUrl: resolveAssetUrl('/assets/sprites/building_magicTable.png') },
+      alco: { x: 1262, y: 336, color: 0xb45309, shape: 'chest', spriteUrl: resolveAssetUrl('/assets/sprites/building_alco.png') },
     },
     // Well-spaced cartographic coordinates matching dark parchment terrain features (760x475)
     places: {

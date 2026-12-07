@@ -29,7 +29,7 @@ describe('M26: Full-Bleed RPG Bag Cells, Full-Height Sub-Views, Pure Tripod Cook
   it('Scenario M26-3: Pure tripod cooker aligns over central bonfire (380, 356) and camp canvas renders only owned buildings', () => {
     const manifest = createClassicArtManifest();
     const cooker = manifest.resolveBuilding('cooker', 0);
-    expect(cooker.x).toBe(380);
+    expect(cooker.x).toBe(684);
     expect(cooker.y).toBe(356);
 
     const diskPath = path.join(process.cwd(), 'apps', 'web', 'public', 'assets', 'sprites', 'building_cooker.png');

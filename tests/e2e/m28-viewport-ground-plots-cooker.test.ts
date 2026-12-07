@@ -9,8 +9,8 @@ describe('M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Sub
   it('1. Cooker points to standalone /assets/building_cooker_tripod.png and file exists on disk', () => {
     const manifest = createClassicArtManifest();
     const cooker = manifest.resolveBuilding('cooker', 0);
-    expect(cooker.spriteUrl).toBe('/assets/building_cooker_tripod.png');
-    expect(cooker.x).toBe(380);
+    expect(cooker.spriteUrl).toBe('/assets/building_cooker_tripod_v2.png');
+    expect(cooker.x).toBe(684);
     expect(cooker.y).toBe(356);
 
     const diskPath = path.join(process.cwd(), 'apps', 'web', 'public', 'assets', 'building_cooker_tripod.png');
@@ -41,7 +41,7 @@ describe('M28: Full-Height Responsive Viewport, 12 Ground-Plane Coordinates, Sub
       expect(vis.y, `${id} y=${vis.y} must be on ground lawn (>= 315)`).toBeGreaterThanOrEqual(315);
       expect(vis.y, `${id} y=${vis.y} must remain inside viewport (<= 435)`).toBeLessThanOrEqual(435);
       expect(vis.x, `${id} x=${vis.x} must stay within horizontal clearing`).toBeGreaterThanOrEqual(80);
-      expect(vis.x, `${id} x=${vis.x} must stay within horizontal clearing`).toBeLessThanOrEqual(680);
+      expect(vis.x, `${id} x=${vis.x} must stay within horizontal clearing`).toBeLessThanOrEqual(1300);
     }
   });
 
