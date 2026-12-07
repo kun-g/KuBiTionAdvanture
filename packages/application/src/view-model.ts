@@ -4,6 +4,7 @@ import {
   computeEnvTemperature,
   computePassiveBonuses,
   computeTradeMaxStock,
+  TRAP_CYCLE_HOURS,
   ensureActiveMarketQueue,
   describeBodyTemperature,
   describeTimeOfDay,
@@ -221,10 +222,11 @@ export interface GameViewModel {
     readonly farm: {
       readonly owned: boolean;
       readonly slotCap: number;
-      readonly slots: readonly (FarmPlotState & { readonly itemName: string })[];
+      readonly slots: readonly (FarmPlotState & { readonly itemName: string; readonly remainingHours: number })[];
       readonly crops: readonly {
         readonly cropId: string;
         readonly name: string;
+        readonly yieldAmount: number;
         readonly timeMax: number;
         readonly requirements: readonly RequirementView[];
         readonly canPlant: boolean;
@@ -233,10 +235,21 @@ export interface GameViewModel {
     readonly traps: {
       readonly owned: boolean;
       readonly slotCap: number;
-      readonly slots: readonly (TrapSlotState & { readonly desc: string })[];
+      readonly slots: readonly (TrapSlotState & {
+        readonly trapName: string;
+        readonly desc: string;
+        readonly remainingHours: number;
+        readonly cycleHours: number;
+        readonly isSentry: boolean;
+        readonly rewardItems: readonly { readonly itemId: string; readonly name: string; readonly count: number }[];
+      })[];
       readonly recipes: readonly {
         readonly trapId: string;
         readonly name: string;
+        readonly isSentry: boolean;
+        readonly chancePct: number;
+        readonly cycleHours: number;
+        readonly yields: readonly { readonly itemId: string; readonly name: string; readonly count: number }[];
         readonly requirements: readonly RequirementView[];
         readonly canSet: boolean;
       }[];
@@ -244,10 +257,11 @@ export interface GameViewModel {
     readonly alco: {
       readonly owned: boolean;
       readonly slotCap: number;
-      readonly slots: readonly (AlcoSlotState & { readonly itemName: string })[];
+      readonly slots: readonly (AlcoSlotState & { readonly itemName: string; readonly remainingHours: number })[];
       readonly recipes: readonly {
         readonly recipeId: string;
         readonly name: string;
+        readonly yieldAmount: number;
         readonly timeMax: number;
         readonly requirements: readonly RequirementView[];
         readonly canStart: boolean;
@@ -716,20 +730,57 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   const wellOwned = Boolean(catalog.initialLoadout.wellBuildingId && state.buildings[catalog.initialLoadout.wellBuildingId]?.owned);
   const toiletOwned = Boolean(catalog.initialLoadout.toiletBuildingId && state.buildings[catalog.initialLoadout.toiletBuildingId]?.owned);
 
+  const formatTrapDisplayName = (
+    trapId: string,
+    tdef: { readonly desc?: string; readonly require?: Readonly<Record<string, number>> } | undefined
+  ): string => {
+    const raw = (tdef?.desc ?? '').replace(/^\[|\]$/g, '').trim();
+    if (!raw) return trapId;
+    const reqKeys = Object.keys(tdef?.require ?? {});
+    if (reqKeys.length === 1) {
+      const baitName = catalog.getItem(reqKeys[0]!)?.name;
+      if (baitName && baitName.startsWith(raw) && baitName.length > raw.length) {
+        return `${baitName}陷阱`;
+      }
+    }
+    return raw.endsWith('陷阱') ? raw : `${raw}陷阱`;
+  };
+
+  const formatAlcoDisplayName = (
+    recipeId: string,
+    adef: { readonly desc?: string; readonly itemGet: string; readonly require?: Readonly<Record<string, number>> } | undefined
+  ): string => {
+    if (!adef) return recipeId;
+    const outName = catalog.getItem(adef.itemGet)?.name ?? recipeId;
+    const tag = (adef.desc ?? '').replace(/^\[|\]$/g, '').trim();
+    if (!tag || tag === outName) return outName;
+    const reqKeys = Object.keys(adef.require ?? {});
+    if (reqKeys.length === 1) {
+      const srcName = catalog.getItem(reqKeys[0]!)?.name;
+      if (srcName) return `${outName}（${srcName}${tag}）`;
+    }
+    return `${outName}（${tag}）`;
+  };
+
   const facilities = {
     farm: {
       owned: farmOwned,
       slotCap: passives.farmSlotCap,
       slots: fac.farm.map((p) => {
         const cdef = catalog.getCrop?.(p.cropId);
-        return { ...p, itemName: (cdef ? catalog.getItem(cdef.itemGet)?.name : undefined) ?? p.cropId };
+        return {
+          ...p,
+          itemName: (cdef ? catalog.getItem(cdef.itemGet)?.name : undefined) ?? p.cropId,
+          remainingHours: p.ready ? 0 : Math.max(0.1, Math.round((p.timeMax - p.elapsedHours) * 10) / 10),
+        };
       }),
       crops: (catalog.listCropIds?.() ?? []).map((cropId) => {
         const cdef = catalog.getCrop!(cropId)!;
         const req = cdef.require ?? {};
         return {
           cropId,
-          name: catalog.getItem(cdef.itemGet)?.name ?? cdef.desc ?? cropId,
+          name: catalog.getItem(cdef.itemGet)?.name ?? cdef.desc?.replace(/^\[|\]$/g, '') ?? cropId,
+          yieldAmount: cdef.itemAmount,
           timeMax: cdef.timeMax,
           requirements: mapReqList(state, req, catalog),
           canPlant: farmOwned && state.season !== 'winter' && fac.farm.length < passives.farmSlotCap && hasRequiredItems(state, req),
@@ -739,32 +790,79 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     traps: {
       owned: trapOwned,
       slotCap: passives.trapSlotCap,
-      slots: fac.traps.map((t) => ({ ...t, desc: catalog.getTrap?.(t.trapId)?.desc ?? t.trapId })),
-      recipes: (catalog.listTrapIds?.() ?? []).map((trapId) => {
-        const tdef = catalog.getTrap!(trapId)!;
-        const req = tdef.require ?? {};
-        const sciOk = !tdef.science || Boolean(state.player.skills[tdef.science]);
+      slots: fac.traps.map((t) => {
+        const tdef = catalog.getTrap?.(t.trapId);
+        const trapName = formatTrapDisplayName(t.trapId, tdef);
+        const isSentry = (tdef?.chance ?? 0.2) <= 0;
+        const safeElapsed = Math.max(0, t.elapsedHours % TRAP_CYCLE_HOURS);
+        const remainingHours = t.triggered || isSentry
+          ? 0
+          : Math.max(0.1, Math.round((TRAP_CYCLE_HOURS - safeElapsed) * 10) / 10);
+        const rewardItems = Object.entries(t.reward)
+          .filter(([, count]) => count > 0)
+          .map(([itemId, count]) => ({
+            itemId,
+            name: catalog.getItem(itemId)?.name ?? itemId,
+            count,
+          }));
         return {
-          trapId,
-          name: tdef.desc ?? trapId,
-          requirements: mapReqList(state, req, catalog),
-          canSet: trapOwned && sciOk && fac.traps.length < passives.trapSlotCap && hasRequiredItems(state, req),
+          ...t,
+          trapName,
+          desc: trapName,
+          remainingHours,
+          cycleHours: TRAP_CYCLE_HOURS,
+          isSentry,
+          rewardItems,
         };
       }),
+      recipes: (catalog.listTrapIds?.() ?? [])
+        .filter((trapId) => {
+          const tdef = catalog.getTrap?.(trapId);
+          if (!tdef) return false;
+          return !tdef.science || Boolean(state.player.skills[tdef.science]);
+        })
+        .map((trapId) => {
+          const tdef = catalog.getTrap!(trapId)!;
+          const req = tdef.require ?? {};
+          const isSentry = (tdef.chance ?? 0.2) <= 0;
+          const effChance = isSentry ? 0 : Math.min(1, Math.max(0.05, tdef.chance + passives.trapChanceBonus));
+          const yields = Object.entries(tdef.itemGet)
+            .filter(([, count]) => count > 0)
+            .map(([itemId, count]) => ({
+              itemId,
+              name: catalog.getItem(itemId)?.name ?? itemId,
+              count: count + (isSentry ? 0 : passives.trapGetBonus),
+            }));
+          return {
+            trapId,
+            name: formatTrapDisplayName(trapId, tdef),
+            isSentry,
+            chancePct: Math.round(effChance * 100),
+            cycleHours: TRAP_CYCLE_HOURS,
+            yields,
+            requirements: mapReqList(state, req, catalog),
+            canSet: trapOwned && fac.traps.length < passives.trapSlotCap && hasRequiredItems(state, req),
+          };
+        }),
     },
     alco: {
       owned: alcoOwned,
       slotCap: passives.alcoSlotCap,
       slots: fac.alco.map((a) => {
         const adef = catalog.getAlcoRecipe?.(a.recipeId);
-        return { ...a, itemName: (adef ? catalog.getItem(adef.itemGet)?.name : undefined) ?? a.recipeId };
+        return {
+          ...a,
+          itemName: (adef ? catalog.getItem(adef.itemGet)?.name : undefined) ?? a.recipeId,
+          remainingHours: a.ready ? 0 : Math.max(0.1, Math.round((a.timeMax - a.elapsedHours) * 10) / 10),
+        };
       }),
       recipes: (catalog.listAlcoRecipeIds?.() ?? []).map((recipeId) => {
         const adef = catalog.getAlcoRecipe!(recipeId)!;
         const req = adef.require ?? {};
         return {
           recipeId,
-          name: `${catalog.getItem(adef.itemGet)?.name ?? recipeId} ${adef.desc ?? ''}`.trim(),
+          name: formatAlcoDisplayName(recipeId, adef),
+          yieldAmount: adef.itemAmount,
           timeMax: adef.timeMax,
           requirements: mapReqList(state, req, catalog),
           canStart: alcoOwned && state.season !== 'winter' && fac.alco.length < passives.alcoSlotCap && hasRequiredItems(state, req),
@@ -1393,6 +1491,18 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       for (const id of catalog.listSkillIds?.() ?? []) {
         const d = catalog.getSkill?.(id);
         if (d?.name) map[id] = d.name;
+      }
+      for (const id of catalog.listTrapIds?.() ?? []) {
+        const d = catalog.getTrap?.(id);
+        if (d) map[id] = formatTrapDisplayName(id, d);
+      }
+      for (const id of catalog.listCropIds?.() ?? []) {
+        const d = catalog.getCrop?.(id);
+        if (d) map[id] = catalog.getItem(d.itemGet)?.name ?? d.desc?.replace(/^\[|\]$/g, '') ?? id;
+      }
+      for (const id of catalog.listAlcoRecipeIds?.() ?? []) {
+        const d = catalog.getAlcoRecipe?.(id);
+        if (d) map[id] = formatAlcoDisplayName(id, d);
       }
       return map;
     })(),

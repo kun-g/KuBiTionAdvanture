@@ -105,15 +105,25 @@ export function formatEventLog(
     case 'SCIENCE_UNLOCKED':
       return { text: `科研完成：解锁「${resolveName(ev.scienceId, nameLookup)}」`, tone: 'gain' };
     case 'FARM_PLANTED':
-      return { text: `农田已播种，静待作物成熟`, tone: 'system' };
+      return { text: `农田已播种「${resolveName(ev.cropId, nameLookup)}」，静待作物成熟`, tone: 'system' };
     case 'FARM_HARVESTED':
       return { text: `农田丰收：收获 ${resolveName(ev.itemId, nameLookup)} ×${ev.amount}`, tone: 'gain' };
     case 'TRAP_SET':
-      return { text: `已在营地外围布设陷阱`, tone: 'system' };
-    case 'TRAP_HARVESTED':
-      return { text: `收获陷阱猎物`, tone: 'gain' };
+      return { text: `已在营地外围布设「${resolveName(ev.trapId, nameLookup)}」`, tone: 'system' };
+    case 'TRAP_HARVESTED': {
+      const lootText = Object.entries(ev.reward)
+        .filter(([, c]) => c > 0)
+        .map(([id, c]) => `${resolveName(id, nameLookup)} ×${c}`)
+        .join('、');
+      return {
+        text: `收获「${resolveName(ev.trapId, nameLookup)}」：${lootText || '猎物'}`,
+        tone: 'gain',
+      };
+    }
+    case 'TRAP_REMOVED':
+      return { text: `已拆除「${resolveName(ev.trapId, nameLookup)}」`, tone: 'info' };
     case 'ALCO_STARTED':
-      return { text: `酿酒桶开始发酵`, tone: 'system' };
+      return { text: `酿酒桶开始发酵「${resolveName(ev.recipeId, nameLookup)}」`, tone: 'system' };
     case 'ALCO_HARVESTED':
       return { text: `酿酒完成：取出 ${resolveName(ev.itemId, nameLookup)} ×${ev.amount}`, tone: 'gain' };
     case 'WELL_DRAWN':

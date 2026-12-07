@@ -1437,19 +1437,37 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   )}
 
                   {role === 'farm' && (
-                    <div>
-                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 6 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
+                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 4 }}>
                         农田槽位：{vm.facilities.farm.slots.length} / {vm.facilities.farm.slotCap}
                       </div>
                       {vm.facilities.farm.slots.map((s) => (
                         <div className="kr2d-row" key={s.id}>
-                          <div><strong>{s.itemName}</strong> · <span style={{ fontSize: 11, color: s.ready ? '#4ADE80' : '#A69C8E' }}>{s.ready ? '已成熟' : `${Math.floor(s.elapsedHours)}/${s.timeMax}h`}</span></div>
+                          <div>
+                            <strong>{s.itemName}</strong> ·{' '}
+                            <span style={{ fontSize: 11, color: s.ready ? '#4ADE80' : '#A69C8E' }}>
+                              {s.ready ? '已成熟，可收获' : `生长中 · 剩余 ${Math.ceil(s.remainingHours)}h (${Math.floor(s.elapsedHours)}/${s.timeMax}h)`}
+                            </span>
+                          </div>
                           <button type="button" className={`kr2d-btn ${s.ready ? 'primary' : ''}`} disabled={!s.ready} onClick={() => dispatchWithFeedback({ type: 'HARVEST_CROP', slotId: s.id }, `收获 ${s.itemName}`)}>收获</button>
                         </div>
                       ))}
                       {vm.facilities.farm.crops.map((c) => (
                         <div className="kr2d-row" key={c.cropId}>
-                          <div style={{ fontSize: 12 }}>播种 {c.name} ({c.timeMax}h) · {c.requirements.map((q) => `${q.name} 需${q.need}/有${q.have}`).join(' ')}</div>
+                          <div>
+                            <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                              播种 {c.name}{' '}
+                              <span style={{ fontSize: 11, fontWeight: 400, color: '#FDE68A' }}>产出 {c.name} ×{c.yieldAmount}</span>{' '}
+                              <span style={{ fontSize: 10.5, fontWeight: 400, color: '#A69C8E' }}>({c.timeMax}h)</span>
+                            </div>
+                            <div style={{ fontSize: 11, marginTop: 2 }}>
+                              {c.requirements.map((q) => (
+                                <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                                  {q.name} 需{q.need}/有{q.have}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
                           <button type="button" className={`kr2d-btn ${c.canPlant ? 'primary' : ''}`} disabled={!c.canPlant} onClick={() => dispatchWithFeedback({ type: 'PLANT_CROP', cropId: c.cropId }, `播种 ${c.name}`)}>播种</button>
                         </div>
                       ))}
@@ -1457,39 +1475,104 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   )}
 
                   {role === 'trap' && (
-                    <div>
-                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 6 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
+                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 4 }}>
                         陷阱槽位：{vm.facilities.traps.slots.length} / {vm.facilities.traps.slotCap}
                       </div>
                       {vm.facilities.traps.slots.map((s) => (
                         <div className="kr2d-row" key={s.id}>
-                          <div><strong>{s.trapId}</strong> · <span style={{ fontSize: 11, color: s.triggered ? '#4ADE80' : '#A69C8E' }}>{s.triggered ? '已捕获' : `等待 ${Math.floor(s.elapsedHours)}h`}</span></div>
-                          <button type="button" className={`kr2d-btn ${s.triggered ? 'primary' : ''}`} disabled={!s.triggered} onClick={() => dispatchWithFeedback({ type: 'HARVEST_TRAP', slotId: s.id }, '收取陷阱')}>收取</button>
+                          <div>
+                            <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                              {s.trapName} ·{' '}
+                              <span style={{ fontSize: 11, fontWeight: 500, color: s.triggered ? '#4ADE80' : s.isSentry ? '#F59E0B' : '#A69C8E' }}>
+                                {s.triggered
+                                  ? `已捕获 · ${s.rewardItems.map((it) => `${it.name} ×${it.count}`).join(' · ')}`
+                                  : s.isSentry
+                                    ? '防盗警戒中'
+                                    : `等待捕获 · 剩余 ${Math.ceil(s.remainingHours)}h`}
+                              </span>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                            {!s.isSentry && (
+                              <button
+                                type="button"
+                                className={`kr2d-btn ${s.triggered ? 'primary' : ''}`}
+                                disabled={!s.triggered}
+                                onClick={() => dispatchWithFeedback({ type: 'HARVEST_TRAP', slotId: s.id }, `收取 ${s.trapName}`)}
+                              >
+                                收取
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="kr2d-btn"
+                              style={{ color: '#FCA5A5' }}
+                              onClick={() => dispatchWithFeedback({ type: 'REMOVE_TRAP', slotId: s.id }, `拆除 ${s.trapName}`)}
+                            >
+                              拆除
+                            </button>
+                          </div>
                         </div>
                       ))}
                       {vm.facilities.traps.recipes.map((t) => (
                         <div className="kr2d-row" key={t.trapId}>
-                          <div style={{ fontSize: 12 }}>布设 {t.name} · {t.requirements.map((q) => `${q.name} 需${q.need}/有${q.have}`).join(' ')}</div>
-                          <button type="button" className={`kr2d-btn ${t.canSet ? 'primary' : ''}`} disabled={!t.canSet} onClick={() => dispatchWithFeedback({ type: 'SET_TRAP', trapId: t.trapId }, '布设陷阱')}>布设</button>
+                          <div>
+                            <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                              布设 {t.name}{' '}
+                              <span style={{ fontSize: 10.5, fontWeight: 500, color: t.isSentry ? '#F59E0B' : '#38BDF8', marginLeft: 4 }}>
+                                {t.isSentry ? '防盗警戒' : `捕获率 ${t.chancePct}% · 每 ${t.cycleHours}h 结算`}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 11, color: '#FDE68A', marginTop: 1 }}>
+                              预期产出：{t.yields.map((y) => `${y.name} ×${y.count}`).join(' · ')}
+                            </div>
+                            <div style={{ fontSize: 11, marginTop: 2 }}>
+                              {t.requirements.map((q) => (
+                                <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                                  {q.name} 需{q.need}/有{q.have}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <button type="button" className={`kr2d-btn ${t.canSet ? 'primary' : ''}`} disabled={!t.canSet} onClick={() => dispatchWithFeedback({ type: 'SET_TRAP', trapId: t.trapId }, `布设 ${t.name}`)}>布设</button>
                         </div>
                       ))}
                     </div>
                   )}
 
                   {role === 'alco' && (
-                    <div>
-                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 6 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
+                      <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 4 }}>
                         酿酒槽位：{vm.facilities.alco.slots.length} / {vm.facilities.alco.slotCap}
                       </div>
                       {vm.facilities.alco.slots.map((s) => (
                         <div className="kr2d-row" key={s.id}>
-                          <div><strong>{s.itemName}</strong> · <span style={{ fontSize: 11, color: s.ready ? '#4ADE80' : '#A69C8E' }}>{s.ready ? '发酵完成' : `${Math.floor(s.elapsedHours)}/${s.timeMax}h`}</span></div>
+                          <div>
+                            <strong>{s.itemName}</strong> ·{' '}
+                            <span style={{ fontSize: 11, color: s.ready ? '#4ADE80' : '#A69C8E' }}>
+                              {s.ready ? '发酵完成，可取出' : `发酵中 · 剩余 ${Math.ceil(s.remainingHours)}h (${Math.floor(s.elapsedHours)}/${s.timeMax}h)`}
+                            </span>
+                          </div>
                           <button type="button" className={`kr2d-btn ${s.ready ? 'primary' : ''}`} disabled={!s.ready} onClick={() => dispatchWithFeedback({ type: 'HARVEST_BREWING', slotId: s.id }, `取出 ${s.itemName}`)}>取出</button>
                         </div>
                       ))}
                       {vm.facilities.alco.recipes.map((r) => (
                         <div className="kr2d-row" key={r.recipeId}>
-                          <div style={{ fontSize: 12 }}>酿造 {r.name} ({r.timeMax}h) · {r.requirements.map((q) => `${q.name} 需${q.need}/有${q.have}`).join(' ')}</div>
+                          <div>
+                            <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                              酿造 {r.name}{' '}
+                              <span style={{ fontSize: 11, fontWeight: 400, color: '#FDE68A' }}>产出 ×{r.yieldAmount}</span>{' '}
+                              <span style={{ fontSize: 10.5, fontWeight: 400, color: '#A69C8E' }}>({r.timeMax}h)</span>
+                            </div>
+                            <div style={{ fontSize: 11, marginTop: 2 }}>
+                              {r.requirements.map((q) => (
+                                <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                                  {q.name} 需{q.need}/有{q.have}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
                           <button type="button" className={`kr2d-btn ${r.canStart ? 'primary' : ''}`} disabled={!r.canStart} onClick={() => dispatchWithFeedback({ type: 'START_BREWING', recipeId: r.recipeId }, `酿造 ${r.name}`)}>酿造</button>
                         </div>
                       ))}
@@ -2413,25 +2496,49 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     {vm.facilities.traps.slots.map((s) => (
                       <div className="kr2d-row" key={s.id}>
                         <div>
-                          <div style={{ fontSize: 13, fontWeight: 600 }}>陷阱 {s.desc}</div>
-                          <div style={{ fontSize: 11, color: s.triggered ? '#4ADE80' : '#A69C8E' }}>
-                            {s.triggered ? '已捕获猎物！' : `等待猎物中（已布设 ${Math.floor(s.elapsedHours)}h）`}
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>{s.trapName}</div>
+                          <div style={{ fontSize: 11, color: s.triggered ? '#4ADE80' : s.isSentry ? '#F59E0B' : '#A69C8E' }}>
+                            {s.triggered
+                              ? `已捕获 · ${s.rewardItems.map((it) => `${it.name} ×${it.count}`).join(' · ')}`
+                              : s.isSentry
+                                ? '防盗警戒中'
+                                : `等待捕获 · 剩余 ${Math.ceil(s.remainingHours)}h`}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          className={`kr2d-btn ${s.triggered ? 'primary' : ''}`}
-                          disabled={!s.triggered}
-                          onClick={() => dispatchWithFeedback({ type: 'HARVEST_TRAP', slotId: s.id }, '收获陷阱')}
-                        >
-                          收获
-                        </button>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          {!s.isSentry && (
+                            <button
+                              type="button"
+                              className={`kr2d-btn ${s.triggered ? 'primary' : ''}`}
+                              disabled={!s.triggered}
+                              onClick={() => dispatchWithFeedback({ type: 'HARVEST_TRAP', slotId: s.id }, `收取 ${s.trapName}`)}
+                            >
+                              收取
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="kr2d-btn"
+                            style={{ color: '#FCA5A5' }}
+                            onClick={() => dispatchWithFeedback({ type: 'REMOVE_TRAP', slotId: s.id }, `拆除 ${s.trapName}`)}
+                          >
+                            拆除
+                          </button>
+                        </div>
                       </div>
                     ))}
                     {vm.facilities.traps.recipes.map((r) => (
                       <div className="kr2d-row" key={r.trapId}>
                         <div>
-                          <div style={{ fontSize: 12.5, fontWeight: 600 }}>布设 · {r.name}</div>
+                          <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                            布设 · {r.name}{' '}
+                            <span style={{ fontSize: 10.5, fontWeight: 500, color: r.isSentry ? '#F59E0B' : '#38BDF8' }}>
+                              {r.isSentry ? '防盗警戒' : `捕获率 ${r.chancePct}%`}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 10.5, color: '#FDE68A' }}>
+                            产出：{r.yields.map((y) => `${y.name} ×${y.count}`).join(' · ')}
+                          </div>
                           <div style={{ fontSize: 11 }}>
                             {r.requirements.map((q) => (
                               <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
@@ -2444,7 +2551,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                           type="button"
                           className={`kr2d-btn ${r.canSet ? 'primary' : ''}`}
                           disabled={!r.canSet}
-                          onClick={() => dispatchWithFeedback({ type: 'SET_TRAP', trapId: r.trapId }, '布设陷阱')}
+                          onClick={() => dispatchWithFeedback({ type: 'SET_TRAP', trapId: r.trapId }, `布设 ${r.name}`)}
                         >
                           布设
                         </button>
