@@ -21,6 +21,7 @@ export interface MonsterVisual {
 export interface AssetManifestPort {
   readonly scenes: Readonly<{
     readonly campBackdrop?: string;
+    readonly campBonfire?: string;
     readonly dungeonCorridor?: string;
     readonly worldMapBackdrop?: string;
     readonly defaultPlaceBackdrop?: string;
@@ -128,6 +129,7 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
     listReferencedSpriteUrls(): readonly string[] {
       const urls = new Set<string>();
       if (scenes.campBackdrop) urls.add(scenes.campBackdrop);
+      if (scenes.campBonfire) urls.add(scenes.campBonfire);
       if (scenes.dungeonCorridor) urls.add(scenes.dungeonCorridor);
       if (scenes.worldMapBackdrop) urls.add(scenes.worldMapBackdrop);
       if (scenes.defaultPlaceBackdrop) urls.add(scenes.defaultPlaceBackdrop);
