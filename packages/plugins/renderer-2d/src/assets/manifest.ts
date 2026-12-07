@@ -30,6 +30,8 @@ export interface AssetManifestPort {
   resolvePlace(placeId: string, index: number): PlaceVisual;
   resolveMonster(monsterId: string): MonsterVisual;
   resolvePlaceBackdrop(placeId: string | null): string | undefined;
+  resolveItemIcon(itemId: string): string | undefined;
+  listReferencedIconUrls(): readonly string[];
   listReferencedSpriteUrls(): readonly string[];
 }
 
@@ -38,6 +40,7 @@ export interface AssetManifestConfig {
   readonly buildings?: Readonly<Record<string, BuildingVisual>>;
   readonly places?: Readonly<Record<string, PlaceVisual>>;
   readonly monsters?: Readonly<Record<string, MonsterVisual>>;
+  readonly itemIcons?: Readonly<Record<string, string>>;
 }
 
 export function createAssetManifest(config: AssetManifestConfig = {}): AssetManifestPort {
@@ -45,6 +48,7 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
   const buildings = config.buildings ?? {};
   const places = config.places ?? {};
   const monsters = config.monsters ?? {};
+  const itemIcons = config.itemIcons ?? {};
 
   return {
     scenes,
@@ -75,6 +79,12 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
     resolvePlaceBackdrop(placeId: string | null): string | undefined {
       if (placeId && scenes.placeBackdrops?.[placeId]) return scenes.placeBackdrops[placeId];
       return scenes.defaultPlaceBackdrop;
+    },
+    resolveItemIcon(itemId: string): string | undefined {
+      return itemIcons[itemId];
+    },
+    listReferencedIconUrls(): readonly string[] {
+      return [...new Set(Object.values(itemIcons).filter(Boolean))];
     },
     listReferencedSpriteUrls(): readonly string[] {
       const urls = new Set<string>();

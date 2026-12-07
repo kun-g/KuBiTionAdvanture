@@ -221,6 +221,34 @@ export function researchScience(
   };
 }
 
+export function previewSleepRecovery(
+  state: WorldState,
+  hours: number,
+  catalog: DomainCatalogView
+): { readonly hours: number; readonly ps: number; readonly hp: number; readonly san: number; readonly sleepBonus: number; readonly tierLabel: string } {
+  const h = Math.max(1, Math.min(12, Math.floor(hours)));
+  const passives = computePassiveBonuses(state, catalog);
+  const ownedUpgrades = state.buildingUpgrades?.sleepPlaceUpdate ?? [];
+  const sleepOwned = Object.entries(state.buildings).some(
+    ([bid, bst]) => bst.owned && bid.toLowerCase().includes('sleep')
+  );
+  const sleepBonus = Math.round((sleepOwned ? 1.3 : 1.0) * passives.sleepBonusMul * 100) / 100;
+  const lastUpgradeId = ownedUpgrades[ownedUpgrades.length - 1];
+  const tierLabel = lastUpgradeId
+    ? (catalog.getItem(lastUpgradeId)?.name ?? lastUpgradeId)
+    : sleepOwned
+      ? '简易床铺'
+      : '地板';
+  return {
+    hours: h,
+    ps: Math.round(h * 10 * sleepBonus),
+    hp: Math.round(h * 3 * sleepBonus),
+    san: Math.round(h * 4 * sleepBonus),
+    sleepBonus,
+    tierLabel,
+  };
+}
+
 export function sleepAtCamp(
   state: WorldState,
   hours: number,
