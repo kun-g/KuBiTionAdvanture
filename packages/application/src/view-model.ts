@@ -2,8 +2,11 @@ import {
   computeEnvTemperature,
   getTotalItemCount,
   hasRequiredItems,
+  isBuildingUnlocked,
   isNightHour,
+  isPlaceUnlocked,
   type BattleState,
+  type CatalogPlaceDef,
   type EquipSlot,
   type PlayerVitals,
   type SceneId,
@@ -13,9 +16,18 @@ import {
 import type { GameCommand } from './commands.js';
 import type { ContentCatalogPort } from './ports/content-catalog.js';
 
+export interface RequirementView {
+  readonly itemId: string;
+  readonly name: string;
+  readonly need: number;
+  readonly have: number;
+}
+
 export interface ActionView {
   readonly id: string;
   readonly label: string;
+  readonly subLabel?: string;
+  readonly badge?: string;
   readonly command: GameCommand;
   readonly enabled: boolean;
   readonly disabledReason?: string;
@@ -26,7 +38,7 @@ export interface StudioRecipeView {
   readonly id: string;
   readonly name: string;
   readonly station: 'make' | 'alchemy' | 'magic' | 'science' | 'cook';
-  readonly requirements: ReadonlyArray<{ readonly itemId: string; readonly name: string; readonly need: number; readonly have: number }>;
+  readonly requirements: readonly RequirementView[];
   readonly timeCostHours: number;
   readonly unlocked: boolean;
   readonly completed?: boolean;
@@ -39,10 +51,48 @@ export interface WorldEventView {
   readonly eventId: string;
   readonly name: string;
   readonly desc: string;
-  readonly want: ReadonlyArray<{ readonly itemId: string; readonly name: string; readonly need: number; readonly have: number }>;
+  readonly want: readonly RequirementView[];
   readonly experienced: boolean;
   readonly unlocked: boolean;
   readonly canResolve: boolean;
+}
+
+export interface CampBuildingView {
+  readonly buildingId: string;
+  readonly name: string;
+  readonly desc: string;
+  readonly timeNeed: number;
+  readonly requirements: readonly RequirementView[];
+  readonly owned: boolean;
+  readonly level: number;
+  readonly unlocked: boolean;
+  readonly canBuild: boolean;
+  readonly prereqLabel?: string;
+}
+
+export interface PlaceView {
+  readonly placeId: string;
+  readonly name: string;
+  readonly visited: boolean;
+  readonly unlocked: boolean;
+  readonly isNew: boolean;
+  readonly timeNeed: number;
+  readonly resourceSummary: string;
+  readonly isDungeonEntry: boolean;
+}
+
+export interface BagItemView {
+  readonly itemId: string;
+  readonly name: string;
+  readonly desc: string;
+  readonly type: string;
+  readonly count: number;
+  readonly canUse: boolean;
+  readonly equipType?: string;
+  readonly equipped: boolean;
+  readonly durable?: number;
+  readonly maxDurable?: number;
+  readonly restoreTags: readonly ('nutrition' | 'hydration' | 'hp' | 'san')[];
 }
 
 export interface GameViewModel {
@@ -67,21 +117,16 @@ export interface GameViewModel {
     readonly placeId: string | null;
     readonly placeName: string;
   };
-  readonly camp: ReadonlyArray<{
-    readonly buildingId: string;
-    readonly name: string;
-    readonly owned: boolean;
-    readonly level: number;
-    readonly canBuild: boolean;
-  }>;
+  readonly camp: readonly CampBuildingView[];
   readonly bag: {
     readonly used: number;
     readonly capacity: number;
-    readonly items: ReadonlyArray<{ readonly itemId: string; readonly name: string; readonly count: number; readonly canUse: boolean; readonly restoreTags: readonly ('nutrition' | 'hydration' | 'hp' | 'san')[] }>;
+    readonly items: readonly BagItemView[];
   };
-  readonly places: ReadonlyArray<{ readonly placeId: string; readonly name: string; readonly visited: boolean }>;
+  readonly places: readonly PlaceView[];
   readonly dungeon: {
     readonly active: boolean;
+    readonly unlocked: boolean;
     readonly stairCount: number;
     readonly roomCount: number;
     readonly deepest: number;
@@ -95,11 +140,15 @@ export interface GameViewModel {
     readonly cook: readonly StudioRecipeView[];
   };
   readonly events: readonly WorldEventView[];
+  readonly eventStats: {
+    readonly completed: number;
+    readonly total: number;
+  };
   readonly availableActions: readonly ActionView[];
   readonly battle: BattleState | null;
 }
 
-function mapReqList(state: WorldState, req: Readonly<Record<string, number>>, catalog: ContentCatalogPort) {
+function mapReqList(state: WorldState, req: Readonly<Record<string, number>>, catalog: ContentCatalogPort): readonly RequirementView[] {
   return Object.entries(req).map(([itemId, need]) => ({
     itemId,
     name: catalog.getItem(itemId)?.name ?? itemId,
@@ -108,12 +157,45 @@ function mapReqList(state: WorldState, req: Readonly<Record<string, number>>, ca
   }));
 }
 
+function amountToRichness(amount: number): string {
+  const tiers = ['很少', '较少', '一般', '较多', '大量'];
+  for (let i = 0; i < tiers.length - 1; i++) {
+    if (amount < i * 10 + 10) return tiers[i]!;
+  }
+  return tiers[tiers.length - 1]!;
+}
+
+function computePlaceResourceSummary(placeDef: CatalogPlaceDef, catalog: ContentCatalogPort): string {
+  const things = placeDef.things;
+  if (!things || Object.keys(things).length === 0) {
+    if (placeDef.entry === 'dungeon') return '古老地牢入口';
+    if (placeDef.science) return '学院与进修';
+    return '探索区域';
+  }
+  const totals: Record<string, number> = {};
+  for (const [itemId, amt] of Object.entries(things)) {
+    const type = catalog.getItem(itemId)?.type ?? 'met';
+    const label =
+      type === 'food' || type === 'cooked' ? '食材'
+        : type === 'met' || type === 'tool' ? '材料'
+          : type === 'quest' ? '线索'
+            : '物资';
+    totals[label] = (totals[label] ?? 0) + amt;
+  }
+  return Object.entries(totals)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([label, amt]) => `${label} ${amountToRichness(amt)}`)
+    .join(' · ');
+}
+
 export function projectViewModel(state: WorldState, catalog: ContentCatalogPort): GameViewModel {
   const night = isNightHour(state.time.hour, catalog);
   const envTemp = computeEnvTemperature(state.season, night);
 
+  const equippedIds = new Set(Object.values(state.player.equip).filter((x): x is string => Boolean(x)));
   const bagBox = state.containers.bag ?? { items: {}, capacity: 12 };
-  const bagItems = Object.entries(bagBox.items)
+  const bagItems: BagItemView[] = Object.entries(bagBox.items)
     .filter(([, count]) => count > 0)
     .map(([itemId, count]) => {
       const def = catalog.getItem(itemId);
@@ -122,37 +204,74 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       if ((def?.effect?.moist ?? 0) > 0) restoreTags.push('hydration');
       if ((def?.effect?.hp ?? 0) > 0) restoreTags.push('hp');
       if ((def?.effect?.san ?? 0) > 0) restoreTags.push('san');
+      const maxDurable = def?.durable;
+      const durable = maxDurable !== undefined ? (state.player.durable[itemId] ?? maxDurable) : undefined;
       return {
         itemId,
         name: def?.name ?? itemId,
+        desc: def?.desc ?? '',
+        type: def?.type ?? 'met',
         count,
         canUse: Boolean(def?.canUse || restoreTags.length > 0),
+        equipType: def?.equipType,
+        equipped: equippedIds.has(itemId),
+        durable,
+        maxDurable,
         restoreTags,
       };
     });
 
   const used = bagItems.reduce((sum, i) => sum + i.count, 0);
 
-  const camp = catalog.listBuildingIds().map((buildingId) => {
-    const def = catalog.getBuilding(buildingId);
-    const bState = state.buildings[buildingId] ?? { owned: false, level: 0 };
+  const camp: CampBuildingView[] = catalog
+    .listBuildingIds()
+    .map((buildingId): CampBuildingView | null => {
+      const def = catalog.getBuilding(buildingId);
+      if (!def) return null;
+      // Exclude meta non-buildable action entries (no require & no timeNeed)
+      if ((!def.require || Object.keys(def.require).length === 0) && def.timeNeed === undefined) {
+        return null;
+      }
+      const bState = state.buildings[buildingId] ?? { owned: false, level: 0 };
+      const unlocked = isBuildingUnlocked(state, def);
+      const req = def.require ?? {};
+      const prereqLabel = def.building && !state.buildings[def.building]?.owned
+        ? `需先建造 ${catalog.getBuilding(def.building)?.name ?? def.building}`
+        : def.science && !state.player.skills[def.science]
+          ? `需先研发 ${catalog.getScience(def.science)?.name ?? def.science}`
+          : undefined;
+      return {
+        buildingId,
+        name: def.name,
+        desc: def.desc ?? '',
+        timeNeed: def.timeNeed ?? 4,
+        requirements: mapReqList(state, req, catalog),
+        owned: bState.owned,
+        level: bState.level,
+        unlocked,
+        canBuild: unlocked && hasRequiredItems(state, req),
+        ...(prereqLabel ? { prereqLabel } : {}),
+      };
+    })
+    .filter((b): b is CampBuildingView => b !== null);
+
+  const allPlaces: PlaceView[] = catalog.listPlaceIds().map((placeId) => {
+    const def = catalog.getPlace(placeId)!;
+    const unlocked = isPlaceUnlocked(state, def);
+    const visited = state.places[placeId]?.visited ?? false;
     return {
-      buildingId,
-      name: def?.name ?? buildingId,
-      owned: bState.owned,
-      level: bState.level,
-      canBuild: hasRequiredItems(state, def?.require ?? {}),
+      placeId,
+      name: def.name,
+      visited,
+      unlocked,
+      isNew: unlocked && !visited,
+      timeNeed: def.timeNeed ?? 1,
+      resourceSummary: computePlaceResourceSummary(def, catalog),
+      isDungeonEntry: def.entry === 'dungeon',
     };
   });
 
-  const places = catalog.listPlaceIds().map((placeId) => {
-    const def = catalog.getPlace(placeId);
-    return {
-      placeId,
-      name: def?.name ?? placeId,
-      visited: state.places[placeId]?.visited ?? false,
-    };
-  });
+  const unlockedPlaces = allPlaces.filter((p) => p.unlocked);
 
   const buildStationList = (station: 'make' | 'alchemy' | 'magic'): StudioRecipeView[] =>
     catalog.listRecipeIds(station).map((id) => {
@@ -214,25 +333,38 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     };
   });
 
-  const events: WorldEventView[] = catalog.listEventIds().map((eventId) => {
-    const def = catalog.getEvent(eventId)!;
-    const experienced = Boolean(state.events[eventId]?.experienced);
-    const unlocked = !def.event || Boolean(state.events[def.event]?.experienced);
-    const wantMap = def.want ?? {};
-    const canResolve = !experienced && unlocked && hasRequiredItems(state, wantMap);
-    return {
-      eventId,
-      name: def.name,
-      desc: def.desc ?? '',
-      want: mapReqList(state, wantMap, catalog),
-      experienced,
-      unlocked,
-      canResolve,
-    };
-  });
+  // Strict location + prerequisite gating for world events
+  const allEventIds = catalog.listEventIds();
+  const completedEventCount = allEventIds.filter((eid) => Boolean(state.events[eid]?.experienced)).length;
+  const currentPlaceDef = state.scene.current === 'place' && state.scene.placeId
+    ? catalog.getPlace(state.scene.placeId)
+    : undefined;
+  const currentPlaceEventIds = currentPlaceDef?.event ? Object.keys(currentPlaceDef.event) : [];
+
+  const events: WorldEventView[] = currentPlaceEventIds
+    .map((eventId): WorldEventView | null => {
+      const def = catalog.getEvent(eventId);
+      if (!def) return null;
+      const experienced = Boolean(state.events[eventId]?.experienced);
+      const unlocked = !def.event || Boolean(state.events[def.event]?.experienced);
+      if (!unlocked && !experienced) return null;
+      const wantMap = def.want ?? {};
+      const canResolve = !experienced && unlocked && hasRequiredItems(state, wantMap);
+      return {
+        eventId,
+        name: def.name,
+        desc: def.desc ?? '',
+        want: mapReqList(state, wantMap, catalog),
+        experienced,
+        unlocked,
+        canResolve,
+      };
+    })
+    .filter((ev): ev is WorldEventView => ev !== null);
 
   const maxFloor = catalog.listDungeonFloors().length || 16;
   const inDungeon = state.scene.current === 'dungeon';
+  const dungeonUnlocked = inDungeon || unlockedPlaces.some((p) => p.isDungeonEntry);
 
   const availableActions: ActionView[] = [];
   if (state.dead) {
@@ -248,30 +380,69 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       { id: 'dng-stair', label: `下潜至第 ${state.dungeon.stairCount + 1} 层`, command: { type: 'DUNGEON_STEP', action: 'next_stair' }, enabled: state.dungeon.stairCount < maxFloor, timeCostHours: 1 },
       { id: 'dng-leave', label: '撤离地牢返回营地 (1h)', command: { type: 'DUNGEON_STEP', action: 'leave' }, enabled: true, timeCostHours: 1 }
     );
-  } else {
-    availableActions.push(
-      { id: 'sleep-6', label: '营地休息 (6h)', command: { type: 'SLEEP', hours: 6 }, enabled: true, timeCostHours: 6 },
-      { id: 'dng-enter', label: `进入古老地牢 (最深 ${state.dungeon.deepest}/${maxFloor} 层)`, command: { type: 'DUNGEON_STEP', action: 'enter' }, enabled: true },
-      ...(catalog.initialLoadout.defaultPatrolMonsterId
-        ? [{ id: 'patrol-combat', label: '主动巡逻（触发遭遇战）', command: { type: 'START_COMBAT' as const, monsterId: catalog.initialLoadout.defaultPatrolMonsterId }, enabled: true }]
-        : [])
-    );
-    const activePlaceId = state.scene.placeId ?? catalog.initialLoadout.defaultExplorePlaceId ?? catalog.listPlaceIds()[0] ?? '';
-    const placeDef = catalog.getPlace(activePlaceId);
-    if (placeDef?.resource) {
-      for (const [resourceId, res] of Object.entries(placeDef.resource)) {
+  } else if (state.scene.current === 'place' && state.scene.placeId && currentPlaceDef) {
+    const activePlaceId = state.scene.placeId;
+    availableActions.push({
+      id: 'return-home',
+      label: '返回营地',
+      subLabel: `当前位于 ${currentPlaceDef.name}`,
+      command: { type: 'RETURN_HOME' },
+      enabled: true,
+    });
+    if (currentPlaceDef.resource) {
+      for (const [resourceId, res] of Object.entries(currentPlaceDef.resource)) {
         const remain = state.places[activePlaceId]?.remainingResources[resourceId] ?? 0;
         const psNeed = res.require?.ps ?? 0;
         const enabled = remain > 0 && state.player.vitals.ps >= psNeed;
         availableActions.push({
           id: `collect-${activePlaceId}-${resourceId}`,
-          label: `${placeDef.name} · ${res.name} (${res.timeNeed}h)`,
+          label: `${currentPlaceDef.name} · ${res.name} (${res.timeNeed}h)`,
+          subLabel: `剩余 ${remain}`,
           command: { type: 'COLLECT_RESOURCE', placeId: activePlaceId, resourceId, times: 1 },
           enabled,
           disabledReason: remain <= 0 ? '已采空' : state.player.vitals.ps < psNeed ? '体力不足' : undefined,
           timeCostHours: res.timeNeed,
         });
       }
+    }
+    if (currentPlaceDef.entry === 'dungeon') {
+      availableActions.push({
+        id: 'dng-enter',
+        label: `进入古老地牢 (最深 ${state.dungeon.deepest}/${maxFloor} 层)`,
+        command: { type: 'DUNGEON_STEP', action: 'enter' },
+        enabled: true,
+      });
+    }
+    const localMonsters = currentPlaceDef.mst ? Object.keys(currentPlaceDef.mst) : [];
+    const patrolMonsterId = localMonsters[0] ?? null;
+    if (patrolMonsterId && catalog.getMonster(patrolMonsterId)) {
+      availableActions.push({
+        id: `patrol-${activePlaceId}`,
+        label: `在${currentPlaceDef.name}巡逻搜寻（可能遇敌）`,
+        command: { type: 'START_COMBAT', monsterId: patrolMonsterId },
+        enabled: true,
+      });
+    }
+  } else {
+    // At camp ('home'): ONLY camp-legal actions (rest + depart to unlocked places)
+    availableActions.push({
+      id: 'sleep-6',
+      label: '营地休息 (6h)',
+      subLabel: '回复体力、生命与理智',
+      command: { type: 'SLEEP', hours: 6 },
+      enabled: true,
+      timeCostHours: 6,
+    });
+    for (const p of unlockedPlaces) {
+      availableActions.push({
+        id: `travel-${p.placeId}`,
+        label: `出门前往 · ${p.name} (${p.timeNeed}h)`,
+        subLabel: p.resourceSummary,
+        badge: p.isNew ? 'new' : undefined,
+        command: { type: 'TRAVEL_TO', placeId: p.placeId },
+        enabled: true,
+        timeCostHours: p.timeNeed,
+      });
     }
   }
 
@@ -290,9 +461,10 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     scene: { current: state.scene.current, placeId: state.scene.placeId, placeName },
     camp,
     bag: { used, capacity: bagBox.capacity, items: bagItems },
-    places,
+    places: allPlaces,
     dungeon: {
       active: inDungeon,
+      unlocked: dungeonUnlocked,
       stairCount: state.dungeon.stairCount,
       roomCount: state.dungeon.roomCount,
       deepest: state.dungeon.deepest,
@@ -306,6 +478,10 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       cook: cookList,
     },
     events,
+    eventStats: {
+      completed: completedEventCount,
+      total: allEventIds.length,
+    },
     availableActions,
     battle: state.battle.active ? state.battle : null,
   };

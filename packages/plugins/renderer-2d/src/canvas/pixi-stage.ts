@@ -1,4 +1,4 @@
-import type { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
+import type { Application, Container, Graphics, TextStyle } from 'pixi.js';
 import type { DomainEvent, GameCommand, GameViewModel } from '@kubition/application';
 import type { AssetManifestPort } from '../assets/manifest.js';
 
@@ -12,6 +12,16 @@ export interface PixiStageController {
 
 const W = 760;
 const H = 475;
+const FIRE_X = W / 2;
+const FIRE_Y = 376;
+
+interface EmberParticle {
+  gfx: Graphics;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+}
 
 export function createPixiStage(
   manifest: AssetManifestPort,
@@ -19,13 +29,16 @@ export function createPixiStage(
 ): PixiStageController {
   let app: Application | null = null;
   let rootLayer: Container | null = null;
+  let emberLayer: Container | null = null;
   let particleLayer: Container | null = null;
   let fxLayer: Container | null = null;
   let mounted = false;
   let currentVm: GameViewModel | null = null;
   let currentTab: VisualTab = 'camp';
   const snowflakes: Array<{ gfx: Graphics; vy: number; vx: number }> = [];
-  let fireFlicker = 0;
+  const embers: EmberParticle[] = [];
+  let firePhase = 0;
+  let emberSeed = 13;
   let shakeFrames = 0;
   let pixi: typeof import('pixi.js') | null = null;
   let labelStyle: TextStyle | null = null;
@@ -34,6 +47,41 @@ export function createPixiStage(
   function clearContainer(c: Container): void {
     const removed = c.removeChildren();
     for (const child of removed) child.destroy({ children: true });
+  }
+
+  function nextEmberRand(): number {
+    emberSeed = (emberSeed * 1664525 + 1013904223) >>> 0;
+    return emberSeed / 0xffffffff;
+  }
+
+  function resetEmber(e: EmberParticle, initialSpread = false): void {
+    e.gfx.x = FIRE_X + (nextEmberRand() - 0.5) * 34;
+    e.gfx.y = FIRE_Y - 4 - (initialSpread ? nextEmberRand() * 70 : nextEmberRand() * 10);
+    e.vx = (nextEmberRand() - 0.5) * 0.35;
+    e.vy = -(0.45 + nextEmberRand() * 0.75);
+    e.maxLife = 55 + Math.floor(nextEmberRand() * 55);
+    e.life = initialSpread ? Math.floor(nextEmberRand() * e.maxLife) : e.maxLife;
+  }
+
+  function syncEmbers(enabled: boolean): void {
+    if (!emberLayer || !pixi) return;
+    if (!enabled) {
+      clearContainer(emberLayer);
+      embers.length = 0;
+      return;
+    }
+    if (embers.length === 0) {
+      for (let i = 0; i < 18; i++) {
+        const gfx = new pixi.Graphics();
+        const r = 1.1 + (i % 3) * 0.65;
+        const col = i % 3 === 0 ? 0xfef08a : i % 3 === 1 ? 0xfb923c : 0xf97316;
+        gfx.circle(0, 0, r).fill({ color: col, alpha: 0.9 });
+        emberLayer.addChild(gfx);
+        const e: EmberParticle = { gfx, vx: 0, vy: -0.6, life: 40, maxLife: 80 };
+        resetEmber(e, true);
+        embers.push(e);
+      }
+    }
   }
 
   function spawnFloatingDamage(text: string, color: number, x: number, y: number): void {
@@ -65,50 +113,70 @@ export function createPixiStage(
   }
 
   function drawCamp(vm: GameViewModel): void {
-    if (!rootLayer) return;
+    if (!rootLayer || !pixi) return;
     const night = vm.clock.isNight;
     const winter = vm.clock.season === 'winter';
 
-    // Sky + ground
-    const bg = new pixi!.Graphics();
-    bg.rect(0, 0, W, 290).fill(night ? 0x101526 : winter ? 0x5c6d7e : 0x475966);
-    bg.rect(0, 290, W, H - 290).fill(winter ? 0xbecad8 : 0x2c2820);
-    bg.ellipse(W / 2, 375, 290, 72).fill({ color: winter ? 0x94a3b8 : 0x1e1b16, alpha: 0.6 });
-
-    // Distant silhouette mountains
-    bg.poly([0, 290, 120, 210, 260, 268, 415, 195, 580, 262, 760, 200, 760, 290]).fill({
-      color: night ? 0x171c2c : 0x313836,
-      alpha: 0.85,
-    });
-
-    // Sun or Moon
-    bg.circle(670, 62, night ? 16 : 22).fill({ color: night ? 0xfef3c7 : 0xfde68a, alpha: 0.9 });
+    // Fallback atmospheric sky + ground
+    const bg = new pixi.Graphics();
+    bg.rect(0, 0, W, 290).fill(night ? 0x101526 : winter ? 0x5c6d7e : 0x3f4e59);
+    bg.rect(0, 290, W, H - 290).fill(winter ? 0x9aa8b8 : 0x26221b);
     rootLayer.addChild(bg);
+
     const campTex = manifest.scenes.campBackdrop ? textureCache.get(manifest.scenes.campBackdrop) : undefined;
-    if (campTex && pixi) {
+    if (campTex) {
       const sp = new pixi.Sprite(campTex);
       sp.width = W;
       sp.height = H;
-      sp.alpha = night ? 0.62 : 0.88;
+      sp.alpha = night ? 0.78 : 0.96;
       rootLayer.addChild(sp);
+      if (night) {
+        const tint = new pixi.Graphics();
+        tint.rect(0, 0, W, H).fill({ color: 0x090d1a, alpha: 0.24 });
+        rootLayer.addChild(tint);
+      }
     }
 
-    // Central animated campfire
-    const fire = new pixi!.Graphics();
-    fire.circle(W / 2, 355, 86).fill({ color: 0xf97316, alpha: night ? 0.34 : 0.18 });
-    fire.poly([W / 2, 316, W / 2 + 16, 356, W / 2 - 16, 356]).fill(0xf97316);
-    fire.poly([W / 2, 330, W / 2 + 8, 355, W / 2 - 8, 355]).fill(0xfde047);
-    fire.label = 'campfire';
-    rootLayer.addChild(fire);
+    // Soft breathing warm firelight glow (no harsh triangle flames)
+    const glow = new pixi.Container();
+    glow.label = 'campfire_glow';
+    const outerGlow = new pixi.Graphics();
+    outerGlow.ellipse(FIRE_X, FIRE_Y, 118, 56).fill({ color: 0xea580c, alpha: night ? 0.26 : 0.16 });
+    outerGlow.ellipse(FIRE_X, FIRE_Y - 4, 68, 34).fill({ color: 0xf97316, alpha: night ? 0.28 : 0.18 });
+    outerGlow.ellipse(FIRE_X, FIRE_Y - 6, 30, 16).fill({ color: 0xfde047, alpha: night ? 0.30 : 0.20 });
+    glow.addChild(outerGlow);
+    rootLayer.addChild(glow);
 
-    const fireLbl = new pixi!.Text({ text: `营地篝火 · ${vm.clock.envTemp}°C`, style: labelStyle! });
+    // Temperature capsule badge positioned cleanly below the stone firepit
+    const tempText = `营地篝火 · ${vm.clock.envTemp}°C`;
+    const pillW = 148;
+    const pillH = 24;
+    const pillY = 442;
+    const pill = new pixi.Graphics();
+    pill
+      .roundRect(FIRE_X - pillW / 2, pillY - pillH / 2, pillW, pillH, 12)
+      .fill({ color: 0x100e0c, alpha: 0.82 })
+      .stroke({ color: 0x574636, width: 1 });
+    rootLayer.addChild(pill);
+
+    const fireLbl = new pixi.Text({
+      text: tempText,
+      style: new pixi.TextStyle({
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontSize: 11.5,
+        fill: 0xfde68a,
+        fontWeight: '600',
+      }),
+    });
     fireLbl.anchor.set(0.5);
-    fireLbl.x = W / 2;
-    fireLbl.y = 382;
+    fireLbl.x = FIRE_X;
+    fireLbl.y = pillY;
     rootLayer.addChild(fireLbl);
 
-    // Interactive buildings from ViewModel
-    const visibleBuildings = vm.camp.filter((b) => b.buildingId !== 'build').slice(0, 6);
+    // Render ONLY camp-slotted buildings that are owned or unlocked (7 fixed non-overlapping slots)
+    const visibleBuildings = vm.camp.filter(
+      (b) => manifest.hasBuildingSlot(b.buildingId) && (b.owned || b.unlocked)
+    );
     visibleBuildings.forEach((b, idx) => {
       const vis = manifest.resolveBuilding(b.buildingId, idx);
       const node = new pixi!.Container();
@@ -117,46 +185,60 @@ export function createPixiStage(
       node.eventMode = 'static';
       node.cursor = 'pointer';
 
-      const g = new pixi!.Graphics();
       const bTex = vis.spriteUrl ? textureCache.get(vis.spriteUrl) : undefined;
-      if (b.owned && bTex && pixi) {
-        const sp = new pixi.Sprite(bTex);
+      if (b.owned && bTex) {
+        // Subtle ground contact shadow beneath transparent PNG sprite
+        const shadow = new pixi!.Graphics();
+        shadow.ellipse(0, 26, 34, 10).fill({ color: 0x090806, alpha: 0.55 });
+        node.addChild(shadow);
+
+        const sp = new pixi!.Sprite(bTex);
         sp.anchor.set(0.5);
         sp.width = 76;
         sp.height = 76;
         node.addChild(sp);
       } else if (b.owned) {
+        const g = new pixi!.Graphics();
         if (vis.shape === 'tent') {
-          g.poly([0, -34, 42, 16, -42, 16]).fill(vis.color).stroke({ color: 0x1c1917, width: 2 });
+          g.poly([0, -30, 36, 16, -36, 16]).fill(vis.color).stroke({ color: 0x1c1917, width: 2 });
         } else if (vis.shape === 'chest') {
-          g.roundRect(-34, -18, 68, 36, 5).fill(vis.color).stroke({ color: 0xf59e0b, width: 2 });
+          g.roundRect(-30, -16, 60, 32, 5).fill(vis.color).stroke({ color: 0xf59e0b, width: 2 });
         } else {
-          g.roundRect(-40, -20, 80, 36, 6).fill(vis.color).stroke({ color: 0x1c1917, width: 2 });
+          g.roundRect(-34, -18, 68, 34, 6).fill(vis.color).stroke({ color: 0x1c1917, width: 2 });
         }
+        node.addChild(g);
       } else {
-        g.roundRect(-40, -18, 80, 34, 7).stroke({ color: b.canBuild ? 0xd95d24 : 0x6b645c, width: 2 });
+        // Subtle dashed-feel translucent ground plot for unlocked unbuilt camp building
+        const plot = new pixi!.Graphics();
+        plot
+          .ellipse(0, 14, 34, 14)
+          .fill({ color: 0x141210, alpha: 0.45 })
+          .stroke({ color: b.canBuild ? 0xd95d24 : 0x5c5347, width: 1.5 });
+        node.addChild(plot);
       }
-      node.addChild(g);
 
       const tagBg = new pixi!.Graphics();
-      tagBg.roundRect(-52, 22, 104, 22, 6).fill({ color: 0x100f0d, alpha: 0.8 });
+      tagBg
+        .roundRect(-48, 30, 96, 20, 10)
+        .fill({ color: 0x100e0c, alpha: 0.84 })
+        .stroke({ color: b.owned ? 0x2dd4bf : b.canBuild ? 0xd95d24 : 0x3b352e, width: 1 });
       node.addChild(tagBg);
 
       const txt = new pixi!.Text({
         text: b.owned ? `${b.name} Lv.${b.level}` : `+ ${b.name}`,
         style: new pixi!.TextStyle({
           fontFamily: 'Inter, system-ui, sans-serif',
-          fontSize: 11,
-          fill: b.owned ? 0x2dd4bf : b.canBuild ? 0xfde68a : 0xa69c8e,
+          fontSize: 10.5,
+          fill: b.owned ? 0x5eead4 : b.canBuild ? 0xfde68a : 0xa69c8e,
           fontWeight: '600',
         }),
       });
       txt.anchor.set(0.5);
-      txt.y = 33;
+      txt.y = 40;
       node.addChild(txt);
 
       node.on('pointertap', () => {
-        if (b.buildingId === 'sleepPlace' && b.owned) {
+        if (vis.shape === 'tent' && b.owned) {
           onDispatch({ type: 'SLEEP', hours: 6 });
         } else {
           onDispatch({ type: 'BUILD_OR_UPGRADE', buildingId: b.buildingId });
@@ -167,21 +249,46 @@ export function createPixiStage(
   }
 
   function drawMap(vm: GameViewModel): void {
-    if (!rootLayer) return;
-    const bg = new pixi!.Graphics();
-    bg.rect(0, 0, W, H).fill(0x181613);
+    if (!rootLayer || !pixi) return;
+    const bg = new pixi.Graphics();
+    bg.rect(0, 0, W, H).fill(0x1a1713);
     rootLayer.addChild(bg);
 
+    const mapTex = manifest.scenes.worldMapBackdrop ? textureCache.get(manifest.scenes.worldMapBackdrop) : undefined;
+    if (mapTex) {
+      const sp = new pixi.Sprite(mapTex);
+      sp.width = W;
+      sp.height = H;
+      sp.alpha = 0.94;
+      rootLayer.addChild(sp);
+    }
+
+    // Subtle dark header badge on map
+    const unlockedPlaces = vm.places.filter((p) => p.unlocked);
     const homePos = manifest.resolvePlace('home', 0);
-    const mapPlaces = vm.places.slice(0, 6);
-    const lines = new pixi!.Graphics();
-    mapPlaces.forEach((p, i) => {
+
+    // Draw parchment ink routes from camp to each unlocked place
+    const lines = new pixi.Graphics();
+    unlockedPlaces.forEach((p, i) => {
       const pos = manifest.resolvePlace(p.placeId, i + 1);
-      lines.moveTo(homePos.x, homePos.y).lineTo(pos.x, pos.y).stroke({ color: 0x3e3830, width: 2 });
+      const isActive = vm.scene.placeId === p.placeId;
+      lines
+        .moveTo(homePos.x, homePos.y)
+        .lineTo(pos.x, pos.y)
+        .stroke({ color: isActive ? 0xf59e0b : 0x7c6f5b, width: isActive ? 2.6 : 1.6, alpha: isActive ? 0.9 : 0.55 });
     });
     rootLayer.addChild(lines);
 
-    const drawNode = (id: string, name: string, x: number, y: number, color: number, active: boolean) => {
+    const drawNode = (
+      id: string,
+      name: string,
+      sub: string,
+      x: number,
+      y: number,
+      color: number,
+      active: boolean,
+      isNew: boolean
+    ) => {
       const c = new pixi!.Container();
       c.x = x;
       c.y = y;
@@ -189,13 +296,64 @@ export function createPixiStage(
       c.cursor = 'pointer';
 
       const g = new pixi!.Graphics();
-      g.circle(0, 0, active ? 24 : 18).fill(0x25221d).stroke({ color, width: active ? 3.5 : 2 });
+      if (active) {
+        g.circle(0, 0, 26).fill({ color, alpha: 0.22 });
+      }
+      g.circle(0, 0, active ? 18 : 14)
+        .fill({ color: 0x1b1814, alpha: 0.94 })
+        .stroke({ color, width: active ? 3 : 2 });
+      g.circle(0, 0, active ? 6 : 4.5).fill(color);
       c.addChild(g);
 
-      const t = new pixi!.Text({ text: name, style: labelStyle! });
+      if (isNew) {
+        const badgeBg = new pixi!.Graphics();
+        badgeBg.roundRect(10, -24, 32, 15, 7).fill(0x16a34a);
+        c.addChild(badgeBg);
+        const badgeTxt = new pixi!.Text({
+          text: 'NEW',
+          style: new pixi!.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 9, fontWeight: '800', fill: 0xffffff }),
+        });
+        badgeTxt.anchor.set(0.5);
+        badgeTxt.x = 26;
+        badgeTxt.y = -16.5;
+        c.addChild(badgeTxt);
+      }
+
+      const pillW = Math.max(74, name.length * 14 + 18);
+      const lblBg = new pixi!.Graphics();
+      lblBg
+        .roundRect(-pillW / 2, 20, pillW, sub ? 32 : 20, 7)
+        .fill({ color: 0x12100d, alpha: 0.86 })
+        .stroke({ color: active ? color : 0x3b352e, width: 1 });
+      c.addChild(lblBg);
+
+      const t = new pixi!.Text({
+        text: name,
+        style: new pixi!.TextStyle({
+          fontFamily: 'Inter, system-ui, sans-serif',
+          fontSize: 11.5,
+          fill: active ? 0xfef3c7 : 0xf2ede4,
+          fontWeight: '700',
+        }),
+      });
       t.anchor.set(0.5);
-      t.y = 32;
+      t.y = sub ? 29 : 30;
       c.addChild(t);
+
+      if (sub) {
+        const st = new pixi!.Text({
+          text: sub,
+          style: new pixi!.TextStyle({
+            fontFamily: 'Inter, system-ui, sans-serif',
+            fontSize: 9.5,
+            fill: 0xa69c8e,
+            fontWeight: '500',
+          }),
+        });
+        st.anchor.set(0.5);
+        st.y = 43;
+        c.addChild(st);
+      }
 
       c.on('pointertap', () => {
         if (id === 'home') onDispatch({ type: 'RETURN_HOME' });
@@ -204,58 +362,94 @@ export function createPixiStage(
       rootLayer?.addChild(c);
     };
 
-    drawNode('home', '营地', homePos.x, homePos.y, 0x2dd4bf, vm.scene.current === 'home');
-    mapPlaces.forEach((p, i) => {
+    drawNode('home', '营地', '安全据点', homePos.x, homePos.y, 0x2dd4bf, vm.scene.current === 'home', false);
+    unlockedPlaces.forEach((p, i) => {
       const pos = manifest.resolvePlace(p.placeId, i + 1);
-      drawNode(p.placeId, p.name, pos.x, pos.y, pos.color, vm.scene.placeId === p.placeId);
+      const shortRes = p.resourceSummary.split(' · ')[0] ?? '';
+      const sub = `${p.timeNeed}h · ${shortRes}`;
+      drawNode(p.placeId, p.name, sub, pos.x, pos.y, pos.color, vm.scene.placeId === p.placeId, p.isNew);
     });
+
+    // Bottom-left legend showing discovered places progress
+    const legendBg = new pixi.Graphics();
+    legendBg
+      .roundRect(14, H - 34, 178, 22, 8)
+      .fill({ color: 0x12100d, alpha: 0.82 })
+      .stroke({ color: 0x3b352e, width: 1 });
+    rootLayer.addChild(legendBg);
+    const legend = new pixi.Text({
+      text: `已解锁地点：${unlockedPlaces.length} / ${vm.places.length}`,
+      style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 10.5, fill: 0xd6cfc2, fontWeight: '600' }),
+    });
+    legend.x = 24;
+    legend.y = H - 29;
+    rootLayer.addChild(legend);
   }
 
-
   function drawDungeon(vm: GameViewModel): void {
-    if (!rootLayer) return;
-    const bg = new pixi!.Graphics();
+    if (!rootLayer || !pixi) return;
+    const bg = new pixi.Graphics();
     bg.rect(0, 0, W, H).fill(0x0f0d0c);
-    // Stone corridor archway
-    bg.roundRect(140, 56, 480, 320, 18).fill(0x1b1815).stroke({ color: 0x3b342c, width: 3 });
-    bg.circle(210, 150, 48).fill({ color: 0xf97316, alpha: 0.22 });
-    bg.circle(550, 150, 48).fill({ color: 0xf97316, alpha: 0.22 });
-    bg.circle(210, 150, 8).fill(0xfde047);
-    bg.circle(550, 150, 8).fill(0xfde047);
     rootLayer.addChild(bg);
+
     const dngTex = manifest.scenes.dungeonCorridor ? textureCache.get(manifest.scenes.dungeonCorridor) : undefined;
-    if (dngTex && pixi) {
+    if (dngTex) {
       const sp = new pixi.Sprite(dngTex);
       sp.width = W;
       sp.height = H;
-      sp.alpha = 0.72;
+      sp.alpha = 0.94;
       rootLayer.addChild(sp);
     }
 
-    const head = new pixi!.Text({
+    // Top translucent title pill (unobtrusive, leaves archway clear)
+    const headPill = new pixi.Graphics();
+    headPill
+      .roundRect(W / 2 - 165, 16, 330, 32, 16)
+      .fill({ color: 0x100e0c, alpha: 0.78 })
+      .stroke({ color: 0x574636, width: 1 });
+    rootLayer.addChild(headPill);
+
+    const head = new pixi.Text({
       text: `古老地牢 · 第 ${vm.dungeon.stairCount} / ${vm.dungeon.maxFloor} 层 · 第 ${vm.dungeon.roomCount} 室`,
-      style: new pixi!.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 16, fontWeight: '700', fill: 0xfde68a }),
+      style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 13.5, fontWeight: '700', fill: 0xfde68a }),
     });
     head.anchor.set(0.5);
     head.x = W / 2;
-    head.y = 104;
+    head.y = 32;
     rootLayer.addChild(head);
 
+    // Sleek bottom translucent action bar (never blocks the central corridor perspective)
+    const barW = 468;
+    const barH = 50;
+    const barY = H - 64;
+    const bar = new pixi.Graphics();
+    bar
+      .roundRect(W / 2 - barW / 2, barY, barW, barH, 14)
+      .fill({ color: 0x100e0c, alpha: 0.80 })
+      .stroke({ color: 0x443c33, width: 1 });
+    rootLayer.addChild(bar);
+
     const portals: Array<{ label: string; x: number; color: number; action: 'next_room' | 'next_stair' | 'leave' }> = [
-      { label: '探索下一室', x: 255, color: 0xd95d24, action: 'next_room' },
-      { label: '下潜下一层', x: 380, color: 0xef4444, action: 'next_stair' },
-      { label: '撤离回营地', x: 505, color: 0x2dd4bf, action: 'leave' },
+      { label: '探索下一室', x: W / 2 - 148, color: 0xd95d24, action: 'next_room' },
+      { label: '下潜下一层', x: W / 2, color: 0xef4444, action: 'next_stair' },
+      { label: '撤离回营地', x: W / 2 + 148, color: 0x2dd4bf, action: 'leave' },
     ];
     for (const pt of portals) {
-      const c = new pixi!.Container();
+      const c = new pixi.Container();
       c.x = pt.x;
-      c.y = 265;
+      c.y = barY + barH / 2;
       c.eventMode = 'static';
       c.cursor = 'pointer';
-      const box = new pixi!.Graphics();
-      box.roundRect(-52, -38, 104, 76, 10).fill(0x24201c).stroke({ color: pt.color, width: 2 });
+      const box = new pixi.Graphics();
+      box
+        .roundRect(-64, -17, 128, 34, 9)
+        .fill({ color: 0x1e1a16, alpha: 0.90 })
+        .stroke({ color: pt.color, width: 1.6 });
       c.addChild(box);
-      const t = new pixi!.Text({ text: pt.label, style: labelStyle! });
+      const t = new pixi.Text({
+        text: pt.label,
+        style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12, fill: 0xf2ede4, fontWeight: '600' }),
+      });
       t.anchor.set(0.5);
       c.addChild(t);
       c.on('pointertap', () => {
@@ -270,26 +464,24 @@ export function createPixiStage(
   }
 
   function drawBattle(vm: GameViewModel): void {
-    if (!rootLayer) return;
-    const bg = new pixi!.Graphics();
+    if (!rootLayer || !pixi) return;
+    const bg = new pixi.Graphics();
     bg.rect(0, 0, W, H).fill(0x161110);
     bg.ellipse(210, 345, 92, 22).fill({ color: 0x000000, alpha: 0.45 });
     bg.ellipse(550, 345, 102, 24).fill({ color: 0x000000, alpha: 0.45 });
 
-    // Player silhouette
     bg.circle(210, 212, 22).fill(0xd95d24);
     bg.poly([176, 332, 190, 242, 230, 242, 244, 332]).fill(0x44403c).stroke({ color: 0xf2ede4, width: 1.5 });
     rootLayer.addChild(bg);
 
-    const pLbl = new pixi!.Text({ text: `冒险者 HP ${vm.player.vitals.hp}/${vm.player.maxVital}`, style: labelStyle! });
+    const pLbl = new pixi.Text({ text: `冒险者 HP ${vm.player.vitals.hp}/${vm.player.maxVital}`, style: labelStyle! });
     pLbl.anchor.set(0.5);
     pLbl.x = 210;
     pLbl.y = 374;
     rootLayer.addChild(pLbl);
 
-    // Monster card
     const b = vm.battle;
-    const card = new pixi!.Graphics();
+    const card = new pixi.Graphics();
     card.roundRect(465, 136, 170, 192, 14).fill(0x251c1a).stroke({ color: b ? 0xef4444 : 0x57534e, width: 2.2 });
     if (b) {
       const pct = Math.max(0, b.monsterHp / Math.max(1, b.monsterMaxHp));
@@ -297,7 +489,7 @@ export function createPixiStage(
       card.roundRect(488, 278, Math.round(124 * pct), 10, 5).fill(0xef4444);
     }
     rootLayer.addChild(card);
-    if (b?.monsterId && pixi) {
+    if (b?.monsterId) {
       const mVis = manifest.resolveMonster(b.monsterId);
       const mTex = mVis.spriteUrl ? textureCache.get(mVis.spriteUrl) : undefined;
       if (mTex) {
@@ -312,17 +504,17 @@ export function createPixiStage(
       }
     }
 
-    const mTitle = new pixi!.Text({
+    const mTitle = new pixi.Text({
       text: b ? (b.monsterName ?? '未知怪物') : '当前无战斗',
-      style: new pixi!.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 14, fontWeight: '700', fill: 0xfca5a5 }),
+      style: new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 14, fontWeight: '700', fill: 0xfca5a5 }),
     });
     mTitle.anchor.set(0.5);
     mTitle.x = 550;
     mTitle.y = 246;
     rootLayer.addChild(mTitle);
 
-    const mHp = new pixi!.Text({
-      text: b ? `HP ${b.monsterHp} / ${b.monsterMaxHp}` : '在探索中触发遭遇战',
+    const mHp = new pixi.Text({
+      text: b ? `HP ${b.monsterHp} / ${b.monsterMaxHp}` : '在野外探索中可能触发遭遇战',
       style: labelStyle!,
     });
     mHp.anchor.set(0.5);
@@ -332,7 +524,7 @@ export function createPixiStage(
   }
 
   function syncSnow(enabled: boolean): void {
-    if (!particleLayer) return;
+    if (!particleLayer || !pixi) return;
     if (!enabled) {
       clearContainer(particleLayer);
       snowflakes.length = 0;
@@ -340,7 +532,7 @@ export function createPixiStage(
     }
     if (snowflakes.length === 0) {
       for (let i = 0; i < 24; i++) {
-        const gfx = new pixi!.Graphics();
+        const gfx = new pixi.Graphics();
         gfx.circle(0, 0, (i % 3) + 1.4).fill({ color: 0xffffff, alpha: 0.75 });
         gfx.x = (i * 53) % W;
         gfx.y = (i * 37) % H;
@@ -358,6 +550,7 @@ export function createPixiStage(
     else if (activeTab === 'dungeon') drawDungeon(currentVm);
     else if (activeTab === 'map') drawMap(currentVm);
     else drawCamp(currentVm);
+    syncEmbers(activeTab === 'camp');
     syncSnow(activeTab === 'camp' && currentVm.clock.season === 'winter');
   }
 
@@ -370,7 +563,7 @@ export function createPixiStage(
             const tex = await pixi.Assets.load<import('pixi.js').Texture>(url);
             if (tex) textureCache.set(url, tex);
           } catch {
-            // Automatic fallback to vector drawing when texture unavailable
+            // Fallback to vector drawing if texture unavailable
           }
         }
         labelStyle = new pixi.TextStyle({ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12, fill: 0xf2ede4, fontWeight: '600' });
@@ -388,15 +581,27 @@ export function createPixiStage(
         hostEl.innerHTML = '';
         hostEl.appendChild(nextApp.canvas);
 
-        rootLayer = new pixi!.Container();
-        particleLayer = new pixi!.Container();
-        fxLayer = new pixi!.Container();
-        nextApp.stage.addChild(rootLayer, particleLayer, fxLayer);
+        rootLayer = new pixi.Container();
+        emberLayer = new pixi.Container();
+        particleLayer = new pixi.Container();
+        fxLayer = new pixi.Container();
+        nextApp.stage.addChild(rootLayer, emberLayer, particleLayer, fxLayer);
 
         nextApp.ticker.add(() => {
-          fireFlicker += 0.12;
-          const fire = rootLayer?.getChildByLabel('campfire');
-          if (fire) fire.alpha = 0.88 + Math.sin(fireFlicker) * 0.12;
+          firePhase += 0.06;
+          const glow = rootLayer?.getChildByLabel('campfire_glow');
+          if (glow) {
+            glow.alpha = 0.80 + Math.sin(firePhase) * 0.14 + Math.sin(firePhase * 2.3) * 0.06;
+          }
+
+          for (const e of embers) {
+            e.gfx.x += e.vx + Math.sin(firePhase + e.maxLife) * 0.15;
+            e.gfx.y += e.vy;
+            e.life -= 1;
+            const t = e.life / e.maxLife;
+            e.gfx.alpha = t > 0.8 ? (1 - t) * 4 : Math.max(0, t);
+            if (e.life <= 0) resetEmber(e, false);
+          }
 
           for (const f of snowflakes) {
             f.gfx.y += f.vy;
@@ -415,7 +620,6 @@ export function createPixiStage(
         mounted = true;
         redraw();
       } catch {
-        // Headless / WebGL-unavailable environment fallback
         mounted = false;
       }
     },
@@ -438,11 +642,13 @@ export function createPixiStage(
     destroy(): void {
       mounted = false;
       snowflakes.length = 0;
+      embers.length = 0;
       if (app) {
         app.destroy(true, { children: true });
         app = null;
       }
       rootLayer = null;
+      emberLayer = null;
       particleLayer = null;
       fxLayer = null;
     },
