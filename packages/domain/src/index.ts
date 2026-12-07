@@ -6,3 +6,4 @@ export * from './rules/camp.js';
 export * from './rules/combat.js';
 export * from './rules/dungeon.js';
 export * from './rules/events.js';
+export * from './rules/facilities.js';

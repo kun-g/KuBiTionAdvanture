@@ -8,14 +8,17 @@ import {
   isBuildingUnlocked,
   isNightHour,
   isPlaceUnlocked,
+  type AlcoSlotState,
   type BattleState,
   type CatalogPlaceDef,
   type EquipSlot,
+  type FarmPlotState,
   type PassiveBonuses,
   type PlayerVitals,
   type SceneId,
   type Season,
   type TempStatus,
+  type TrapSlotState,
   type WorldState,
 } from '@kubition/domain';
 import type { GameCommand } from './commands.js';
@@ -75,6 +78,40 @@ export interface CampBuildingView {
   readonly prereqLabel?: string;
 }
 
+export interface BuildingUpgradeChainView {
+  readonly chainId: string;
+  readonly baseBuildingId: string;
+  readonly baseBuildingName: string;
+  readonly baseOwned: boolean;
+  readonly currentLevel: number;
+  readonly maxLevel: number;
+  readonly nextUpgrade?: {
+    readonly upgradeId: string;
+    readonly name: string;
+    readonly desc: string;
+    readonly timeNeed: number;
+    readonly requirements: readonly RequirementView[];
+    readonly canUpgrade: boolean;
+  };
+}
+
+export interface TradeView {
+  readonly tradeId: string;
+  readonly merchantName: string;
+  readonly giveItemId: string;
+  readonly giveItemName: string;
+  readonly stock: number;
+  readonly maxStock: number;
+  readonly refreshRemainingHours: number;
+  readonly currencyItemId: string;
+  readonly currencyName: string;
+  readonly unitCost: number;
+  readonly couponItemId: string | null;
+  readonly couponCost: number | null;
+  readonly canBuyWithCurrency: boolean;
+  readonly canBuyWithCoupon: boolean;
+}
+
 export interface PlaceView {
   readonly placeId: string;
   readonly name: string;
@@ -125,6 +162,61 @@ export interface GameViewModel {
     readonly placeName: string;
   };
   readonly camp: readonly CampBuildingView[];
+  readonly upgrades: readonly BuildingUpgradeChainView[];
+  readonly facilities: {
+    readonly farm: {
+      readonly owned: boolean;
+      readonly slotCap: number;
+      readonly slots: readonly (FarmPlotState & { readonly itemName: string })[];
+      readonly crops: readonly {
+        readonly cropId: string;
+        readonly name: string;
+        readonly timeMax: number;
+        readonly requirements: readonly RequirementView[];
+        readonly canPlant: boolean;
+      }[];
+    };
+    readonly traps: {
+      readonly owned: boolean;
+      readonly slotCap: number;
+      readonly slots: readonly (TrapSlotState & { readonly desc: string })[];
+      readonly recipes: readonly {
+        readonly trapId: string;
+        readonly name: string;
+        readonly requirements: readonly RequirementView[];
+        readonly canSet: boolean;
+      }[];
+    };
+    readonly alco: {
+      readonly owned: boolean;
+      readonly slotCap: number;
+      readonly slots: readonly (AlcoSlotState & { readonly itemName: string })[];
+      readonly recipes: readonly {
+        readonly recipeId: string;
+        readonly name: string;
+        readonly timeMax: number;
+        readonly requirements: readonly RequirementView[];
+        readonly canStart: boolean;
+      }[];
+    };
+    readonly well: {
+      readonly owned: boolean;
+      readonly water: number;
+      readonly cap: number;
+    };
+    readonly toilet: {
+      readonly owned: boolean;
+      readonly hasShower: boolean;
+      readonly excreteCooldown: number;
+      readonly showerCooldown: number;
+    };
+  };
+  readonly trades: readonly TradeView[];
+  readonly townProgress: {
+    readonly atTradePlace: boolean;
+    readonly trampFoodCount: number;
+    readonly townEventLevel: number;
+  };
   readonly bag: {
     readonly used: number;
     readonly capacity: number;
@@ -288,6 +380,160 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     })
     .filter((b): b is CampBuildingView => b !== null);
 
+  // Project 5 building upgrade chains
+  const upgrades: BuildingUpgradeChainView[] = (catalog.listBuildingUpgradeChains?.() ?? []).map((chainId) => {
+    const chain = catalog.getBuildingUpgradeChain?.(chainId) ?? {};
+    const ids = Object.keys(chain);
+    const ownedList = state.buildingUpgrades?.[chainId] ?? [];
+    const baseBuildingId = chainId.replace(/Update$/, '');
+    const baseOwned = Boolean(state.buildings[baseBuildingId]?.owned);
+    const nextId = ids.find((uid) => !ownedList.includes(uid));
+    const nextDef = nextId ? chain[nextId] : undefined;
+    const nextUpgrade = nextId && nextDef
+      ? {
+          upgradeId: nextId,
+          name: catalog.getItem(nextId)?.name ?? nextId,
+          desc: catalog.getItem(nextId)?.desc ?? '设施升级',
+          timeNeed: nextDef.timeNeed ?? 4,
+          requirements: mapReqList(state, nextDef.require ?? {}, catalog),
+          canUpgrade:
+            baseOwned &&
+            (!nextDef.science || ownedList.includes(nextDef.science) || Boolean(state.player.skills[nextDef.science])) &&
+            hasRequiredItems(state, nextDef.require ?? {}),
+        }
+      : undefined;
+    return {
+      chainId,
+      baseBuildingId,
+      baseBuildingName: catalog.getBuilding(baseBuildingId)?.name ?? baseBuildingId,
+      baseOwned,
+      currentLevel: ownedList.length,
+      maxLevel: ids.length,
+      ...(nextUpgrade ? { nextUpgrade } : {}),
+    };
+  });
+
+  // Project camp cyclic facilities
+  const fac = state.facilities ?? { farm: [], traps: [], alco: [], wellWater: 10 };
+  const farmOwned = Boolean(catalog.initialLoadout.farmBuildingId && state.buildings[catalog.initialLoadout.farmBuildingId]?.owned);
+  const trapOwned = Boolean(catalog.initialLoadout.campTrapBuildingId && state.buildings[catalog.initialLoadout.campTrapBuildingId]?.owned);
+  const alcoOwned = Boolean(catalog.initialLoadout.alcoBuildingId && state.buildings[catalog.initialLoadout.alcoBuildingId]?.owned);
+  const wellOwned = Boolean(catalog.initialLoadout.wellBuildingId && state.buildings[catalog.initialLoadout.wellBuildingId]?.owned);
+  const toiletOwned = Boolean(catalog.initialLoadout.toiletBuildingId && state.buildings[catalog.initialLoadout.toiletBuildingId]?.owned);
+
+  const facilities = {
+    farm: {
+      owned: farmOwned,
+      slotCap: passives.farmSlotCap,
+      slots: fac.farm.map((p) => {
+        const cdef = catalog.getCrop?.(p.cropId);
+        return { ...p, itemName: (cdef ? catalog.getItem(cdef.itemGet)?.name : undefined) ?? p.cropId };
+      }),
+      crops: (catalog.listCropIds?.() ?? []).map((cropId) => {
+        const cdef = catalog.getCrop!(cropId)!;
+        const req = cdef.require ?? {};
+        return {
+          cropId,
+          name: catalog.getItem(cdef.itemGet)?.name ?? cdef.desc ?? cropId,
+          timeMax: cdef.timeMax,
+          requirements: mapReqList(state, req, catalog),
+          canPlant: farmOwned && state.season !== 'winter' && fac.farm.length < passives.farmSlotCap && hasRequiredItems(state, req),
+        };
+      }),
+    },
+    traps: {
+      owned: trapOwned,
+      slotCap: passives.trapSlotCap,
+      slots: fac.traps.map((t) => ({ ...t, desc: catalog.getTrap?.(t.trapId)?.desc ?? t.trapId })),
+      recipes: (catalog.listTrapIds?.() ?? []).map((trapId) => {
+        const tdef = catalog.getTrap!(trapId)!;
+        const req = tdef.require ?? {};
+        const sciOk = !tdef.science || Boolean(state.player.skills[tdef.science]);
+        return {
+          trapId,
+          name: tdef.desc ?? trapId,
+          requirements: mapReqList(state, req, catalog),
+          canSet: trapOwned && sciOk && fac.traps.length < passives.trapSlotCap && hasRequiredItems(state, req),
+        };
+      }),
+    },
+    alco: {
+      owned: alcoOwned,
+      slotCap: passives.alcoSlotCap,
+      slots: fac.alco.map((a) => {
+        const adef = catalog.getAlcoRecipe?.(a.recipeId);
+        return { ...a, itemName: (adef ? catalog.getItem(adef.itemGet)?.name : undefined) ?? a.recipeId };
+      }),
+      recipes: (catalog.listAlcoRecipeIds?.() ?? []).map((recipeId) => {
+        const adef = catalog.getAlcoRecipe!(recipeId)!;
+        const req = adef.require ?? {};
+        return {
+          recipeId,
+          name: `${catalog.getItem(adef.itemGet)?.name ?? recipeId} ${adef.desc ?? ''}`.trim(),
+          timeMax: adef.timeMax,
+          requirements: mapReqList(state, req, catalog),
+          canStart: alcoOwned && state.season !== 'winter' && fac.alco.length < passives.alcoSlotCap && hasRequiredItems(state, req),
+        };
+      }),
+    },
+    well: {
+      owned: wellOwned,
+      water: Math.floor(fac.wellWater),
+      cap: 10 + passives.wellBonus * 5,
+    },
+    toilet: {
+      owned: toiletOwned,
+      hasShower: passives.toiletHasShower,
+      excreteCooldown: state.player.cooldowns.excrete ?? 0,
+      showerCooldown: state.player.cooldowns.shower ?? 0,
+    },
+  };
+
+  // Project Silverbrook Town trades
+  const atTradePlace = Boolean(
+    catalog.initialLoadout.tradePlaceId &&
+    state.scene.current === 'place' &&
+    state.scene.placeId === catalog.initialLoadout.tradePlaceId
+  );
+  const currencyId = catalog.initialLoadout.tradeCurrencyItemId ?? '';
+  const couponId = catalog.initialLoadout.tradeCouponItemId ?? null;
+  const currencyVal = Math.max(1, catalog.getItem(currencyId)?.value ?? 30);
+  const couponVal = couponId ? Math.max(1, catalog.getItem(couponId)?.value ?? 30) : 30;
+  const discount = catalog.balance.TRADE_MUL ?? 0.75;
+
+  const trades: TradeView[] = atTradePlace
+    ? (catalog.listTradeIds?.() ?? [])
+        .map((tradeId): TradeView | null => {
+          const def = catalog.getTrade?.(tradeId);
+          if (!def) return null;
+          if (def.day && state.time.day < def.day) return null;
+          if (def.season && state.season !== def.season) return null;
+          const maxStock = Math.max(1, Math.round(def.max * passives.tradeMaxMul));
+          const ts = state.trades?.[tradeId] ?? { stock: maxStock, refreshRemainingHours: def.time };
+          const giveDef = catalog.getItem(def.give);
+          const giveVal = Math.max(1, giveDef?.value ?? 5);
+          const unitCost = Math.max(1, Math.ceil(giveVal / currencyVal));
+          const couponCost = couponId ? Math.max(1, Math.ceil((giveVal * discount) / couponVal)) : null;
+          return {
+            tradeId,
+            merchantName: def.name,
+            giveItemId: def.give,
+            giveItemName: giveDef?.name ?? def.give,
+            stock: ts.stock,
+            maxStock,
+            refreshRemainingHours: Math.ceil(ts.refreshRemainingHours),
+            currencyItemId: currencyId,
+            currencyName: catalog.getItem(currencyId)?.name ?? currencyId,
+            unitCost,
+            couponItemId: couponId,
+            couponCost,
+            canBuyWithCurrency: ts.stock >= 1 && getTotalItemCount(state, currencyId) >= unitCost,
+            canBuyWithCoupon: Boolean(couponId && couponCost !== null && ts.stock >= 1 && getTotalItemCount(state, couponId) >= couponCost),
+          };
+        })
+        .filter((t): t is TradeView => t !== null)
+    : [];
+
   const allPlaces: PlaceView[] = catalog.listPlaceIds().map((placeId) => {
     const def = catalog.getPlace(placeId)!;
     const unlocked = isPlaceUnlocked(state, def);
@@ -358,7 +604,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       name: catalog.getItem(r.name)?.name ?? r.name,
       station: 'cook',
       requirements: mapReqList(state, req, catalog),
-      timeCostHours: catalog.balance.COOK_TIME_NEED,
+      timeCostHours: Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * passives.cookSpeedMul * 100) / 100),
       unlocked: true,
       canExecute: matsOk,
       disabledReason: matsOk ? undefined : '食材不足',
@@ -421,6 +667,16 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       command: { type: 'RETURN_HOME' },
       enabled: true,
     });
+    if (atTradePlace) {
+      availableActions.push({
+        id: 'town-event',
+        label: '造访城镇广场（触发城镇事务，1h）',
+        subLabel: `当前城镇声望 Lv.${state.townProgress?.townEventLevel ?? 0}`,
+        command: { type: 'TRIGGER_TOWN_EVENT' },
+        enabled: true,
+        timeCostHours: 1,
+      });
+    }
     if (currentPlaceDef.resource) {
       for (const [resourceId, res] of Object.entries(currentPlaceDef.resource)) {
         const remain = state.places[activePlaceId]?.remainingResources[resourceId] ?? 0;
@@ -482,6 +738,14 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     player: { vitals: state.player.vitals, maxVital: catalog.balance.MAX_STATE, equip: state.player.equip, durable: state.player.durable },
     scene: { current: state.scene.current, placeId: state.scene.placeId, placeName },
     camp,
+    upgrades,
+    facilities,
+    trades,
+    townProgress: {
+      atTradePlace,
+      trampFoodCount: state.townProgress?.trampFoodCount ?? 0,
+      townEventLevel: state.townProgress?.townEventLevel ?? 0,
+    },
     bag: { used, capacity: passives.bagCapacity, items: bagItems },
     bigBox: { owned: bigBoxOwned, used: bigBoxUsed, capacity: passives.bigBoxCapacity, items: bigBoxItems },
     passives,

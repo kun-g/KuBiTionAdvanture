@@ -13,6 +13,7 @@ export const ItemSchema = z.object({
   tempDownMul: z.number().optional(),
   tempUpMul: z.number().optional(),
   tempBuff: z.number().optional(),
+  value: z.number().optional(),
   effect: NumberMap.optional(),
 }).passthrough();
 
@@ -54,6 +55,47 @@ export const BuildingSchema = z.object({
   timeNeed: z.number().optional(),
   building: z.string().optional(),
   science: z.string().optional(),
+}).passthrough();
+
+export const BuildingUpgradeDefSchema = z.object({
+  timeNeed: z.number().optional(),
+  require: NumberMap.optional(),
+  science: z.string().optional(),
+}).passthrough();
+
+export const CropSchema = z.object({
+  desc: z.string().optional(),
+  timeMax: z.number().positive(),
+  timeNeed: z.number().optional(),
+  require: NumberMap.optional(),
+  itemGet: z.string().min(1),
+  itemAmount: z.number().positive(),
+}).passthrough();
+
+export const TrapSchema = z.object({
+  desc: z.string().optional(),
+  require: NumberMap.optional(),
+  itemGet: NumberMap,
+  chance: z.number().nonnegative(),
+  science: z.string().optional(),
+}).passthrough();
+
+export const AlcoSchema = z.object({
+  desc: z.string().optional(),
+  timeMax: z.number().positive(),
+  timeNeed: z.number().optional(),
+  require: NumberMap.optional(),
+  itemGet: z.string().min(1),
+  itemAmount: z.number().positive(),
+}).passthrough();
+
+export const TradeSchema = z.object({
+  name: z.string().min(1),
+  give: z.string().min(1),
+  max: z.number().positive(),
+  time: z.number().positive().default(48),
+  day: z.number().optional(),
+  season: z.enum(['spring', 'summer', 'autumn', 'winter']).optional(),
 }).passthrough();
 
 export const MonsterSchema = z.object({
@@ -101,8 +143,10 @@ export const BalanceSchema = z.object({
   ROBBER_DAY: z.number().positive().optional(),
   STOLE: z.number().nonnegative().optional(),
   MAKE_SPEED_MUL: z.number().positive().optional(),
+  COOK_SPEED_MUL: z.number().positive().optional(),
   BAG_BASE_SIZE: z.number().positive().optional(),
   BIG_BOX_BASE_SIZE: z.number().positive().optional(),
+  TRADE_MUL: z.number().positive().optional(),
 }).passthrough();
 
 export const ClassicBundleSchema = z.object({
@@ -113,6 +157,11 @@ export const ClassicBundleSchema = z.object({
   magic: z.record(z.string(), RecipeSchema),
   places: z.record(z.string(), PlaceSchema),
   buildings: z.record(z.string(), BuildingSchema),
+  buildingUpgrades: z.record(z.string(), z.record(z.string(), BuildingUpgradeDefSchema)).default({}),
+  crops: z.record(z.string(), CropSchema).default({}),
+  traps: z.record(z.string(), TrapSchema).default({}),
+  alco: z.record(z.string(), AlcoSchema).default({}),
+  trades: z.record(z.string(), TradeSchema).default({}),
   monsters: z.record(z.string(), MonsterSchema),
   prefixes: z.record(z.string(), PrefixSchema),
   dungeons: z.record(z.string(), DungeonFloorSchema).default({}),

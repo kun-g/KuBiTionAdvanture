@@ -6,20 +6,32 @@ import {
   craftItem,
   createInitialWorldState,
   createSeededRng,
+  drawWellWater,
   equipItem,
+  executeTrade,
+  feedTramp,
+  harvestBrewing,
+  harvestCrop,
+  harvestTrap,
   isPlaceUnlocked,
+  plantCrop,
   reincarnateWorld,
   researchScience,
   resolveCombatAction,
   resolveWorldEvent,
+  setTrap,
   sleepAtCamp,
   sortContainer,
+  startBrewing,
   startCombat,
   stepDungeon,
   transferItem,
   transferMaterialsToBigBox,
+  triggerTownEvent,
   unequipSlot,
+  upgradeBuildingChain,
   useConsumableItem,
+  useToilet,
   type DomainEvent,
   type WorldState,
 } from '@kubition/domain';
@@ -128,6 +140,90 @@ export function createGameEngine(options: {
         case 'BUILD_OR_UPGRADE': {
           const res = buildOrUpgrade(state, command.buildingId, catalog);
           if (!res.ok) return reject(command.type, res.errorCode ?? 'BUILD_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'UPGRADE_BUILDING_CHAIN': {
+          const res = upgradeBuildingChain(state, command.chainId, command.upgradeId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'UPGRADE_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'PLANT_CROP': {
+          const res = plantCrop(state, command.cropId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'PLANT_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'HARVEST_CROP': {
+          const res = harvestCrop(state, command.slotId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'HARVEST_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'SET_TRAP': {
+          const res = setTrap(state, command.trapId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TRAP_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'HARVEST_TRAP': {
+          const res = harvestTrap(state, command.slotId);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TRAP_HARVEST_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'START_BREWING': {
+          const res = startBrewing(state, command.recipeId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'BREW_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'HARVEST_BREWING': {
+          const res = harvestBrewing(state, command.slotId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'BREW_HARVEST_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'DRAW_WELL_WATER': {
+          const res = drawWellWater(state, command.amount ?? 1, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'WELL_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'USE_TOILET': {
+          const res = useToilet(state, command.action, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TOILET_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'TRADE': {
+          const res = executeTrade(state, command.tradeId, command.count ?? 1, command.payItemId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TRADE_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'FEED_TRAMP': {
+          const res = feedTramp(state, command.foodItemId, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'FEED_TRAMP_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'TRIGGER_TOWN_EVENT': {
+          const res = triggerTownEvent(state, catalog);
+          if (!res.ok) return reject(command.type, res.errorCode ?? 'TOWN_EVENT_FAILED');
           nextState = res.nextState;
           events = res.events;
           break;

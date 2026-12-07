@@ -46,6 +46,35 @@ export interface BattleState {
   readonly monsterDamage: number;
 }
 
+export interface FarmPlotState {
+  readonly id: string;
+  readonly cropId: string;
+  readonly elapsedHours: number;
+  readonly timeMax: number;
+  readonly ready: boolean;
+}
+
+export interface TrapSlotState {
+  readonly id: string;
+  readonly trapId: string;
+  readonly elapsedHours: number;
+  readonly triggered: boolean;
+  readonly reward: Readonly<Record<string, number>>;
+}
+
+export interface AlcoSlotState {
+  readonly id: string;
+  readonly recipeId: string;
+  readonly elapsedHours: number;
+  readonly timeMax: number;
+  readonly ready: boolean;
+}
+
+export interface TradeState {
+  readonly stock: number;
+  readonly refreshRemainingHours: number;
+}
+
 export interface WorldState {
   readonly schemaVersion: number;
   readonly seed: number;
@@ -75,6 +104,18 @@ export interface WorldState {
 
   readonly containers: Readonly<Record<string, ContainerState>>;
   readonly buildings: Readonly<Record<string, BuildingState>>;
+  readonly buildingUpgrades?: Readonly<Record<string, readonly string[]>>;
+  readonly facilities?: {
+    readonly farm: readonly FarmPlotState[];
+    readonly traps: readonly TrapSlotState[];
+    readonly alco: readonly AlcoSlotState[];
+    readonly wellWater: number;
+  };
+  readonly trades?: Readonly<Record<string, TradeState>>;
+  readonly townProgress?: {
+    readonly trampFoodCount: number;
+    readonly townEventLevel: number;
+  };
   readonly places: Readonly<Record<string, PlaceState>>;
   readonly dungeon: {
     readonly stairCount: number;
@@ -95,6 +136,18 @@ export type DomainEvent =
   | { readonly type: 'ITEMS_TRANSFERRED'; readonly fromBox: string; readonly toBox: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'DURABILITY_CHANGED'; readonly itemId: string; readonly remaining: number }
   | { readonly type: 'BUILDING_CHANGED'; readonly buildingId: string; readonly newLevel: number }
+  | { readonly type: 'BUILDING_UPGRADED'; readonly chainId: string; readonly upgradeId: string; readonly level: number }
+  | { readonly type: 'FARM_PLANTED'; readonly slotId: string; readonly cropId: string }
+  | { readonly type: 'FARM_HARVESTED'; readonly slotId: string; readonly cropId: string; readonly itemId: string; readonly amount: number }
+  | { readonly type: 'TRAP_SET'; readonly slotId: string; readonly trapId: string }
+  | { readonly type: 'TRAP_HARVESTED'; readonly slotId: string; readonly trapId: string; readonly reward: Readonly<Record<string, number>> }
+  | { readonly type: 'ALCO_STARTED'; readonly slotId: string; readonly recipeId: string }
+  | { readonly type: 'ALCO_HARVESTED'; readonly slotId: string; readonly recipeId: string; readonly itemId: string; readonly amount: number }
+  | { readonly type: 'WELL_DRAWN'; readonly amount: number; readonly remaining: number }
+  | { readonly type: 'TOILET_USED'; readonly action: 'excrete' | 'shower' }
+  | { readonly type: 'TRADE_EXECUTED'; readonly tradeId: string; readonly giveItemId: string; readonly giveCount: number; readonly payItemId: string; readonly payCount: number }
+  | { readonly type: 'TRAMP_FED'; readonly totalFed: number; readonly unlockedTown: boolean }
+  | { readonly type: 'TOWN_EVENT_TRIGGERED'; readonly level: number }
   | { readonly type: 'SCIENCE_UNLOCKED'; readonly scienceId: string }
   | { readonly type: 'SCENE_CHANGED'; readonly from: SceneId; readonly to: SceneId; readonly placeId?: string | null }
   | { readonly type: 'RESOURCES_REGENERATED'; readonly daysPassed: number; readonly placesUpdated: number }
@@ -138,13 +191,64 @@ export interface CatalogBuildingDef {
   readonly science?: string;
 }
 
+export interface CatalogUpgradeDef {
+  readonly timeNeed?: number;
+  readonly require?: Readonly<Record<string, number>>;
+  readonly science?: string;
+}
+
+export interface CatalogCropDef {
+  readonly desc?: string;
+  readonly timeMax: number;
+  readonly timeNeed?: number;
+  readonly require?: Readonly<Record<string, number>>;
+  readonly itemGet: string;
+  readonly itemAmount: number;
+}
+
+export interface CatalogTrapDef {
+  readonly desc?: string;
+  readonly require?: Readonly<Record<string, number>>;
+  readonly itemGet: Readonly<Record<string, number>>;
+  readonly chance: number;
+  readonly science?: string;
+}
+
+export interface CatalogAlcoDef {
+  readonly desc?: string;
+  readonly timeMax: number;
+  readonly timeNeed?: number;
+  readonly require?: Readonly<Record<string, number>>;
+  readonly itemGet: string;
+  readonly itemAmount: number;
+}
+
+export interface CatalogTradeDef {
+  readonly name: string;
+  readonly give: string;
+  readonly max: number;
+  readonly time: number;
+  readonly day?: number;
+  readonly season?: Season;
+}
+
 export interface PassiveBonuses {
   readonly bagCapacity: number;
   readonly bigBoxCapacity: number;
   readonly collectCostMul: number;
   readonly makeSpeedMul: number;
+  readonly cookSpeedMul: number;
   readonly lockBonusDays: number;
   readonly durableBonus: number;
+  readonly farmSlotCap: number;
+  readonly trapSlotCap: number;
+  readonly alcoSlotCap: number;
+  readonly trapGetBonus: number;
+  readonly trapChanceBonus: number;
+  readonly wellBonus: number;
+  readonly sleepBonusMul: number;
+  readonly toiletHasShower: boolean;
+  readonly tradeMaxMul: number;
 }
 
 /** Minimal read-only catalog shape needed by pure domain rules */
@@ -161,8 +265,10 @@ export interface DomainCatalogView {
     readonly ROBBER_DAY?: number;
     readonly STOLE?: number;
     readonly MAKE_SPEED_MUL?: number;
+    readonly COOK_SPEED_MUL?: number;
     readonly BAG_BASE_SIZE?: number;
     readonly BIG_BOX_BASE_SIZE?: number;
+    readonly TRADE_MUL?: number;
   };
   readonly initialLoadout: {
     readonly starterBagItems: Readonly<Record<string, number>>;
@@ -177,6 +283,16 @@ export interface DomainCatalogView {
     readonly robberClueItemId?: string | null;
     readonly campTrapBuildingId?: string | null;
     readonly bigBoxBuildingId?: string | null;
+    readonly farmBuildingId?: string | null;
+    readonly alcoBuildingId?: string | null;
+    readonly wellBuildingId?: string | null;
+    readonly wellWaterItemId?: string | null;
+    readonly toiletBuildingId?: string | null;
+    readonly toiletOutputItemId?: string | null;
+    readonly tradePlaceId?: string | null;
+    readonly tradeCurrencyItemId?: string | null;
+    readonly tradeCouponItemId?: string | null;
+    readonly trampEventId?: string | null;
   };
   getItem(id: string): {
     readonly name: string;
@@ -189,6 +305,7 @@ export interface DomainCatalogView {
     readonly tempDownMul?: number;
     readonly tempUpMul?: number;
     readonly tempBuff?: number;
+    readonly value?: number;
     readonly effect?: Readonly<Record<string, number>>;
   } | undefined;
   getPlace(id: string): CatalogPlaceDef | undefined;
@@ -220,6 +337,16 @@ export interface DomainCatalogView {
     readonly d_1?: readonly string[];
     readonly d_2?: readonly string[];
   } | undefined;
+  getBuildingUpgradeChain?(chainId: string): Readonly<Record<string, CatalogUpgradeDef>> | undefined;
+  listBuildingUpgradeChains?(): readonly string[];
+  getCrop?(id: string): CatalogCropDef | undefined;
+  listCropIds?(): readonly string[];
+  getTrap?(id: string): CatalogTrapDef | undefined;
+  listTrapIds?(): readonly string[];
+  getAlcoRecipe?(id: string): CatalogAlcoDef | undefined;
+  listAlcoRecipeIds?(): readonly string[];
+  getTrade?(id: string): CatalogTradeDef | undefined;
+  listTradeIds?(): readonly string[];
   listDungeonFloors(): readonly string[];
   listEventIds(): readonly string[];
   listRecipeIds(station: 'make' | 'alchemy' | 'magic'): readonly string[];
@@ -279,6 +406,12 @@ export function createInitialWorldState(
     places[pid] = { visited: visitedSet.has(pid), remainingResources: rem };
   }
 
+  const trades: Record<string, TradeState> = {};
+  for (const tid of catalog.listTradeIds?.() ?? []) {
+    const tdef = catalog.getTrade?.(tid);
+    if (tdef) trades[tid] = { stock: tdef.max, refreshRemainingHours: tdef.time };
+  }
+
   return {
     schemaVersion: WORLD_SCHEMA_VERSION,
     seed,
@@ -296,13 +429,25 @@ export function createInitialWorldState(
       equip: { head: null, body: null, hand: loadout.starterHandEquip, foot: null },
       durable: { ...loadout.starterDurable },
       skills: {},
-      cooldowns: {},
+      cooldowns: { excrete: 0, shower: 0 },
     },
     containers: {
       bag: { items: { ...loadout.starterBagItems }, capacity: loadout.bagCapacity },
       bigBox: { items: {}, capacity: loadout.bigBoxCapacity },
     },
     buildings,
+    buildingUpgrades: {},
+    facilities: {
+      farm: [],
+      traps: [],
+      alco: [],
+      wellWater: 10,
+    },
+    trades,
+    townProgress: {
+      trampFoodCount: 0,
+      townEventLevel: 0,
+    },
     places,
     dungeon: { stairCount: 1, roomCount: 1, deepest: 1 },
     battle: {

@@ -173,7 +173,9 @@ export function cookRecipe(
   if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
 
   const added = addItemsToBox(consumed.nextState, 'bag', { [outputItemId]: 1 });
-  const timed = advanceTime(added.nextState, catalog.balance.COOK_TIME_NEED, catalog);
+  const passives = computePassiveBonuses(added.nextState, catalog);
+  const cookHours = Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * passives.cookSpeedMul * 100) / 100);
+  const timed = advanceTime(added.nextState, cookHours, catalog);
   return {
     ok: true,
     nextState: timed.nextState,
@@ -223,7 +225,8 @@ export function sleepAtCamp(
   if (timed.nextState.dead) {
     return { ok: true, nextState: timed.nextState, events: timed.events };
   }
-  const sleepBonus = state.buildings.sleepPlace?.owned ? 1.3 : 1.0;
+  const passives = computePassiveBonuses(state, catalog);
+  const sleepBonus = (state.buildings.sleepPlace?.owned ? 1.3 : 1.0) * passives.sleepBonusMul;
   const prev = timed.nextState.player.vitals;
   const nextVitals = {
     ...prev,

@@ -26,6 +26,9 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
   for (const [skillId, lvl] of Object.entries(state.player.skills)) {
     if (lvl > 0) ownedIds.add(skillId);
   }
+  for (const list of Object.values(state.buildingUpgrades ?? {})) {
+    for (const uid of list) ownedIds.add(uid);
+  }
 
   let bagBonus = 0;
   let bigBoxBonus = 0;
@@ -33,6 +36,13 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
   let makeSpeedCount = 0;
   let lockBonusDays = 0;
   let durableBonus = 0;
+  let farmSlotBonus = 0;
+  let trapSlotBonus = 0;
+  let alcoSlotBonus = 0;
+  let trapGetBonus = 0;
+  let trapChanceBonus = 0;
+  let wellBonus = 0;
+  let beaconMaxCount = 0;
 
   for (const id of ownedIds) {
     const def = catalog.getItem(id);
@@ -43,19 +53,47 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
     else if (def.type === 'makeSpeed') makeSpeedCount += 1;
     else if (def.type === 'lockUpdate') lockBonusDays += 1;
     else if (def.type === 'durableUpdate') durableBonus += 5;
+    else if (def.type === 'farmSizeBonus') farmSlotBonus += 1;
+    else if (def.type === 'trapSizeBonus') trapSlotBonus += 1;
+    else if (def.type === 'alcoSizeBonus') alcoSlotBonus += 1;
+    else if (def.type === 'trapGet') trapGetBonus += 1;
+    else if (def.type === 'trapChance') trapChanceBonus += 0.1;
+    else if (def.type === 'wellBonus') wellBonus += 1;
+    else if (def.type === 'beaconMax') beaconMaxCount += 1;
   }
+
+  const upgrades = state.buildingUpgrades ?? {};
+  const cookerLvl = upgrades.cookerUpdate?.length ?? 0;
+  const wellLvl = upgrades.wellUpdate?.length ?? 0;
+  const toiletLvl = upgrades.toiletUpdate?.length ?? 0;
+  const sleepLvl = upgrades.sleepPlaceUpdate?.length ?? 0;
+  const bigBoxUpLvl = upgrades.bigBoxUpdate?.length ?? 0;
+
+  // Avoid double-counting bigBoxUpdate if already counted via bigBoxSizeBonus item type
+  const bigBoxUpgradeExtra = bigBoxUpLvl > 0 && bigBoxBonus < bigBoxUpLvl * 4 ? bigBoxUpLvl * 4 - bigBoxBonus : 0;
 
   const baseBag = catalog.balance.BAG_BASE_SIZE ?? catalog.initialLoadout.bagCapacity;
   const baseBigBox = catalog.balance.BIG_BOX_BASE_SIZE ?? catalog.initialLoadout.bigBoxCapacity;
   const makeMulBase = catalog.balance.MAKE_SPEED_MUL ?? 0.8;
+  const cookMulBase = catalog.balance.COOK_SPEED_MUL ?? 0.8;
 
   return {
     bagCapacity: baseBag + bagBonus,
-    bigBoxCapacity: baseBigBox + bigBoxBonus,
+    bigBoxCapacity: baseBigBox + bigBoxBonus + bigBoxUpgradeExtra,
     collectCostMul: Math.max(0.25, Math.round(Math.pow(0.8, collectDecCount) * 1000) / 1000),
     makeSpeedMul: Math.max(0.25, Math.round(Math.pow(makeMulBase, makeSpeedCount) * 1000) / 1000),
+    cookSpeedMul: Math.max(0.25, Math.round(Math.pow(cookMulBase, cookerLvl) * 1000) / 1000),
     lockBonusDays,
     durableBonus,
+    farmSlotCap: 2 + farmSlotBonus,
+    trapSlotCap: 2 + trapSlotBonus,
+    alcoSlotCap: 2 + alcoSlotBonus,
+    trapGetBonus,
+    trapChanceBonus: Math.round(trapChanceBonus * 100) / 100,
+    wellBonus: wellBonus + wellLvl,
+    sleepBonusMul: Math.round((1 + sleepLvl * 0.25) * 100) / 100,
+    toiletHasShower: toiletLvl >= 1,
+    tradeMaxMul: Math.round((1 + beaconMaxCount * 0.5) * 100) / 100,
   };
 }
 

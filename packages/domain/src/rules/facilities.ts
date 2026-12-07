@@ -1,0 +1,500 @@
+import type {
+  AlcoSlotState,
+  DomainCatalogView,
+  DomainEvent,
+  FarmPlotState,
+  TrapSlotState,
+  WorldState,
+} from '../state/world-state.js';
+import { addItemsToBox, computePassiveBonuses, consumeRequiredItems } from './inventory.js';
+import { advanceTime, clampVital } from './time.js';
+
+function getFacilities(state: WorldState) {
+  return state.facilities ?? { farm: [], traps: [], alco: [], wellWater: 10 };
+}
+
+function getTownProgress(state: WorldState) {
+  return state.townProgress ?? { trampFoodCount: 0, townEventLevel: 0 };
+}
+
+function baseBuildingForChain(chainId: string): string {
+  return chainId.replace(/Update$/, '');
+}
+
+export function upgradeBuildingChain(
+  state: WorldState,
+  chainId: string,
+  upgradeId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const chain = catalog.getBuildingUpgradeChain?.(chainId);
+  const def = chain?.[upgradeId];
+  if (!chain || !def) return { ok: false, errorCode: 'UNKNOWN_UPGRADE', nextState: state, events: [] };
+
+  const baseBld = baseBuildingForChain(chainId);
+  if (!state.buildings[baseBld]?.owned) {
+    return { ok: false, errorCode: 'BASE_BUILDING_NOT_OWNED', nextState: state, events: [] };
+  }
+
+  const prevList = state.buildingUpgrades?.[chainId] ?? [];
+  if (prevList.includes(upgradeId)) {
+    return { ok: false, errorCode: 'UPGRADE_ALREADY_OWNED', nextState: state, events: [] };
+  }
+  if (def.science && !prevList.includes(def.science) && !state.player.skills[def.science]) {
+    return { ok: false, errorCode: 'PREREQUISITE_UPGRADE_LOCKED', nextState: state, events: [] };
+  }
+
+  const consumed = consumeRequiredItems(state, def.require ?? {});
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+
+  const nextList = [...prevList, upgradeId];
+  const newLevel = nextList.length;
+  const cur: WorldState = {
+    ...consumed.nextState,
+    buildingUpgrades: {
+      ...(consumed.nextState.buildingUpgrades ?? {}),
+      [chainId]: nextList,
+    },
+    player: {
+      ...consumed.nextState.player,
+      skills: { ...consumed.nextState.player.skills, [upgradeId]: 1 },
+    },
+  };
+
+  const timed = advanceTime(cur, def.timeNeed ?? 4, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [
+      ...consumed.events,
+      { type: 'BUILDING_UPGRADED', chainId, upgradeId, level: newLevel },
+      ...timed.events,
+    ],
+  };
+}
+
+export function plantCrop(
+  state: WorldState,
+  cropId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const farmBld = catalog.initialLoadout.farmBuildingId;
+  if (farmBld && !state.buildings[farmBld]?.owned) {
+    return { ok: false, errorCode: 'FARM_NOT_BUILT', nextState: state, events: [] };
+  }
+  if (state.season === 'winter') {
+    return { ok: false, errorCode: 'WINTER_FARM_FROZEN', nextState: state, events: [] };
+  }
+  const def = catalog.getCrop?.(cropId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_CROP', nextState: state, events: [] };
+
+  const fac = getFacilities(state);
+  const passives = computePassiveBonuses(state, catalog);
+  if (fac.farm.length >= passives.farmSlotCap) {
+    return { ok: false, errorCode: 'FARM_SLOTS_FULL', nextState: state, events: [] };
+  }
+
+  const consumed = consumeRequiredItems(state, def.require ?? {});
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+
+  const slotId = `farm-${state.time.day}-${Math.round(state.time.hour * 10)}-${fac.farm.length + 1}`;
+  const plot: FarmPlotState = {
+    id: slotId,
+    cropId,
+    elapsedHours: 0,
+    timeMax: def.timeMax,
+    ready: false,
+  };
+
+  const cur: WorldState = {
+    ...consumed.nextState,
+    facilities: { ...getFacilities(consumed.nextState), farm: [...fac.farm, plot] },
+  };
+  const timed = advanceTime(cur, def.timeNeed ?? 1, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [...consumed.events, { type: 'FARM_PLANTED', slotId, cropId }, ...timed.events],
+  };
+}
+
+export function harvestCrop(
+  state: WorldState,
+  slotId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const fac = getFacilities(state);
+  const plot = fac.farm.find((p) => p.id === slotId);
+  if (!plot) return { ok: false, errorCode: 'UNKNOWN_FARM_SLOT', nextState: state, events: [] };
+  if (!plot.ready) return { ok: false, errorCode: 'CROP_NOT_READY', nextState: state, events: [] };
+
+  const def = catalog.getCrop?.(plot.cropId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_CROP', nextState: state, events: [] };
+
+  const nextFarm = fac.farm.filter((p) => p.id !== slotId);
+  const base: WorldState = { ...state, facilities: { ...fac, farm: nextFarm } };
+  const added = addItemsToBox(base, 'bag', { [def.itemGet]: def.itemAmount });
+  return {
+    ok: true,
+    nextState: added.nextState,
+    events: [
+      ...added.events,
+      { type: 'FARM_HARVESTED', slotId, cropId: plot.cropId, itemId: def.itemGet, amount: def.itemAmount },
+    ],
+  };
+}
+
+export function setTrap(
+  state: WorldState,
+  trapId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const trapBld = catalog.initialLoadout.campTrapBuildingId;
+  if (trapBld && !state.buildings[trapBld]?.owned) {
+    return { ok: false, errorCode: 'TRAP_NOT_BUILT', nextState: state, events: [] };
+  }
+  const def = catalog.getTrap?.(trapId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_TRAP', nextState: state, events: [] };
+  if (def.science && !state.player.skills[def.science]) {
+    return { ok: false, errorCode: 'SCIENCE_LOCKED', nextState: state, events: [] };
+  }
+
+  const fac = getFacilities(state);
+  const passives = computePassiveBonuses(state, catalog);
+  if (fac.traps.length >= passives.trapSlotCap) {
+    return { ok: false, errorCode: 'TRAP_SLOTS_FULL', nextState: state, events: [] };
+  }
+
+  const consumed = consumeRequiredItems(state, def.require ?? {});
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+
+  const slotId = `trap-${state.time.day}-${Math.round(state.time.hour * 10)}-${fac.traps.length + 1}`;
+  const reward: Record<string, number> = {};
+  for (const [k, v] of Object.entries(def.itemGet)) {
+    reward[k] = v + passives.trapGetBonus;
+  }
+  const slot: TrapSlotState = {
+    id: slotId,
+    trapId,
+    elapsedHours: 0,
+    triggered: false,
+    reward,
+  };
+
+  const cur: WorldState = {
+    ...consumed.nextState,
+    facilities: { ...getFacilities(consumed.nextState), traps: [...fac.traps, slot] },
+  };
+  const timed = advanceTime(cur, 0.5, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [...consumed.events, { type: 'TRAP_SET', slotId, trapId }, ...timed.events],
+  };
+}
+
+export function harvestTrap(
+  state: WorldState,
+  slotId: string
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const fac = getFacilities(state);
+  const slot = fac.traps.find((t) => t.id === slotId);
+  if (!slot) return { ok: false, errorCode: 'UNKNOWN_TRAP_SLOT', nextState: state, events: [] };
+  if (!slot.triggered) return { ok: false, errorCode: 'TRAP_NOT_TRIGGERED', nextState: state, events: [] };
+
+  const nextTraps = fac.traps.filter((t) => t.id !== slotId);
+  const base: WorldState = { ...state, facilities: { ...fac, traps: nextTraps } };
+  const added = addItemsToBox(base, 'bag', slot.reward);
+  return {
+    ok: true,
+    nextState: added.nextState,
+    events: [...added.events, { type: 'TRAP_HARVESTED', slotId, trapId: slot.trapId, reward: slot.reward }],
+  };
+}
+
+export function startBrewing(
+  state: WorldState,
+  recipeId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const alcoBld = catalog.initialLoadout.alcoBuildingId;
+  if (alcoBld && !state.buildings[alcoBld]?.owned) {
+    return { ok: false, errorCode: 'ALCO_NOT_BUILT', nextState: state, events: [] };
+  }
+  if (state.season === 'winter') {
+    return { ok: false, errorCode: 'WINTER_ALCO_FROZEN', nextState: state, events: [] };
+  }
+  const def = catalog.getAlcoRecipe?.(recipeId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_ALCO_RECIPE', nextState: state, events: [] };
+
+  const fac = getFacilities(state);
+  const passives = computePassiveBonuses(state, catalog);
+  if (fac.alco.length >= passives.alcoSlotCap) {
+    return { ok: false, errorCode: 'ALCO_SLOTS_FULL', nextState: state, events: [] };
+  }
+
+  const consumed = consumeRequiredItems(state, def.require ?? {});
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
+
+  const slotId = `alco-${state.time.day}-${Math.round(state.time.hour * 10)}-${fac.alco.length + 1}`;
+  const slot: AlcoSlotState = {
+    id: slotId,
+    recipeId,
+    elapsedHours: 0,
+    timeMax: def.timeMax,
+    ready: false,
+  };
+
+  const cur: WorldState = {
+    ...consumed.nextState,
+    facilities: { ...getFacilities(consumed.nextState), alco: [...fac.alco, slot] },
+  };
+  const timed = advanceTime(cur, def.timeNeed ?? 1, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [...consumed.events, { type: 'ALCO_STARTED', slotId, recipeId }, ...timed.events],
+  };
+}
+
+export function harvestBrewing(
+  state: WorldState,
+  slotId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const fac = getFacilities(state);
+  const slot = fac.alco.find((a) => a.id === slotId);
+  if (!slot) return { ok: false, errorCode: 'UNKNOWN_ALCO_SLOT', nextState: state, events: [] };
+  if (!slot.ready) return { ok: false, errorCode: 'ALCO_NOT_READY', nextState: state, events: [] };
+
+  const def = catalog.getAlcoRecipe?.(slot.recipeId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_ALCO_RECIPE', nextState: state, events: [] };
+
+  const nextAlco = fac.alco.filter((a) => a.id !== slotId);
+  const base: WorldState = { ...state, facilities: { ...fac, alco: nextAlco } };
+  const added = addItemsToBox(base, 'bag', { [def.itemGet]: def.itemAmount });
+  return {
+    ok: true,
+    nextState: added.nextState,
+    events: [
+      ...added.events,
+      { type: 'ALCO_HARVESTED', slotId, recipeId: slot.recipeId, itemId: def.itemGet, amount: def.itemAmount },
+    ],
+  };
+}
+
+export function drawWellWater(
+  state: WorldState,
+  amount: number,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const wellBld = catalog.initialLoadout.wellBuildingId;
+  const waterItem = catalog.initialLoadout.wellWaterItemId;
+  if (wellBld && !state.buildings[wellBld]?.owned) {
+    return { ok: false, errorCode: 'WELL_NOT_BUILT', nextState: state, events: [] };
+  }
+  if (!waterItem) return { ok: false, errorCode: 'NO_WATER_ITEM', nextState: state, events: [] };
+
+  const fac = getFacilities(state);
+  const want = Math.max(1, Math.floor(amount));
+  if (fac.wellWater < want) {
+    return { ok: false, errorCode: 'WELL_EMPTY', nextState: state, events: [] };
+  }
+  const psCost = want;
+  if (state.player.vitals.ps < psCost) {
+    return { ok: false, errorCode: 'INSUFFICIENT_STAMINA', nextState: state, events: [] };
+  }
+
+  const remaining = Math.round((fac.wellWater - want) * 100) / 100;
+  const base: WorldState = {
+    ...state,
+    facilities: { ...fac, wellWater: remaining },
+    player: {
+      ...state.player,
+      vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, catalog.balance.MAX_STATE) },
+    },
+  };
+  const added = addItemsToBox(base, 'bag', { [waterItem]: want });
+  const timed = advanceTime(added.nextState, 0.5, catalog);
+  return {
+    ok: true,
+    nextState: timed.nextState,
+    events: [...added.events, { type: 'WELL_DRAWN', amount: want, remaining }, ...timed.events],
+  };
+}
+
+export function useToilet(
+  state: WorldState,
+  action: 'excrete' | 'shower',
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const toiletBld = catalog.initialLoadout.toiletBuildingId;
+  if (toiletBld && !state.buildings[toiletBld]?.owned) {
+    return { ok: false, errorCode: 'TOILET_NOT_BUILT', nextState: state, events: [] };
+  }
+  const passives = computePassiveBonuses(state, catalog);
+  if (action === 'shower' && !passives.toiletHasShower) {
+    return { ok: false, errorCode: 'SHOWER_NOT_UPGRADED', nextState: state, events: [] };
+  }
+  const cd = state.player.cooldowns[action] ?? 0;
+  if (cd > 0) {
+    return { ok: false, errorCode: 'COOLDOWN_ACTIVE', nextState: state, events: [] };
+  }
+
+  let cur: WorldState = {
+    ...state,
+    player: {
+      ...state.player,
+      cooldowns: { ...state.player.cooldowns, [action]: 24 },
+    },
+  };
+  const events: DomainEvent[] = [];
+
+  if (action === 'excrete') {
+    const outItem = catalog.initialLoadout.toiletOutputItemId;
+    if (outItem) {
+      const added = addItemsToBox(cur, 'bag', { [outItem]: 2 });
+      cur = added.nextState;
+      events.push(...added.events);
+    }
+    const timed = advanceTime(cur, 0.5, catalog);
+    return { ok: true, nextState: timed.nextState, events: [...events, { type: 'TOILET_USED', action }, ...timed.events] };
+  }
+
+  // shower restores sanity & stamina
+  const max = catalog.balance.MAX_STATE;
+  const timed = advanceTime(cur, 1, catalog);
+  const prev = timed.nextState.player.vitals;
+  const nextVitals = {
+    ...prev,
+    san: clampVital(prev.san + 25, max),
+    ps: clampVital(prev.ps + 15, max),
+  };
+  return {
+    ok: true,
+    nextState: { ...timed.nextState, player: { ...timed.nextState.player, vitals: nextVitals } },
+    events: [
+      { type: 'TOILET_USED', action },
+      ...timed.events,
+      { type: 'VITALS_CHANGED', delta: { san: nextVitals.san - prev.san, ps: nextVitals.ps - prev.ps }, reason: 'shower' },
+    ],
+  };
+}
+
+export function executeTrade(
+  state: WorldState,
+  tradeId: string,
+  count: number,
+  payItemId: string | undefined,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const tradePlace = catalog.initialLoadout.tradePlaceId;
+  if (tradePlace && (state.scene.current !== 'place' || state.scene.placeId !== tradePlace)) {
+    return { ok: false, errorCode: 'NOT_AT_TRADE_PLACE', nextState: state, events: [] };
+  }
+  const def = catalog.getTrade?.(tradeId);
+  if (!def) return { ok: false, errorCode: 'UNKNOWN_TRADE', nextState: state, events: [] };
+  if (def.day && state.time.day < def.day) {
+    return { ok: false, errorCode: 'TRADE_DAY_LOCKED', nextState: state, events: [] };
+  }
+  if (def.season && state.season !== def.season) {
+    return { ok: false, errorCode: 'TRADE_SEASON_LOCKED', nextState: state, events: [] };
+  }
+
+  const tState = state.trades?.[tradeId] ?? { stock: def.max, refreshRemainingHours: def.time };
+  const qty = Math.max(1, Math.floor(count));
+  if (tState.stock < qty) {
+    return { ok: false, errorCode: 'TRADE_OUT_OF_STOCK', nextState: state, events: [] };
+  }
+
+  const currencyId = payItemId ?? catalog.initialLoadout.tradeCurrencyItemId ?? '';
+  const giveDef = catalog.getItem(def.give);
+  const payDef = catalog.getItem(currencyId);
+  if (!giveDef || !payDef) {
+    return { ok: false, errorCode: 'UNKNOWN_ITEM', nextState: state, events: [] };
+  }
+
+  const isCoupon = currencyId === catalog.initialLoadout.tradeCouponItemId;
+  const discount = isCoupon ? (catalog.balance.TRADE_MUL ?? 0.75) : 1;
+  const giveVal = Math.max(1, giveDef.value ?? 5);
+  const payVal = Math.max(1, payDef.value ?? 30);
+  const payCount = Math.max(1, Math.ceil((giveVal * qty * discount) / payVal));
+
+  const consumed = consumeRequiredItems(state, { [currencyId]: payCount });
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_PAYMENT', nextState: state, events: [] };
+
+  const added = addItemsToBox(consumed.nextState, 'bag', { [def.give]: qty });
+  const nextState: WorldState = {
+    ...added.nextState,
+    trades: {
+      ...(added.nextState.trades ?? {}),
+      [tradeId]: { ...tState, stock: tState.stock - qty },
+    },
+  };
+  return {
+    ok: true,
+    nextState,
+    events: [
+      ...consumed.events,
+      ...added.events,
+      { type: 'TRADE_EXECUTED', tradeId, giveItemId: def.give, giveCount: qty, payItemId: currencyId, payCount },
+    ],
+  };
+}
+
+export function feedTramp(
+  state: WorldState,
+  foodItemId: string,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const def = catalog.getItem(foodItemId);
+  if (!def || (def.type !== 'food' && def.type !== 'cooked')) {
+    return { ok: false, errorCode: 'INVALID_FOOD_ITEM', nextState: state, events: [] };
+  }
+  const consumed = consumeRequiredItems(state, { [foodItemId]: 1 });
+  if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
+
+  const tp = getTownProgress(consumed.nextState);
+  const totalFed = tp.trampFoodCount + 1;
+  const trampEventId = catalog.initialLoadout.trampEventId;
+  const unlockedTown = totalFed >= 2;
+  const nextEvents =
+    unlockedTown && trampEventId
+      ? { ...consumed.nextState.events, [trampEventId]: { experienced: true } }
+      : consumed.nextState.events;
+
+  return {
+    ok: true,
+    nextState: {
+      ...consumed.nextState,
+      townProgress: { ...tp, trampFoodCount: totalFed },
+      events: nextEvents,
+    },
+    events: [...consumed.events, { type: 'TRAMP_FED', totalFed, unlockedTown }],
+  };
+}
+
+export function triggerTownEvent(
+  state: WorldState,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  const tradePlace = catalog.initialLoadout.tradePlaceId;
+  if (tradePlace && (state.scene.current !== 'place' || state.scene.placeId !== tradePlace)) {
+    return { ok: false, errorCode: 'NOT_AT_TRADE_PLACE', nextState: state, events: [] };
+  }
+  const tp = getTownProgress(state);
+  const nextLevel = tp.townEventLevel + 1;
+  let cur: WorldState = {
+    ...state,
+    townProgress: { ...tp, townEventLevel: nextLevel },
+  };
+  const events: DomainEvent[] = [{ type: 'TOWN_EVENT_TRIGGERED', level: nextLevel }];
+  const couponId = catalog.initialLoadout.tradeCouponItemId;
+  if (couponId) {
+    const added = addItemsToBox(cur, 'bag', { [couponId]: 1 });
+    cur = added.nextState;
+    events.push(...added.events);
+  }
+  const timed = advanceTime(cur, 1, catalog);
+  return { ok: true, nextState: timed.nextState, events: [...events, ...timed.events] };
+}
