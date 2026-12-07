@@ -155,4 +155,16 @@ describe('M36: BigBox Put-All vs Store-Materials, Build List Upgrade Labels & Dy
     expect(campSrc).not.toContain('毛皮床');
     expect(campSrc).not.toContain('羽绒床');
   });
+
+  it('4. pixi-stage getCachedTexture reads textureCache.get(url) without self-recursion', () => {
+    const stageSrc = fs.readFileSync(
+      path.join(process.cwd(), 'packages/plugins/renderer-2d/src/canvas/pixi-stage.ts'),
+      'utf8'
+    );
+    const fnMatch = stageSrc.match(/function getCachedTexture\([^)]*\)[\s\S]*?\n  \}/);
+    expect(fnMatch).not.toBeNull();
+    const fnBody = fnMatch![0].replace(/^function getCachedTexture/, '');
+    expect(fnBody).toContain('textureCache.get(url)');
+    expect(fnBody).not.toContain('getCachedTexture(');
+  });
 });

@@ -100,7 +100,7 @@ export function createPixiStage(
 
   function getCachedTexture(url: string | undefined): import('pixi.js').Texture | undefined {
     if (!url) return undefined;
-    const tex = getCachedTexture(url);
+    const tex = textureCache.get(url);
     if (tex && !tex.destroyed) return tex;
     if (tex?.destroyed) textureCache.delete(url);
     if (pixi && !inflightTextureLoads.has(url)) {

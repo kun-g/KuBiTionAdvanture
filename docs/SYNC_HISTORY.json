@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.30",
+      "release": "kubition-m37-explore-quest-icons.zip",
+      "syncedAt": "2026-12-07T13:08:18.071Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/35",
+      "notes": "M31: Full-Box Batch Merge Fix & 48 Magic/Alchemy Icons (174 Total, 4/4 Workshops 100%)；M36: BigBox Put-All vs Store-Materials, Build List Upgrade Labels & Dynamic Bed Tier Names；M37: 24 Explore Food, Core Material & Quest Item Transparent PNG Icons (198 Total)"
+    },
+    {
       "version": "v0.1.29",
       "release": "kubition-m36-put-all-and-upgrade-labels.zip",
       "syncedAt": "2026-12-07T12:58:17.955Z",
