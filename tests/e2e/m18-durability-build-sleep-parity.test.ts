@@ -145,8 +145,8 @@ describe('M18: Durability Breakage Loop, Camp Build Sub-View, Clean BigBox & 1:1
     const tierExpected = [
       { upgrades: ['bed_1'], label: '木床', h1: { ps: 15, hp: 0, san: 0 }, h2: { ps: 30, hp: 1, san: 1 } },
       { upgrades: ['bed_1', 'bed_2'], label: '凉席', h1: { ps: 20, hp: 1, san: 1 }, h2: { ps: 40, hp: 2, san: 2 } },
-      { upgrades: ['bed_1', 'bed_2', 'bed_3'], label: '毛皮床', h1: { ps: 25, hp: 1, san: 1 }, h2: { ps: 50, hp: 2, san: 2 } },
-      { upgrades: ['bed_1', 'bed_2', 'bed_3', 'bed_4'], label: '羽绒床', h1: { ps: 30, hp: 1, san: 1 }, h2: { ps: 60, hp: 3, san: 3 } },
+      { upgrades: ['bed_1', 'bed_2', 'bed_3'], label: '棉被', h1: { ps: 25, hp: 1, san: 1 }, h2: { ps: 50, hp: 2, san: 2 } },
+      { upgrades: ['bed_1', 'bed_2', 'bed_3', 'bed_4'], label: '枕头', h1: { ps: 30, hp: 1, san: 1 }, h2: { ps: 60, hp: 3, san: 3 } },
     ];
     for (const t of tierExpected) {
       const st = { ...base, buildingUpgrades: { ...base.buildingUpgrades, sleepPlaceUpdate: t.upgrades } };

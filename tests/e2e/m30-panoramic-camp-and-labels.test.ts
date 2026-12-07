@@ -104,7 +104,7 @@ describe('M30: 1.8x Panoramic Scrollable Camp, Opaque Tripod Cooker v2 & Data-Dr
     });
     const vm1 = engine.getViewModel();
     const byId1 = Object.fromEntries(vm1.camp.map((b) => [b.buildingId, b]));
-    expect(byId1.sleepPlace!.displayLabel).toBe('毛皮床 Lv.3');
+    expect(byId1.sleepPlace!.displayLabel).toBe('棉被 Lv.3');
     expect(byId1.bigBox!.displayLabel).toBe('大箱子 Lv.2');
     expect(byId1.cooker!.displayLabel).toBe('炊具 Lv.1');
     expect(byId1.makeTable!.displayLabel).toBe('制造台');

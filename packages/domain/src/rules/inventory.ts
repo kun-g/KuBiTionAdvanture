@@ -201,9 +201,10 @@ export function transferItem(
   };
 }
 
-export function transferMaterialsToBigBox(
+function batchTransferToBigBox(
   state: WorldState,
-  catalog: DomainCatalogView
+  catalog: DomainCatalogView,
+  mode: 'materials' | 'all_unequipped'
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   if (state.scene.current !== 'home') {
     return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
@@ -236,12 +237,14 @@ export function transferMaterialsToBigBox(
     mergedCount += 1;
   }
 
-  // Pass 2: Store remaining material ('met') items if bigBox has empty slots; skip on full without breaking
+  // Pass 2: Store remaining eligible unequipped items if bigBox has empty slots; skip on full without breaking
   const remainingBag = cur.containers.bag?.items ?? {};
   for (const [itemId, count] of Object.entries(remainingBag)) {
     if (count <= 0 || equippedIds.has(itemId)) continue;
-    const def = catalog.getItem(itemId);
-    if (def?.type !== 'met') continue;
+    if (mode === 'materials') {
+      const def = catalog.getItem(itemId);
+      if (def?.type !== 'met') continue;
+    }
     const res = transferItem(cur, 'bag', 'bigBox', itemId, 'all', catalog);
     if (!res.ok) {
       if (res.errorCode === 'TARGET_CONTAINER_FULL') {
@@ -256,6 +259,20 @@ export function transferMaterialsToBigBox(
 
   events.push({ type: 'BATCH_TRANSFERRED_TO_BOX', movedCount, mergedCount, skippedFullCount });
   return { ok: true, nextState: cur, events };
+}
+
+export function transferMaterialsToBigBox(
+  state: WorldState,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  return batchTransferToBigBox(state, catalog, 'materials');
+}
+
+export function transferAllUnequippedToBigBox(
+  state: WorldState,
+  catalog: DomainCatalogView
+): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  return batchTransferToBigBox(state, catalog, 'all_unequipped');
 }
 
 export function sortContainer(

@@ -198,6 +198,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       }
       case 'TRANSFER_ITEM':
       case 'TRANSFER_MATERIALS_TO_BOX':
+      case 'TRANSFER_ALL_TO_BOX':
       case 'TOGGLE_SECURITY_ITEM': {
         if (!curVm.bigBox.accessible) return { ok: false, reason: '大箱子仅可在营地内使用' };
         return { ok: true };
@@ -1271,7 +1272,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B', flexShrink: 0 }}>
                     <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>
-                      🏠 {facBld?.name ?? activeFacilityId}
+                      🏠 {facBld?.owned ? facBld.displayLabel : (facBld?.name ?? activeFacilityId)}
                       {role === 'sleep' && (
                         <span style={{ color: '#2DD4BF', marginLeft: 8, fontSize: 12.5 }}>
                           当前床铺等级：[{vm.sleepSummary.tierLabel}]
@@ -1400,7 +1401,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             type="button"
                             className="kr2d-btn primary"
                             style={{ padding: '3px 9px', fontSize: 11 }}
-                            onClick={() => dispatchWithFeedback({ type: 'TRANSFER_MATERIALS_TO_BOX' }, '已全部放入材料')}
+                            onClick={() => dispatchWithFeedback({ type: 'TRANSFER_ALL_TO_BOX' }, '已全部放入未装备物品')}
                           >
                             全部放入
                           </button>
@@ -2430,10 +2431,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                     <div className="kr2d-row" key={b.buildingId}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-                          {b.name}
-                          <span style={{ fontSize: 11, color: b.owned ? '#2DD4BF' : '#A69C8E', marginLeft: 6 }}>
-                            {b.owned ? `Lv.${b.level}` : `耗时 ${b.timeNeed}h`}
-                          </span>
+                          {b.owned ? b.displayLabel : b.name}
+                          {!b.owned && (
+                            <span style={{ fontSize: 11, color: '#A69C8E', marginLeft: 6 }}>
+                              耗时 {b.timeNeed}h
+                            </span>
+                          )}
                         </div>
                         {b.desc && <div style={{ fontSize: 11.5, color: '#D6CFC2', marginTop: 2 }}>{b.desc}</div>}
                         <div style={{ fontSize: 11, marginTop: 3 }}>

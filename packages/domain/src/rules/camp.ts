@@ -259,8 +259,6 @@ export function researchScience(
   };
 }
 
-const SLEEP_TIER_LABELS = ['地板', '木床', '凉席', '毛皮床', '羽绒床'] as const;
-
 export function previewSleepRecovery(
   state: WorldState,
   hours: number,
@@ -282,10 +280,17 @@ export function previewSleepRecovery(
   readonly disabledReason?: string;
 } {
   const h = Math.max(1, Math.min(12, Math.floor(hours)));
+  const sleepChain = catalog.getBuildingUpgradeChain?.('sleepPlaceUpdate') ?? {};
+  const chainIds = Object.keys(sleepChain);
+  const maxTier = chainIds.length > 0 ? chainIds.length : 4;
   const ownedUpgrades = state.buildingUpgrades?.sleepPlaceUpdate ?? [];
-  const tierLevel = Math.min(SLEEP_TIER_LABELS.length - 1, ownedUpgrades.length);
+  const tierLevel = Math.min(maxTier, ownedUpgrades.length);
   const sleepBonus = 1 + tierLevel * 0.5;
-  const tierLabel = SLEEP_TIER_LABELS[tierLevel] ?? '地板';
+  const activeUpgradeId = tierLevel > 0 ? (chainIds[tierLevel - 1] ?? ownedUpgrades[tierLevel - 1]) : undefined;
+  const tierLabel =
+    tierLevel === 0
+      ? '地板'
+      : (activeUpgradeId ? catalog.getItem(activeUpgradeId)?.name : undefined) ?? '地板';
   const isWinter = state.season === 'winter';
   const heatedBedId = catalog.initialLoadout.heatedBedScienceId;
   const fuelItemId = catalog.initialLoadout.fuelItemId;
