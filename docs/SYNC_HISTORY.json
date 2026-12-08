@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.45",
+      "release": "kubition-m61-console-inspector-and-trajectory-tool-fixes.zip",
+      "syncedAt": "2026-12-08T11:10:46.700Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/50",
+      "notes": "M61: AgentConsole Collapse/Modal Inspector + 170-Step Trajectory Tool & Domain Fixes"
+    },
+    {
       "version": "v0.1.44",
       "release": "kubition-m60-transactional-log-aggregation-and-timeline.zip",
       "syncedAt": "2026-12-08T10:34:43.799Z",

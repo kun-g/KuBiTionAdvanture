@@ -48,6 +48,7 @@ const ZH_CN = {
   'error.BARTER_REJECTED': '交易出价或库存不满足条件',
   'error.BASE_BUILDING_NOT_OWNED': '需先建造基础建筑',
   'error.BIG_BOX_NOT_BUILT': '尚未建造大箱子',
+  'error.BUILDING_ALREADY_BUILT': '该建筑已建成，无需重复建造；如需升级设施请调用 upgrade 或查询 facilities',
   'error.BUILDING_LOCKED': '需先建造前置建筑',
   'error.BUILDING_PREREQUISITE_LOCKED': '尚未满足建筑前置条件',
   'error.COOLDOWN_ACTIVE': '该行动正在冷却中',
@@ -180,6 +181,7 @@ const EN_US: Partial<Record<I18nKey, string>> = {
   'error.INSUFFICIENT_SANITY': 'Insufficient spirit',
   'error.BAG_FULL': 'Bag is full',
   'error.MUST_BE_AT_HOME': 'Must return to camp first',
+  'error.BUILDING_ALREADY_BUILT': 'Building is already built; use upgrade or query facilities',
 };
 
 const DICTIONARIES: Record<Locale, Partial<Record<I18nKey, string>>> = {

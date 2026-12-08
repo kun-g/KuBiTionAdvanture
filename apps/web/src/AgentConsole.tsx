@@ -18,7 +18,6 @@ import {
   type AgentLogEntry,
   type AgentSkillRecord,
   type AutopilotGoal,
-  type BenchmarkScenarioId,
   type BridgeConnectionStatus,
   type BrowserBridgeClient,
   type LlmAgentRunner,
@@ -30,12 +29,15 @@ import {
   type TrajectorySummary,
 } from '@kubition/plugin-agent-autopilot';
 
-type AgentMode = 'rule' | 'llm' | 'replay' | 'mcp';
+export type AgentMode = 'rule' | 'llm' | 'replay' | 'mcp';
+export type AgentExpandedModalKind = 'notes' | 'logs' | 'skills';
+export type AgentLogFilterKind = 'all' | 'thought' | 'action' | 'error_guardrail';
 
-const STORAGE_KEY_LLM = 'kubition_agent_llm_cfg_v1';
-const STORAGE_KEY_MCP = 'kubition_agent_mcp_cfg_v1';
+export const STORAGE_KEY_LLM = 'kubition_agent_llm_cfg_v1';
+export const STORAGE_KEY_MCP = 'kubition_agent_mcp_cfg_v1';
+export const STORAGE_KEY_CONSOLE_UI = 'kubition_agent_console_ui_v1';
 
-interface SavedLlmCfg {
+export interface SavedLlmCfg {
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -59,8 +61,21 @@ interface SavedMcpCfg {
   token: string;
 }
 
+export interface SavedAgentConsoleUiPrefs {
+  connCollapsed: boolean;
+  guardrailsCollapsed: boolean;
+  logAutoScroll: boolean;
+}
+
+export const DEFAULT_CONSOLE_UI_PREFS: SavedAgentConsoleUiPrefs = {
+  connCollapsed: false,
+  guardrailsCollapsed: true,
+  logAutoScroll: true,
+};
+
 function loadJson<T>(key: string, fallback: T): T {
   try {
+    if (typeof localStorage === 'undefined') return fallback;
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
     return { ...fallback, ...(JSON.parse(raw) as Partial<T>) };
@@ -69,16 +84,105 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
+export function shouldAutoCollapseConnectionConfig(cfg: Pick<SavedLlmCfg, 'baseUrl' | 'model'>): boolean {
+  return Boolean(cfg.baseUrl.trim() && cfg.model.trim());
+}
+
+export function formatConnectionConfigSummary(
+  cfg: Pick<SavedLlmCfg, 'model' | 'stepIntervalMs' | 'scenarioId'>
+): string {
+  const modelLabel = cfg.model.trim() || '未配置模型';
+  const scenarioLabel = isBenchmarkScenarioId(cfg.scenarioId)
+    ? (getBenchmarkScenario(cfg.scenarioId)?.name ?? cfg.scenarioId)
+    : '自由沙盒';
+  return `🔌 ${modelLabel} · ${cfg.stepIntervalMs}ms · ${scenarioLabel}`;
+}
+
+export function formatGuardrailsSummary(guardrails: SafetyGuardrails): string {
+  const active: string[] = [];
+  if (guardrails.pauseOnCombat) active.push('战斗');
+  if (guardrails.pauseOnEvent) active.push('事件');
+  if (guardrails.pauseOnDeath) active.push('死亡');
+  active.push(`低血<${guardrails.minHpPct}%`);
+  return `🛡️ 安全护栏：${active.join(' / ')}`;
+}
+
+export function filterAgentConsoleLogs(
+  logs: readonly AgentLogEntry[],
+  filter: AgentLogFilterKind
+): AgentLogEntry[] {
+  if (filter === 'all') return [...logs];
+  if (filter === 'thought') return logs.filter((e) => e.level === 'thought');
+  if (filter === 'action') return logs.filter((e) => e.level === 'action');
+  return logs.filter(
+    (e) =>
+      e.level === 'error' ||
+      e.level === 'guardrail' ||
+      (e.level === 'action' && e.message.includes('-> 失败：'))
+  );
+}
+
+function formatLogClock(ts: number): string {
+  try {
+    const d = new Date(ts);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  } catch {
+    return '--:--:--';
+  }
+}
+
+export function buildExpandedModalCopyText(
+  kind: AgentExpandedModalKind,
+  params: {
+    readonly notes: string;
+    readonly logs: readonly AgentLogEntry[];
+    readonly logFilter: AgentLogFilterKind;
+    readonly skills: readonly AgentSkillRecord[];
+  }
+): string {
+  if (kind === 'notes') {
+    return params.notes;
+  }
+  if (kind === 'logs') {
+    return filterAgentConsoleLogs(params.logs, params.logFilter)
+      .map((e) => `[${formatLogClock(e.ts)}] [${e.level}] ${e.message}`)
+      .join('\n');
+  }
+  return params.skills
+    .map(
+      (sk) =>
+        `// === ${sk.name} (v${sk.version} · ✓${sk.successCount}/✗${sk.failCount}) ===\n// ${sk.description}\n${sk.code}`
+    )
+    .join('\n\n');
+}
+
 export interface AgentConsoleProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly engine: GameEngine;
   readonly onToast: (msg: string) => void;
   readonly onActiveStateChange?: (active: boolean) => void;
+  readonly initialMode?: AgentMode;
+  readonly initialExpandedModal?: AgentExpandedModalKind | null;
+  readonly initialNotes?: string;
+  readonly initialLogs?: readonly AgentLogEntry[];
 }
 
-export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChange }: AgentConsoleProps): React.ReactElement | null {
-  const [mode, setMode] = useState<AgentMode>('rule');
+export function AgentConsole({
+  open,
+  onClose,
+  engine,
+  onToast,
+  onActiveStateChange,
+  initialMode = 'rule',
+  initialExpandedModal = null,
+  initialNotes = '',
+  initialLogs = [],
+}: AgentConsoleProps): React.ReactElement | null {
+  const [mode, setMode] = useState<AgentMode>(initialMode);
   const [ruleGoal, setRuleGoal] = useState<AutopilotGoal>('survive');
   const [ruleRunning, setRuleRunning] = useState(false);
   const [stepIntervalMs, setStepIntervalMs] = useState(1400);
@@ -103,8 +207,14 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
       enableSkills: false,
     })
   );
+  const [uiPrefs, setUiPrefs] = useState<SavedAgentConsoleUiPrefs>(() =>
+    loadJson<SavedAgentConsoleUiPrefs>(STORAGE_KEY_CONSOLE_UI, DEFAULT_CONSOLE_UI_PREFS)
+  );
+  const [expandedModal, setExpandedModal] = useState<AgentExpandedModalKind | null>(initialExpandedModal);
+  const [expandedLogFilter, setExpandedLogFilter] = useState<AgentLogFilterKind>('all');
+
   const [llmRunning, setLlmRunning] = useState(false);
-  const [agentNotes, setAgentNotes] = useState('');
+  const [agentNotes, setAgentNotes] = useState(initialNotes);
   const [agentSkills, setAgentSkills] = useState<readonly AgentSkillRecord[]>([]);
   const [trajSummary, setTrajSummary] = useState<TrajectorySummary | null>(null);
 
@@ -116,6 +226,7 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   const [replaySpeed, setReplaySpeed] = useState<1 | 2 | 4>(1);
   const preReplayBackupRef = useRef<WorldState | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const modalLogScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [mcpCfg, setMcpCfg] = useState<SavedMcpCfg>(() =>
     loadJson<SavedMcpCfg>(STORAGE_KEY_MCP, {
@@ -130,7 +241,7 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   humanPausedRef.current = humanPaused;
 
   const [guardrails, setGuardrails] = useState<SafetyGuardrails>(DEFAULT_SAFETY_GUARDRAILS);
-  const [logs, setLogs] = useState<AgentLogEntry[]>([]);
+  const [logs, setLogs] = useState<AgentLogEntry[]>(() => [...initialLogs]);
 
   const recentGameLogsRef = useRef<string[]>([]);
   const ruleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -138,7 +249,7 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   const bridgeClientRef = useRef<BrowserBridgeClient | null>(null);
 
   const pushLog = (level: AgentLogEntry['level'], message: string) => {
-    setLogs((prev) => [...prev.slice(-49), { ts: Date.now(), level, message }]);
+    setLogs((prev) => [...prev.slice(-249), { ts: Date.now(), level, message }]);
   };
 
   // Full PluginContext adapter bound directly to engine (including getState / loadState / getCatalog)
@@ -184,7 +295,9 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY_LLM, JSON.stringify(llmCfg));
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY_LLM, JSON.stringify(llmCfg));
+      }
     } catch {
       // ignore quota error
     }
@@ -192,11 +305,41 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(mcpCfg));
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY_MCP, JSON.stringify(mcpCfg));
+      }
     } catch {
       // ignore quota error
     }
   }, [mcpCfg]);
+
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY_CONSOLE_UI, JSON.stringify(uiPrefs));
+      }
+    } catch {
+      // ignore quota error
+    }
+  }, [uiPrefs]);
+
+  useEffect(() => {
+    if (!expandedModal || typeof window === 'undefined') return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        setExpandedModal(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expandedModal]);
+
+  useEffect(() => {
+    if (expandedModal === 'logs' && uiPrefs.logAutoScroll && modalLogScrollRef.current) {
+      modalLogScrollRef.current.scrollTop = modalLogScrollRef.current.scrollHeight;
+    }
+  }, [logs.length, expandedModal, expandedLogFilter, uiPrefs.logAutoScroll]);
 
   useEffect(() => {
     ruleHandleRef.current.setPolicy({
@@ -283,7 +426,7 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
         config: normalizedCfg,
         guardrails,
         getRecentLogs: () => recentGameLogsRef.current,
-        onLog: (entry) => setLogs((prev) => [...prev.slice(-49), entry]),
+        onLog: (entry) => setLogs((prev) => [...prev.slice(-249), entry]),
         onPause: (reason) => onToast(`LLM 托管已暂停：${reason}`),
         onStatusChange: (running) => setLlmRunning(running),
         onNotesChange: (nextNotes) => setAgentNotes(nextNotes),
@@ -339,6 +482,9 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
       runner.pause();
       pushLog('info', '已暂停直连 LLM 托管');
     } else {
+      if (shouldAutoCollapseConnectionConfig(llmCfg)) {
+        setUiPrefs((prev) => ({ ...prev, connCollapsed: true }));
+      }
       runner.start();
     }
   }
@@ -361,6 +507,28 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     setLlmCfg((prev) => ({ ...prev, apiKey: '' }));
     pushLog('info', '已清除本地保存的 API Key');
     onToast('已清除 API Key');
+  }
+
+  function handleCopyExpandedText(): void {
+    if (!expandedModal) return;
+    const text = buildExpandedModalCopyText(expandedModal, {
+      notes: agentNotes,
+      logs,
+      logFilter: expandedLogFilter,
+      skills: agentSkills,
+    });
+    if (!text.trim()) {
+      onToast('当前内容为空，无需复制');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(
+        () => onToast('已复制全文到剪贴板'),
+        () => onToast('复制失败，请手动选中文本复制')
+      );
+    } else {
+      onToast('当前环境不支持剪贴板写入');
+    }
   }
 
   function handleExportTrajectory(): void {
@@ -553,705 +721,1112 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     fontSize: 11.5,
   };
 
+  const expandBtnStyle: React.CSSProperties = {
+    background: '#1E1A16',
+    border: '1px solid #3E372F',
+    borderRadius: 4,
+    color: '#D6CEC2',
+    fontSize: 10.5,
+    padding: '1px 6px',
+    cursor: 'pointer',
+  };
+
+  const inlineNotesMaxHeight = uiPrefs.connCollapsed ? 148 : 96;
+  const inlineLogsMaxHeight =
+    mode === 'llm'
+      ? (uiPrefs.connCollapsed && uiPrefs.guardrailsCollapsed ? 250 : 185)
+      : (uiPrefs.guardrailsCollapsed ? 230 : 170);
+
+  const filteredModalLogs = filterAgentConsoleLogs(logs, expandedLogFilter);
+
+  const logLevelColor = (entry: AgentLogEntry): string => {
+    if (entry.level === 'error' || (entry.level === 'action' && entry.message.includes('-> 失败：'))) {
+      return '#FCA5A5';
+    }
+    if (entry.level === 'guardrail') return '#FDE68A';
+    if (entry.level === 'thought') return '#93C5FD';
+    return '#86EFAC';
+  };
+
   return (
-    <aside
-      aria-label="Agent 控制台"
-      style={{
-        position: 'fixed',
-        top: 52,
-        right: 14,
-        width: 356,
-        maxWidth: 'calc(100vw - 24px)',
-        maxHeight: 'calc(100vh - 66px)',
-        display: 'flex',
-        flexDirection: 'column',
-        background: 'rgba(24, 21, 18, 0.96)',
-        color: '#F2EDE4',
-        border: '1px solid #4A4035',
-        borderRadius: 12,
-        boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
-        zIndex: 65,
-        overflow: 'hidden',
-      }}
-    >
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderBottom: '1px solid #36312B', flexShrink: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <strong style={{ fontSize: 13.5 }}>🤖 Agent 控制台</strong>
-          <span style={{ fontSize: 10.5, padding: '2px 6px', borderRadius: 999, background: (ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') ? '#14532D' : '#272420', color: (ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') ? '#86EFAC' : '#A69C8E' }}>
-            {replayPlaying ? '回放中' : ruleRunning || llmRunning ? '运行中' : mcpStatus === 'connected' ? (humanPaused ? 'MCP 已暂停' : 'MCP 已连') : '待命'}
-          </span>
-        </div>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button
-            type="button"
-            onClick={handleEmergencyStop}
-            style={{ padding: '3px 8px', background: '#7F1D1D', color: '#FECACA', border: '1px solid #DC2626', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
-          >
-            急停
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            style={{ background: 'transparent', border: 'none', color: '#A69C8E', fontSize: 15, cursor: 'pointer' }}
-          >
-            ✕
-          </button>
-        </div>
-      </div>
-
-      {/* Mode Switcher */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, padding: '8px 12px', borderBottom: '1px solid #2E2924', flexShrink: 0 }}>
-        {([
-          ['rule', '本地规则'],
-          ['llm', '直连 LLM'],
-          ['replay', '轨迹回放'],
-          ['mcp', '外部 MCP'],
-        ] as const).map(([m, label]) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => setMode(m)}
-            style={{
-              padding: '5px 3px',
-              fontSize: 11,
-              fontWeight: 600,
-              borderRadius: 6,
-              cursor: 'pointer',
-              background: mode === m ? '#D95D24' : '#221E1A',
-              color: mode === m ? '#fff' : '#C8BEB0',
-              border: mode === m ? '1px solid #F97316' : '1px solid #36312B',
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Scrollable Body */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {mode === 'rule' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label style={{ fontSize: 11.5, color: '#A69C8E' }}>
-              离线规则目标
-              <select value={ruleGoal} onChange={(e) => setRuleGoal(e.target.value as AutopilotGoal)} style={{ ...inputStyle, marginTop: 4 }}>
-                <option value="survive">稳健生存（优先吃喝/采集）</option>
-                <option value="gather_wood">采集囤料</option>
-                <option value="dungeon_push">地牢推进</option>
-              </select>
-            </label>
-            <label style={{ fontSize: 11.5, color: '#A69C8E' }}>
-              步进间隔 (ms)
-              <input type="number" min={300} step={200} value={stepIntervalMs} onChange={(e) => setStepIntervalMs(Number(e.target.value) || 1000)} style={{ ...inputStyle, marginTop: 4 }} />
-            </label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" onClick={toggleRuleAuto} style={{ flex: 1, padding: '6px 8px', background: ruleRunning ? '#B45309' : '#15803D', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-                {ruleRunning ? '暂停' : '启动自动'}
-              </button>
-              <button type="button" onClick={runRuleStep} style={{ flex: 1, padding: '6px 8px', background: '#2A2520', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
-                单步执行
-              </button>
-            </div>
+    <>
+      <aside
+        aria-label="Agent 控制台"
+        style={{
+          position: 'fixed',
+          top: 52,
+          right: 14,
+          width: 356,
+          maxWidth: 'calc(100vw - 24px)',
+          maxHeight: 'calc(100vh - 66px)',
+          display: 'flex',
+          flexDirection: 'column',
+          background: 'rgba(24, 21, 18, 0.96)',
+          color: '#F2EDE4',
+          border: '1px solid #4A4035',
+          borderRadius: 12,
+          boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
+          zIndex: 65,
+          overflow: 'hidden',
+        }}
+      >
+        {/* Header */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderBottom: '1px solid #36312B', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <strong style={{ fontSize: 13.5 }}>🤖 Agent 控制台</strong>
+            <span style={{ fontSize: 10.5, padding: '2px 6px', borderRadius: 999, background: (ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') ? '#14532D' : '#272420', color: (ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') ? '#86EFAC' : '#A69C8E' }}>
+              {replayPlaying ? '回放中' : ruleRunning || llmRunning ? '运行中' : mcpStatus === 'connected' ? (humanPaused ? 'MCP 已暂停' : 'MCP 已连') : '待命'}
+            </span>
           </div>
-        )}
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              onClick={handleEmergencyStop}
+              style={{ padding: '3px 8px', background: '#7F1D1D', color: '#FECACA', border: '1px solid #DC2626', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+            >
+              急停
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              style={{ background: 'transparent', border: 'none', color: '#A69C8E', fontSize: 15, cursor: 'pointer' }}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
 
-        {mode === 'llm' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-            {/* Benchmark Scenario Suite Selector */}
-            <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}>
-              <div style={{ fontSize: 10.5, color: '#FDE68A', fontWeight: 600, marginBottom: 4 }}>🎯 Playground 基准考题包</div>
-              <div style={{ display: 'flex', gap: 5 }}>
-                <select
-                  aria-label="基准考题选择"
-                  value={llmCfg.scenarioId}
-                  onChange={(e) => setLlmCfg((p) => ({ ...p, scenarioId: e.target.value }))}
-                  style={{ ...inputStyle, flex: 1 }}
-                >
-                  <option value="">自由沙盒（当前存档进度）</option>
-                  {BENCHMARK_SCENARIOS.map((sc) => (
-                    <option key={sc.id} value={sc.id}>
-                      {sc.name} ({sc.defaultMaxSteps}步)
-                    </option>
-                  ))}
+        {/* Mode Switcher */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, padding: '8px 12px', borderBottom: '1px solid #2E2924', flexShrink: 0 }}>
+          {([
+            ['rule', '本地规则'],
+            ['llm', '直连 LLM'],
+            ['replay', '轨迹回放'],
+            ['mcp', '外部 MCP'],
+          ] as const).map(([m, label]) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              style={{
+                padding: '5px 3px',
+                fontSize: 11,
+                fontWeight: 600,
+                borderRadius: 6,
+                cursor: 'pointer',
+                background: mode === m ? '#D95D24' : '#221E1A',
+                color: mode === m ? '#fff' : '#C8BEB0',
+                border: mode === m ? '1px solid #F97316' : '1px solid #36312B',
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Scrollable Body */}
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 9 }}>
+          {mode === 'rule' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <label style={{ fontSize: 11.5, color: '#A69C8E' }}>
+                离线规则目标
+                <select value={ruleGoal} onChange={(e) => setRuleGoal(e.target.value as AutopilotGoal)} style={{ ...inputStyle, marginTop: 4 }}>
+                  <option value="survive">稳健生存（优先吃喝/采集）</option>
+                  <option value="gather_wood">采集囤料</option>
+                  <option value="dungeon_push">地牢推进</option>
                 </select>
-                <button
-                  type="button"
-                  disabled={!isBenchmarkScenarioId(llmCfg.scenarioId)}
-                  onClick={handleLoadScenario}
-                  style={{
-                    padding: '4px 8px',
-                    background: isBenchmarkScenarioId(llmCfg.scenarioId) ? '#1E3A8A' : '#221E1A',
-                    color: isBenchmarkScenarioId(llmCfg.scenarioId) ? '#BFDBFE' : '#6E665C',
-                    border: '1px solid #3B82F6',
-                    borderRadius: 6,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: isBenchmarkScenarioId(llmCfg.scenarioId) ? 'pointer' : 'not-allowed',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  加载开局
+              </label>
+              <label style={{ fontSize: 11.5, color: '#A69C8E' }}>
+                步进间隔 (ms)
+                <input type="number" min={300} step={200} value={stepIntervalMs} onChange={(e) => setStepIntervalMs(Number(e.target.value) || 1000)} style={{ ...inputStyle, marginTop: 4 }} />
+              </label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" onClick={toggleRuleAuto} style={{ flex: 1, padding: '6px 8px', background: ruleRunning ? '#B45309' : '#15803D', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                  {ruleRunning ? '暂停' : '启动自动'}
+                </button>
+                <button type="button" onClick={runRuleStep} style={{ flex: 1, padding: '6px 8px', background: '#2A2520', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
+                  单步执行
                 </button>
               </div>
-              {activeScenarioEval && (
-                <div style={{ fontSize: 10, marginTop: 4, color: activeScenarioEval.passed ? '#4ADE80' : '#C4BCB0' }}>
-                  判定：{activeScenarioEval.progressSummary}
-                </div>
-              )}
             </div>
+          )}
 
-            <label style={{ fontSize: 11, color: '#A69C8E' }}>
-              Base URL（兼容 OpenAI / DeepSeek / Ollama / oMLX）
-              <input value={llmCfg.baseUrl} onChange={(e) => setLlmCfg((p) => ({ ...p, baseUrl: e.target.value }))} placeholder="https://api.openai.com/v1" style={{ ...inputStyle, marginTop: 3 }} />
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 6 }}>
+          {mode === 'llm' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              {/* Collapsible Connection & Benchmark Scenario Configuration */}
+              <div
+                data-section="connection-config"
+                style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}
+              >
+                <button
+                  type="button"
+                  aria-expanded={!uiPrefs.connCollapsed}
+                  aria-label="切换连接与考题配置折叠"
+                  onClick={() => setUiPrefs((p) => ({ ...p, connCollapsed: !p.connCollapsed }))}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    color: '#E7E0D4',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {uiPrefs.connCollapsed ? formatConnectionConfigSummary(llmCfg) : '🔌 连接与考题配置'}
+                  </span>
+                  <span style={{ color: '#A69C8E', fontSize: 10.5, flexShrink: 0 }}>
+                    {uiPrefs.connCollapsed ? '展开 ▾' : '收起 ▴'}
+                  </span>
+                </button>
+
+                {uiPrefs.connCollapsed && activeScenarioEval && (
+                  <div style={{ fontSize: 10, marginTop: 4, color: activeScenarioEval.passed ? '#4ADE80' : '#C4BCB0' }}>
+                    判定：{activeScenarioEval.progressSummary}
+                  </div>
+                )}
+
+                {!uiPrefs.connCollapsed && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 7, paddingTop: 6, borderTop: '1px solid #26221E' }}>
+                    <div>
+                      <div style={{ fontSize: 10.5, color: '#FDE68A', fontWeight: 600, marginBottom: 4 }}>🎯 Playground 基准考题包</div>
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        <select
+                          aria-label="基准考题选择"
+                          value={llmCfg.scenarioId}
+                          onChange={(e) => setLlmCfg((p) => ({ ...p, scenarioId: e.target.value }))}
+                          style={{ ...inputStyle, flex: 1 }}
+                        >
+                          <option value="">自由沙盒（当前存档进度）</option>
+                          {BENCHMARK_SCENARIOS.map((sc) => (
+                            <option key={sc.id} value={sc.id}>
+                              {sc.name} ({sc.defaultMaxSteps}步)
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!isBenchmarkScenarioId(llmCfg.scenarioId)}
+                          onClick={handleLoadScenario}
+                          style={{
+                            padding: '4px 8px',
+                            background: isBenchmarkScenarioId(llmCfg.scenarioId) ? '#1E3A8A' : '#221E1A',
+                            color: isBenchmarkScenarioId(llmCfg.scenarioId) ? '#BFDBFE' : '#6E665C',
+                            border: '1px solid #3B82F6',
+                            borderRadius: 6,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            cursor: isBenchmarkScenarioId(llmCfg.scenarioId) ? 'pointer' : 'not-allowed',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          加载开局
+                        </button>
+                      </div>
+                      {activeScenarioEval && (
+                        <div style={{ fontSize: 10, marginTop: 4, color: activeScenarioEval.passed ? '#4ADE80' : '#C4BCB0' }}>
+                          判定：{activeScenarioEval.progressSummary}
+                        </div>
+                      )}
+                    </div>
+
+                    <label style={{ fontSize: 11, color: '#A69C8E' }}>
+                      Base URL（兼容 OpenAI / DeepSeek / Ollama / oMLX）
+                      <input value={llmCfg.baseUrl} onChange={(e) => setLlmCfg((p) => ({ ...p, baseUrl: e.target.value }))} placeholder="https://api.openai.com/v1" style={{ ...inputStyle, marginTop: 3 }} />
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 6 }}>
+                      <label style={{ fontSize: 11, color: '#A69C8E' }}>
+                        Model
+                        <input value={llmCfg.model} onChange={(e) => setLlmCfg((p) => ({ ...p, model: e.target.value }))} placeholder="gpt-4o-mini" style={{ ...inputStyle, marginTop: 3 }} />
+                      </label>
+                      <label style={{ fontSize: 11, color: '#A69C8E' }}>
+                        间隔(ms)
+                        <input type="number" min={400} step={200} value={llmCfg.stepIntervalMs} onChange={(e) => setLlmCfg((p) => ({ ...p, stepIntervalMs: Number(e.target.value) || 1500 }))} style={{ ...inputStyle, marginTop: 3 }} />
+                      </label>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
+                      <label style={{ flex: 1, fontSize: 11, color: '#A69C8E' }}>
+                        API Key（仅存本机 localStorage，本地端点可留空）
+                        <input type="password" value={llmCfg.apiKey} onChange={(e) => setLlmCfg((p) => ({ ...p, apiKey: e.target.value }))} placeholder="sk-... 或留空" style={{ ...inputStyle, marginTop: 3 }} />
+                      </label>
+                      <button type="button" onClick={handleClearApiKey} style={{ padding: '5px 8px', background: '#2A1918', color: '#FCA5A5', border: '1px solid #7F1D1D', borderRadius: 6, fontSize: 11, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                        清除 Key
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <label style={{ fontSize: 11, color: '#A69C8E' }}>
-                Model
-                <input value={llmCfg.model} onChange={(e) => setLlmCfg((p) => ({ ...p, model: e.target.value }))} placeholder="gpt-4o-mini" style={{ ...inputStyle, marginTop: 3 }} />
+                自然语言目标
+                <textarea rows={2} value={llmCfg.goal} onChange={(e) => setLlmCfg((p) => ({ ...p, goal: e.target.value }))} style={{ ...inputStyle, marginTop: 3, resize: 'vertical' }} />
               </label>
-              <label style={{ fontSize: 11, color: '#A69C8E' }}>
-                间隔(ms)
-                <input type="number" min={400} step={200} value={llmCfg.stepIntervalMs} onChange={(e) => setLlmCfg((p) => ({ ...p, stepIntervalMs: Number(e.target.value) || 1500 }))} style={{ ...inputStyle, marginTop: 3 }} />
-              </label>
-            </div>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
-              <label style={{ flex: 1, fontSize: 11, color: '#A69C8E' }}>
-                API Key（仅存本机 localStorage，本地端点可留空）
-                <input type="password" value={llmCfg.apiKey} onChange={(e) => setLlmCfg((p) => ({ ...p, apiKey: e.target.value }))} placeholder="sk-... 或留空" style={{ ...inputStyle, marginTop: 3 }} />
-              </label>
-              <button type="button" onClick={handleClearApiKey} style={{ padding: '5px 8px', background: '#2A1918', color: '#FCA5A5', border: '1px solid #7F1D1D', borderRadius: 6, fontSize: 11, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                清除 Key
-              </button>
-            </div>
-            <label style={{ fontSize: 11, color: '#A69C8E' }}>
-              自然语言目标
-              <textarea rows={2} value={llmCfg.goal} onChange={(e) => setLlmCfg((p) => ({ ...p, goal: e.target.value }))} style={{ ...inputStyle, marginTop: 3, resize: 'vertical' }} />
-            </label>
-            <details style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '5px 8px' }}>
-              <summary style={{ cursor: 'pointer', fontSize: 11, fontWeight: 600, color: '#D6CEC2', userSelect: 'none' }}>
-                实验参数（工具面 / 观察粒度 / 扰动 / 脚本）
-              </summary>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
-                <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
-                  工具面模式（Tool Profile）
-                  <select
-                    value={llmCfg.toolProfile ?? 'compact'}
-                    onChange={(e) => setLlmCfg((p) => ({ ...p, toolProfile: e.target.value as ToolProfile }))}
-                    style={{ ...inputStyle, marginTop: 3 }}
+              <details style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '5px 8px' }}>
+                <summary style={{ cursor: 'pointer', fontSize: 11, fontWeight: 600, color: '#D6CEC2', userSelect: 'none' }}>
+                  实验参数（工具面 / 观察粒度 / 扰动 / 脚本）
+                </summary>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                    工具面模式（Tool Profile）
+                    <select
+                      value={llmCfg.toolProfile ?? 'compact'}
+                      onChange={(e) => setLlmCfg((p) => ({ ...p, toolProfile: e.target.value as ToolProfile }))}
+                      style={{ ...inputStyle, marginTop: 3 }}
+                    >
+                      <option value="compact">精简聚合 (9 工具，推荐)</option>
+                      <option value="granular">全量细粒度 (49 工具)</option>
+                      <option value="codeact">极简 CodeAct (仅脚本)</option>
+                    </select>
+                  </label>
+                  <div style={{ fontSize: 10, color: '#2DD4BF', background: '#100E0C', border: '1px solid #26221E', borderRadius: 5, padding: '3px 6px' }}>
+                    当前工具数 <strong>{toolStats.toolCount}</strong> · 约 <strong>{toolStats.schemaChars}</strong> 字符 / ~<strong>{toolStats.estimatedTokens}</strong> tokens
+                  </div>
+                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                    观察粒度（Observation Mode）
+                    <select
+                      value={llmCfg.observationMode ?? 'numeric'}
+                      onChange={(e) => setLlmCfg((p) => ({ ...p, observationMode: e.target.value as ObservationMode }))}
+                      style={{ ...inputStyle, marginTop: 3 }}
+                    >
+                      <option value="numeric">精确数值 (numeric · 默认原版纯净)</option>
+                      <option value="narrative">自然语言模糊感知 (narrative)</option>
+                    </select>
+                  </label>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 10.5, color: '#D6CEC2' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(llmCfg.hideExactEnemyHp)}
+                        onChange={(e) => setLlmCfg((p) => ({ ...p, hideExactEnemyHp: e.target.checked }))}
+                      />
+                      隐藏敌人精确血量
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(llmCfg.hideResourceRemaining)}
+                        onChange={(e) => setLlmCfg((p) => ({ ...p, hideResourceRemaining: e.target.checked }))}
+                      />
+                      隐藏资源精确余量
+                    </label>
+                  </div>
+                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                    自定义 System Prompt（留空使用默认）
+                    <textarea
+                      rows={3}
+                      value={llmCfg.systemPrompt}
+                      onChange={(e) => setLlmCfg((p) => ({ ...p, systemPrompt: e.target.value }))}
+                      placeholder="留空则使用默认生存 Agent 系统提示词..."
+                      style={{ ...inputStyle, marginTop: 3, resize: 'vertical', fontFamily: 'monospace', fontSize: 10.5 }}
+                    />
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
+                    <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                      Temperature
+                      <input type="number" min={0} max={2} step={0.1} value={llmCfg.temperature} onChange={(e) => setLlmCfg((p) => ({ ...p, temperature: Math.max(0, Math.min(2, Number(e.target.value) || 0)) }))} style={{ ...inputStyle, marginTop: 2 }} />
+                    </label>
+                    <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                      记忆窗口
+                      <input type="number" min={1} max={30} value={llmCfg.maxWindowTurns} onChange={(e) => setLlmCfg((p) => ({ ...p, maxWindowTurns: Math.max(1, Number(e.target.value) || 6) }))} style={{ ...inputStyle, marginTop: 2 }} />
+                    </label>
+                    <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                      步数上限(0不限)
+                      <input type="number" min={0} max={5000} value={llmCfg.maxSteps} onChange={(e) => setLlmCfg((p) => ({ ...p, maxSteps: Math.max(0, Number(e.target.value) || 0) }))} style={{ ...inputStyle, marginTop: 2 }} />
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11, color: '#E7E0D4', paddingTop: 2 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: llmCfg.toolProfile === 'codeact' ? 'not-allowed' : 'pointer', opacity: llmCfg.toolProfile === 'codeact' ? 0.75 : 1 }}>
+                      <input
+                        type="checkbox"
+                        checked={llmCfg.toolProfile === 'codeact' ? true : llmCfg.enableScripts}
+                        disabled={llmCfg.toolProfile === 'codeact'}
+                        onChange={(e) => setLlmCfg((p) => ({ ...p, enableScripts: e.target.checked }))}
+                      />
+                      启用脚本编排 (run_script{llmCfg.toolProfile === 'codeact' ? ' · 自动' : ''})
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={llmCfg.enableSkills} onChange={(e) => setLlmCfg((p) => ({ ...p, enableSkills: e.target.checked }))} />
+                      启用 Voyager 技能库
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" onClick={toggleLlmAuto} style={{ flex: 1, padding: '6px 8px', background: llmRunning ? '#B45309' : '#15803D', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                  {llmRunning ? '暂停' : '启动自动'}
+                </button>
+                <button type="button" onClick={() => void runLlmStepOnce()} style={{ flex: 1, padding: '6px 8px', background: '#2A2520', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
+                  单步执行
+                </button>
+              </div>
+
+              {/* Live Lab Metrics + Replay / Export JSONL */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px', fontSize: 10.5 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span style={{ color: '#A69C8E' }}>
+                    步数 <strong style={{ color: '#FDE68A' }}>{trajSummary?.totalSteps ?? 0}</strong> · Token{' '}
+                    <strong style={{ color: '#2DD4BF' }}>{trajSummary?.totalTokens ?? 0}</strong> · 推进分{' '}
+                    <strong style={{ color: '#C4B5FD' }}>{trajSummary?.progressionScore ?? 0}</strong>
+                  </span>
+                </div>
+                {trajSummary && trajSummary.totalSteps > 0 && (
+                  <div style={{ fontSize: 10, color: '#9CA3AF', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    <span>有效率 <strong style={{ color: '#4ADE80' }}>{Math.round(trajSummary.validActionRate * 100)}%</strong></span>
+                    <span>空转率 <strong style={{ color: trajSummary.loopRatio > 0.3 ? '#FCA5A5' : '#D6CEC2' }}>{Math.round(trajSummary.loopRatio * 100)}%</strong></span>
+                    {trajSummary.failureTags.length > 0 && (
+                      <span style={{ color: '#FCA5A5' }}>归因: {trajSummary.failureTags.join(', ')}</span>
+                    )}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 5, marginTop: 2 }}>
+                  <button
+                    type="button"
+                    onClick={handleLoadCurrentSessionReplay}
+                    style={{ flex: 1, padding: '3px 6px', background: '#1E293B', color: '#93C5FD', border: '1px solid #334155', borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
                   >
-                    <option value="compact">精简聚合 (9 工具，推荐)</option>
-                    <option value="granular">全量细粒度 (48 工具)</option>
-                    <option value="codeact">极简 CodeAct (仅脚本)</option>
-                  </select>
-                </label>
-                <div style={{ fontSize: 10, color: '#2DD4BF', background: '#100E0C', border: '1px solid #26221E', borderRadius: 5, padding: '3px 6px' }}>
-                  当前工具数 <strong>{toolStats.toolCount}</strong> · 约 <strong>{toolStats.schemaChars}</strong> 字符 / ~<strong>{toolStats.estimatedTokens}</strong> tokens
-                </div>
-                <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
-                  观察粒度（Observation Mode）
-                  <select
-                    value={llmCfg.observationMode ?? 'numeric'}
-                    onChange={(e) => setLlmCfg((p) => ({ ...p, observationMode: e.target.value as ObservationMode }))}
-                    style={{ ...inputStyle, marginTop: 3 }}
+                    🎬 回放/分叉当前轨迹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportTrajectory}
+                    style={{ flex: 1, padding: '3px 6px', background: '#26201B', color: '#FDE68A', border: '1px solid #574636', borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
                   >
-                    <option value="numeric">精确数值 (numeric · 默认原版纯净)</option>
-                    <option value="narrative">自然语言模糊感知 (narrative)</option>
-                  </select>
-                </label>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 10.5, color: '#D6CEC2' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(llmCfg.hideExactEnemyHp)}
-                      onChange={(e) => setLlmCfg((p) => ({ ...p, hideExactEnemyHp: e.target.checked }))}
-                    />
-                    隐藏敌人精确血量
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(llmCfg.hideResourceRemaining)}
-                      onChange={(e) => setLlmCfg((p) => ({ ...p, hideResourceRemaining: e.target.checked }))}
-                    />
-                    隐藏资源精确余量
-                  </label>
-                </div>
-                <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
-                  自定义 System Prompt（留空使用默认）
-                  <textarea
-                    rows={3}
-                    value={llmCfg.systemPrompt}
-                    onChange={(e) => setLlmCfg((p) => ({ ...p, systemPrompt: e.target.value }))}
-                    placeholder="留空则使用默认生存 Agent 系统提示词..."
-                    style={{ ...inputStyle, marginTop: 3, resize: 'vertical', fontFamily: 'monospace', fontSize: 10.5 }}
-                  />
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
-                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
-                    Temperature
-                    <input type="number" min={0} max={2} step={0.1} value={llmCfg.temperature} onChange={(e) => setLlmCfg((p) => ({ ...p, temperature: Math.max(0, Math.min(2, Number(e.target.value) || 0)) }))} style={{ ...inputStyle, marginTop: 2 }} />
-                  </label>
-                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
-                    记忆窗口
-                    <input type="number" min={1} max={30} value={llmCfg.maxWindowTurns} onChange={(e) => setLlmCfg((p) => ({ ...p, maxWindowTurns: Math.max(1, Number(e.target.value) || 6) }))} style={{ ...inputStyle, marginTop: 2 }} />
-                  </label>
-                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
-                    步数上限(0不限)
-                    <input type="number" min={0} max={5000} value={llmCfg.maxSteps} onChange={(e) => setLlmCfg((p) => ({ ...p, maxSteps: Math.max(0, Number(e.target.value) || 0) }))} style={{ ...inputStyle, marginTop: 2 }} />
-                  </label>
-                </div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11, color: '#E7E0D4', paddingTop: 2 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: llmCfg.toolProfile === 'codeact' ? 'not-allowed' : 'pointer', opacity: llmCfg.toolProfile === 'codeact' ? 0.75 : 1 }}>
-                    <input
-                      type="checkbox"
-                      checked={llmCfg.toolProfile === 'codeact' ? true : llmCfg.enableScripts}
-                      disabled={llmCfg.toolProfile === 'codeact'}
-                      onChange={(e) => setLlmCfg((p) => ({ ...p, enableScripts: e.target.checked }))}
-                    />
-                    启用脚本编排 (run_script{llmCfg.toolProfile === 'codeact' ? ' · 自动' : ''})
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={llmCfg.enableSkills} onChange={(e) => setLlmCfg((p) => ({ ...p, enableSkills: e.target.checked }))} />
-                    启用 Voyager 技能库
-                  </label>
+                    导出轨迹 JSONL
+                  </button>
                 </div>
               </div>
-            </details>
 
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" onClick={toggleLlmAuto} style={{ flex: 1, padding: '6px 8px', background: llmRunning ? '#B45309' : '#15803D', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-                {llmRunning ? '暂停' : '启动自动'}
-              </button>
-              <button type="button" onClick={() => void runLlmStepOnce()} style={{ flex: 1, padding: '6px 8px', background: '#2A2520', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
-                单步执行
-              </button>
-            </div>
-
-            {/* Live Lab Metrics + Replay / Export JSONL */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px', fontSize: 10.5 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ color: '#A69C8E' }}>
-                  步数 <strong style={{ color: '#FDE68A' }}>{trajSummary?.totalSteps ?? 0}</strong> · Token{' '}
-                  <strong style={{ color: '#2DD4BF' }}>{trajSummary?.totalTokens ?? 0}</strong> · 推进分{' '}
-                  <strong style={{ color: '#C4B5FD' }}>{trajSummary?.progressionScore ?? 0}</strong>
-                </span>
+              {/* Model Self-Managed Scratchpad Notes */}
+              <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: '#C4B5FD' }}>📝 模型笔记（Scratchpad）</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      aria-label="放大模型笔记"
+                      onClick={() => setExpandedModal('notes')}
+                      style={expandBtnStyle}
+                    >
+                      ⛶ 放大
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        llmRunnerRef.current?.clearNotes();
+                        setAgentNotes('');
+                      }}
+                      style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
+                    >
+                      清空
+                    </button>
+                  </div>
+                </div>
+                <div style={{ maxHeight: inlineNotesMaxHeight, overflowY: 'auto', fontSize: 10.5, color: agentNotes ? '#E7E0D4' : '#6E665C', whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
+                  {agentNotes || '模型尚未写入笔记（可由模型自主调用 update_notes 维护长期计划与红线）'}
+                </div>
               </div>
-              {trajSummary && trajSummary.totalSteps > 0 && (
-                <div style={{ fontSize: 10, color: '#9CA3AF', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  <span>有效率 <strong style={{ color: '#4ADE80' }}>{Math.round(trajSummary.validActionRate * 100)}%</strong></span>
-                  <span>空转率 <strong style={{ color: trajSummary.loopRatio > 0.3 ? '#FCA5A5' : '#D6CEC2' }}>{Math.round(trajSummary.loopRatio * 100)}%</strong></span>
-                  {trajSummary.failureTags.length > 0 && (
-                    <span style={{ color: '#FCA5A5' }}>归因: {trajSummary.failureTags.join(', ')}</span>
+
+              {llmCfg.enableSkills && (
+                <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontSize: 11, fontWeight: 600, color: '#2DD4BF' }}>🧩 模型技能库（{agentSkills.length}）</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        aria-label="放大模型技能库"
+                        onClick={() => setExpandedModal('skills')}
+                        style={expandBtnStyle}
+                      >
+                        ⛶ 放大
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          llmRunnerRef.current?.clearSkills();
+                          setAgentSkills([]);
+                        }}
+                        style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
+                      >
+                        清空
+                      </button>
+                    </div>
+                  </div>
+                  {agentSkills.length === 0 ? (
+                    <div style={{ fontSize: 10.5, color: '#6E665C' }}>尚无已保存技能（模型可通过 save_skill 沉淀可复用脚本）</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 135, overflowY: 'auto' }}>
+                      {agentSkills.map((sk) => (
+                        <details key={sk.name} style={{ background: '#1B1815', border: '1px solid #2F2A24', borderRadius: 5, padding: '4px 6px' }}>
+                          <summary style={{ cursor: 'pointer', fontSize: 11, display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                            <span>
+                              <strong style={{ color: '#FDE68A' }}>{sk.name}</strong>{' '}
+                              <span style={{ color: '#2DD4BF' }}>v{sk.version}</span>
+                            </span>
+                            <span style={{ color: '#A69C8E', fontSize: 10 }}>
+                              ✓{sk.successCount} / ✗{sk.failCount}
+                            </span>
+                          </summary>
+                          <div style={{ fontSize: 10.5, color: '#C4BCB0', margin: '3px 0' }}>{sk.description}</div>
+                          <pre style={{ margin: 0, padding: 5, background: '#100E0C', borderRadius: 4, fontSize: 10, color: '#93C5FD', overflowX: 'auto', whiteSpace: 'pre-wrap' }}>
+                            {sk.code}
+                          </pre>
+                        </details>
+                      ))}
+                    </div>
                   )}
                 </div>
               )}
-              <div style={{ display: 'flex', gap: 5, marginTop: 2 }}>
+            </div>
+          )}
+
+          {mode === 'replay' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".jsonl,.ndjson,.txt,application/json"
+                onChange={handleImportJsonlFile}
+                style={{ display: 'none' }}
+              />
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  style={{ flex: 1, padding: '6px 8px', background: '#1E3A8A', color: '#DBEAFE', border: '1px solid #3B82F6', borderRadius: 6, fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  📂 导入 .jsonl 轨迹
+                </button>
                 <button
                   type="button"
                   onClick={handleLoadCurrentSessionReplay}
-                  style={{ flex: 1, padding: '3px 6px', background: '#1E293B', color: '#93C5FD', border: '1px solid #334155', borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
+                  style={{ flex: 1, padding: '6px 8px', background: '#2A2520', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 6, fontSize: 11.5, cursor: 'pointer' }}
                 >
-                  🎬 回放/分叉当前轨迹
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportTrajectory}
-                  style={{ flex: 1, padding: '3px 6px', background: '#26201B', color: '#FDE68A', border: '1px solid #574636', borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
-                >
-                  导出轨迹 JSONL
+                  载入当前会话
                 </button>
               </div>
-            </div>
 
-            {/* Model Self-Managed Scratchpad Notes */}
-            <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <span style={{ fontSize: 11, fontWeight: 600, color: '#C4B5FD' }}>📝 模型笔记（Scratchpad）</span>
+              {!replayBundle ? (
+                <div style={{ fontSize: 11, color: '#A69C8E', background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '10px 8px', lineHeight: 1.5 }}>
+                  导入任意 <code style={{ color: '#FDE68A' }}>agent-bench</code> 或网页导出的 <code style={{ color: '#2DD4BF' }}>.jsonl</code> 轨迹文件，无需调用 LLM 即可在 2D 画面上逐帧回放思考、动作与场景变化，并支持在任意历史步一键分叉接管。
+                </div>
+              ) : (
+                <>
+                  <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '7px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+                      <strong style={{ color: '#FDE68A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210 }}>
+                        🎞️ {replaySourceLabel}
+                      </strong>
+                      <span style={{ color: '#2DD4BF', fontWeight: 700 }}>
+                        帧 {replayStepIdx} / {maxReplayFrame}
+                      </span>
+                    </div>
+
+                    <input
+                      aria-label="回放进度条"
+                      type="range"
+                      min={0}
+                      max={maxReplayFrame}
+                      value={replayStepIdx}
+                      onChange={(e) => {
+                        setReplayPlaying(false);
+                        const next = Number(e.target.value);
+                        setReplayStepIdx(next);
+                        applyReplayFrame(replayBundle, next);
+                      }}
+                      style={{ width: '100%', cursor: 'pointer' }}
+                    />
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          disabled={replayStepIdx <= 0}
+                          onClick={() => {
+                            setReplayPlaying(false);
+                            const next = Math.max(0, replayStepIdx - 1);
+                            setReplayStepIdx(next);
+                            applyReplayFrame(replayBundle, next);
+                          }}
+                          style={{ padding: '4px 8px', background: '#26211C', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 5, fontSize: 11, cursor: replayStepIdx <= 0 ? 'not-allowed' : 'pointer' }}
+                        >
+                          ⏮ 上一步
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReplayPlaying((p) => !p)}
+                          style={{ padding: '4px 10px', background: replayPlaying ? '#B45309' : '#15803D', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          {replayPlaying ? '⏸ 暂停' : '▶ 播放'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={replayStepIdx >= maxReplayFrame}
+                          onClick={() => {
+                            setReplayPlaying(false);
+                            const next = Math.min(maxReplayFrame, replayStepIdx + 1);
+                            setReplayStepIdx(next);
+                            applyReplayFrame(replayBundle, next);
+                          }}
+                          style={{ padding: '4px 8px', background: '#26211C', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 5, fontSize: 11, cursor: replayStepIdx >= maxReplayFrame ? 'not-allowed' : 'pointer' }}
+                        >
+                          下一步 ⏭
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 3 }}>
+                        {([1, 2, 4] as const).map((spd) => (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => setReplaySpeed(spd)}
+                            style={{
+                              padding: '3px 6px',
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              borderRadius: 4,
+                              cursor: 'pointer',
+                              background: replaySpeed === spd ? '#D95D24' : '#1D1916',
+                              color: replaySpeed === spd ? '#fff' : '#A69C8E',
+                              border: '1px solid #36312B',
+                            }}
+                          >
+                            {spd}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 5, marginTop: 2 }}>
+                      <button
+                        type="button"
+                        onClick={handleForkFromCurrentReplayFrame}
+                        style={{ flex: 1, padding: '5px 8px', background: '#4C1D95', color: '#EDE9FE', border: '1px solid #7C3AED', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        🔀 从此步分叉接管
+                      </button>
+                      {preReplayBackupRef.current && (
+                        <button
+                          type="button"
+                          onClick={handleRestorePreReplayState}
+                          style={{ padding: '5px 8px', background: '#26211C', color: '#A69C8E', border: '1px solid #3E372F', borderRadius: 6, fontSize: 10.5, cursor: 'pointer' }}
+                        >
+                          还原原档
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Active Frame Inspector */}
+                  <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '7px 8px', fontSize: 10.5, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {!activeReplayEntry ? (
+                      <div style={{ color: '#93C5FD' }}>
+                        <strong>初始状态（Step 0）</strong> — 尚未执行动作，点击「下一步」或「播放」观察模型决策轨迹。
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#FDE68A', fontWeight: 600 }}>
+                          <span>
+                            Step {activeReplayEntry.step} · 第 {activeReplayEntry.gameDay} 日 {activeReplayEntry.hour}:00 ({activeReplayEntry.season})
+                          </span>
+                          <span style={{ color: activeReplayEntry.ok ? '#4ADE80' : '#F87171' }}>
+                            {activeReplayEntry.ok ? '✓ 成功' : `✗ ${activeReplayEntry.errorReason ?? '失败'}`}
+                          </span>
+                        </div>
+                        <div style={{ color: '#93C5FD', lineHeight: 1.4 }}>
+                          💭 思考：{activeReplayEntry.thought}
+                        </div>
+                        <div style={{ fontFamily: 'monospace', fontSize: 10, background: '#0E0C0A', padding: '4px 6px', borderRadius: 4, color: '#86EFAC', wordBreak: 'break-all' }}>
+                          {activeReplayEntry.toolCalls && activeReplayEntry.toolCalls.length > 1
+                            ? activeReplayEntry.toolCalls.map((tc) => `🔧 ${tc.name}(${JSON.stringify(tc.args)}) [${tc.ok ? '✓' : (tc.errorCode ?? '✗')}]`).join(' · ')
+                            : `🔧 ${activeReplayEntry.toolName ?? 'none'}(${JSON.stringify(activeReplayEntry.toolArgs)})`}
+                        </div>
+                        {activeReplayEntry.toolResultData !== undefined && (
+                          <div style={{ fontFamily: 'monospace', fontSize: 9.5, background: '#100E0C', padding: '4px 6px', borderRadius: 4, color: '#FDE68A', maxHeight: 72, overflowY: 'auto', wordBreak: 'break-all' }}>
+                            📦 返回数据：{JSON.stringify(activeReplayEntry.toolResultData)}
+                          </div>
+                        )}
+                        {activeReplayEntry.notes && (
+                          <div style={{ color: '#C4B5FD', fontSize: 10, whiteSpace: 'pre-wrap', maxHeight: 56, overflowY: 'auto' }}>
+                            📝 笔记：{activeReplayEntry.notes}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* Trajectory Multi-Dimensional Evaluation Summary */}
+                  {replaySummary && (
+                    <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px', fontSize: 10, color: '#C4BCB0', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      <div style={{ fontWeight: 700, color: '#D6CEC2' }}>📊 轨迹客观评测摘要</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        <span>推进分 <strong style={{ color: '#FDE68A' }}>{replaySummary.progressionScore}</strong></span>
+                        <span>有效率 <strong style={{ color: '#4ADE80' }}>{Math.round(replaySummary.validActionRate * 100)}%</strong></span>
+                        <span>空转率 <strong style={{ color: '#93C5FD' }}>{Math.round(replaySummary.loopRatio * 100)}%</strong></span>
+                        <span>日均Tok <strong style={{ color: '#2DD4BF' }}>{replaySummary.tokensPerSurvivedDay}</strong></span>
+                      </div>
+                      {replaySummary.scenarioProgress && (
+                        <div style={{ color: replaySummary.scenarioPassed ? '#4ADE80' : '#FBBF24' }}>
+                          考题：{replaySummary.scenarioProgress}
+                        </div>
+                      )}
+                      {replaySummary.failureTags.length > 0 && (
+                        <div style={{ color: '#FCA5A5' }}>
+                          失败归因：{replaySummary.failureTags.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {mode === 'mcp' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 11, color: '#A69C8E', background: '#141210', padding: '6px 8px', borderRadius: 6, border: '1px solid #2C2824' }}>
+                先在本地终端运行 <code style={{ color: '#FDE68A' }}>npm run agent-bridge</code>，即可供 Claude Code / Codex / Hibernaut 通过 MCP stdio 或 <code style={{ color: '#2DD4BF' }}>/mcp</code> 接管游戏。
+              </div>
+              <label style={{ fontSize: 11, color: '#A69C8E' }}>
+                本地桥接 WS 地址
+                <input value={mcpCfg.wsUrl} onChange={(e) => setMcpCfg((p) => ({ ...p, wsUrl: e.target.value }))} style={{ ...inputStyle, marginTop: 3 }} />
+              </label>
+              <label style={{ fontSize: 11, color: '#A69C8E' }}>
+                可选配对 Token
+                <input type="password" value={mcpCfg.token} onChange={(e) => setMcpCfg((p) => ({ ...p, token: e.target.value }))} placeholder="未设置可留空" style={{ ...inputStyle, marginTop: 3 }} />
+              </label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={handleToggleBridge}
+                  style={{
+                    flex: 1,
+                    padding: '6px 8px',
+                    background: mcpStatus === 'connected' ? '#B91C1C' : '#0F766E',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: 6,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {mcpStatus === 'connected' ? '断开连接' : mcpStatus === 'connecting' ? '连接中…' : '连接本地桥'}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
-                    llmRunnerRef.current?.clearNotes();
-                    setAgentNotes('');
+                    setHumanPaused((v) => {
+                      const next = !v;
+                      pushLog('guardrail', next ? '已开启人工暂停接管（拦截 MCP 写入）' : '已恢复允许 MCP 写入指令');
+                      return next;
+                    });
                   }}
-                  style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
+                  style={{
+                    flex: 1,
+                    padding: '6px 8px',
+                    background: humanPaused ? '#B45309' : '#2A2520',
+                    color: '#F2EDE4',
+                    border: '1px solid #443C33',
+                    borderRadius: 6,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
                 >
+                  {humanPaused ? '已暂停接管（点此恢复）' : '暂停接管'}
+                </button>
+              </div>
+              {mcpDetail && <div style={{ fontSize: 11, color: '#FCA5A5' }}>{mcpDetail}</div>}
+            </div>
+          )}
+
+          {/* Collapsible Safety Guardrails (Collapsed by default) */}
+          <div
+            data-section="safety-guardrails"
+            style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}
+          >
+            <button
+              type="button"
+              aria-expanded={!uiPrefs.guardrailsCollapsed}
+              aria-label="切换安全护栏折叠"
+              onClick={() => setUiPrefs((p) => ({ ...p, guardrailsCollapsed: !p.guardrailsCollapsed }))}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+                background: 'transparent',
+                border: 'none',
+                padding: 0,
+                color: '#D6CEC2',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {formatGuardrailsSummary(guardrails)}
+              </span>
+              <span style={{ color: '#A69C8E', fontSize: 10.5, flexShrink: 0 }}>
+                {uiPrefs.guardrailsCollapsed ? '展开 ▾' : '收起 ▴'}
+              </span>
+            </button>
+
+            {!uiPrefs.guardrailsCollapsed && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, fontSize: 11, marginTop: 7, paddingTop: 6, borderTop: '1px solid #26221E' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={guardrails.pauseOnCombat} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnCombat: e.target.checked }))} />
+                  进入战斗暂停
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={guardrails.pauseOnEvent} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnEvent: e.target.checked }))} />
+                  事件弹窗暂停
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={guardrails.pauseOnDeath} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnDeath: e.target.checked }))} />
+                  死亡暂停
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  低血&lt;
+                  <input
+                    type="number"
+                    min={5}
+                    max={95}
+                    value={guardrails.minHpPct}
+                    onChange={(e) => setGuardrails((g) => ({ ...g, minHpPct: Math.max(5, Math.min(95, Number(e.target.value) || 35)) }))}
+                    style={{ width: 42, background: '#100E0C', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 4, padding: '1px 4px', fontSize: 11 }}
+                  />
+                  %
+                </label>
+              </div>
+            )}
+          </div>
+
+          {/* Live Thought & Action Log Stream */}
+          <div style={{ borderTop: '1px solid #2E2924', paddingTop: 7 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+              <span style={{ fontSize: 11.5, color: '#D6CEC2', fontWeight: 600 }}>实时思考与指令日志</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  aria-label="放大实时思考与指令日志"
+                  onClick={() => setExpandedModal('logs')}
+                  style={expandBtnStyle}
+                >
+                  ⛶ 放大
+                </button>
+                <button type="button" onClick={() => setLogs([])} style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 11, cursor: 'pointer' }}>
                   清空
                 </button>
               </div>
-              <div style={{ maxHeight: 76, overflowY: 'auto', fontSize: 10.5, color: agentNotes ? '#E7E0D4' : '#6E665C', whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
-                {agentNotes || '模型尚未写入笔记（可由模型自主调用 update_notes 维护长期计划与红线）'}
-              </div>
             </div>
-
-            {llmCfg.enableSkills && (
-              <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: '#2DD4BF' }}>🧩 模型技能库（{agentSkills.length}）</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      llmRunnerRef.current?.clearSkills();
-                      setAgentSkills([]);
+            <div style={{ maxHeight: inlineLogsMaxHeight, overflowY: 'auto', background: '#12100E', border: '1px solid #2C2824', borderRadius: 6, padding: 6, fontSize: 11, fontFamily: 'monospace', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {logs.length === 0 ? (
+                <span style={{ color: '#6E665C' }}>暂无日志，点击启动或单步执行开始…</span>
+              ) : (
+                logs.map((entry, idx) => (
+                  <div
+                    key={`${entry.ts}-${idx}`}
+                    style={{
+                      color: logLevelColor(entry),
+                      wordBreak: 'break-word',
                     }}
-                    style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
                   >
-                    清空
-                  </button>
-                </div>
-                {agentSkills.length === 0 ? (
-                  <div style={{ fontSize: 10.5, color: '#6E665C' }}>尚无已保存技能（模型可通过 save_skill 沉淀可复用脚本）</div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 120, overflowY: 'auto' }}>
-                    {agentSkills.map((sk) => (
-                      <details key={sk.name} style={{ background: '#1B1815', border: '1px solid #2F2A24', borderRadius: 5, padding: '4px 6px' }}>
-                        <summary style={{ cursor: 'pointer', fontSize: 11, display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                          <span>
-                            <strong style={{ color: '#FDE68A' }}>{sk.name}</strong>{' '}
-                            <span style={{ color: '#2DD4BF' }}>v{sk.version}</span>
-                          </span>
-                          <span style={{ color: '#A69C8E', fontSize: 10 }}>
-                            ✓{sk.successCount} / ✗{sk.failCount}
-                          </span>
-                        </summary>
-                        <div style={{ fontSize: 10.5, color: '#C4BCB0', margin: '3px 0' }}>{sk.description}</div>
-                        <pre style={{ margin: 0, padding: 5, background: '#100E0C', borderRadius: 4, fontSize: 10, color: '#93C5FD', overflowX: 'auto', whiteSpace: 'pre-wrap' }}>
-                          {sk.code}
-                        </pre>
-                      </details>
-                    ))}
+                    [{entry.level}] {entry.message}
                   </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {mode === 'replay' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".jsonl,.ndjson,.txt,application/json"
-              onChange={handleImportJsonlFile}
-              style={{ display: 'none' }}
-            />
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                style={{ flex: 1, padding: '6px 8px', background: '#1E3A8A', color: '#DBEAFE', border: '1px solid #3B82F6', borderRadius: 6, fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
-              >
-                📂 导入 .jsonl 轨迹
-              </button>
-              <button
-                type="button"
-                onClick={handleLoadCurrentSessionReplay}
-                style={{ flex: 1, padding: '6px 8px', background: '#2A2520', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 6, fontSize: 11.5, cursor: 'pointer' }}
-              >
-                载入当前会话
-              </button>
+                ))
+              )}
             </div>
-
-            {!replayBundle ? (
-              <div style={{ fontSize: 11, color: '#A69C8E', background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '10px 8px', lineHeight: 1.5 }}>
-                导入任意 <code style={{ color: '#FDE68A' }}>agent-bench</code> 或网页导出的 <code style={{ color: '#2DD4BF' }}>.jsonl</code> 轨迹文件，无需调用 LLM 即可在 2D 画面上逐帧回放思考、动作与场景变化，并支持在任意历史步一键分叉接管。
-              </div>
-            ) : (
-              <>
-                <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '7px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
-                    <strong style={{ color: '#FDE68A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210 }}>
-                      🎞️ {replaySourceLabel}
-                    </strong>
-                    <span style={{ color: '#2DD4BF', fontWeight: 700 }}>
-                      帧 {replayStepIdx} / {maxReplayFrame}
-                    </span>
-                  </div>
-
-                  <input
-                    aria-label="回放进度条"
-                    type="range"
-                    min={0}
-                    max={maxReplayFrame}
-                    value={replayStepIdx}
-                    onChange={(e) => {
-                      setReplayPlaying(false);
-                      const next = Number(e.target.value);
-                      setReplayStepIdx(next);
-                      applyReplayFrame(replayBundle, next);
-                    }}
-                    style={{ width: '100%', cursor: 'pointer' }}
-                  />
-
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button
-                        type="button"
-                        disabled={replayStepIdx <= 0}
-                        onClick={() => {
-                          setReplayPlaying(false);
-                          const next = Math.max(0, replayStepIdx - 1);
-                          setReplayStepIdx(next);
-                          applyReplayFrame(replayBundle, next);
-                        }}
-                        style={{ padding: '4px 8px', background: '#26211C', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 5, fontSize: 11, cursor: replayStepIdx <= 0 ? 'not-allowed' : 'pointer' }}
-                      >
-                        ⏮ 上一步
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setReplayPlaying((p) => !p)}
-                        style={{ padding: '4px 10px', background: replayPlaying ? '#B45309' : '#15803D', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
-                      >
-                        {replayPlaying ? '⏸ 暂停' : '▶ 播放'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={replayStepIdx >= maxReplayFrame}
-                        onClick={() => {
-                          setReplayPlaying(false);
-                          const next = Math.min(maxReplayFrame, replayStepIdx + 1);
-                          setReplayStepIdx(next);
-                          applyReplayFrame(replayBundle, next);
-                        }}
-                        style={{ padding: '4px 8px', background: '#26211C', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 5, fontSize: 11, cursor: replayStepIdx >= maxReplayFrame ? 'not-allowed' : 'pointer' }}
-                      >
-                        下一步 ⏭
-                      </button>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 3 }}>
-                      {([1, 2, 4] as const).map((spd) => (
-                        <button
-                          key={spd}
-                          type="button"
-                          onClick={() => setReplaySpeed(spd)}
-                          style={{
-                            padding: '3px 6px',
-                            fontSize: 10.5,
-                            fontWeight: 700,
-                            borderRadius: 4,
-                            cursor: 'pointer',
-                            background: replaySpeed === spd ? '#D95D24' : '#1D1916',
-                            color: replaySpeed === spd ? '#fff' : '#A69C8E',
-                            border: '1px solid #36312B',
-                          }}
-                        >
-                          {spd}x
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 5, marginTop: 2 }}>
-                    <button
-                      type="button"
-                      onClick={handleForkFromCurrentReplayFrame}
-                      style={{ flex: 1, padding: '5px 8px', background: '#4C1D95', color: '#EDE9FE', border: '1px solid #7C3AED', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      🔀 从此步分叉接管
-                    </button>
-                    {preReplayBackupRef.current && (
-                      <button
-                        type="button"
-                        onClick={handleRestorePreReplayState}
-                        style={{ padding: '5px 8px', background: '#26211C', color: '#A69C8E', border: '1px solid #3E372F', borderRadius: 6, fontSize: 10.5, cursor: 'pointer' }}
-                      >
-                        还原原档
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Active Frame Inspector */}
-                <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '7px 8px', fontSize: 10.5, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  {!activeReplayEntry ? (
-                    <div style={{ color: '#93C5FD' }}>
-                      <strong>初始状态（Step 0）</strong> — 尚未执行动作，点击「下一步」或「播放」观察模型决策轨迹。
-                    </div>
-                  ) : (
-                    <>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', color: '#FDE68A', fontWeight: 600 }}>
-                        <span>
-                          Step {activeReplayEntry.step} · 第 {activeReplayEntry.gameDay} 日 {activeReplayEntry.hour}:00 ({activeReplayEntry.season})
-                        </span>
-                        <span style={{ color: activeReplayEntry.ok ? '#4ADE80' : '#F87171' }}>
-                          {activeReplayEntry.ok ? '✓ 成功' : `✗ ${activeReplayEntry.errorReason ?? '失败'}`}
-                        </span>
-                      </div>
-                      <div style={{ color: '#93C5FD', lineHeight: 1.4 }}>
-                        💭 思考：{activeReplayEntry.thought}
-                      </div>
-                      <div style={{ fontFamily: 'monospace', fontSize: 10, background: '#0E0C0A', padding: '4px 6px', borderRadius: 4, color: '#86EFAC', wordBreak: 'break-all' }}>
-                        {activeReplayEntry.toolCalls && activeReplayEntry.toolCalls.length > 1
-                          ? activeReplayEntry.toolCalls.map((tc) => `🔧 ${tc.name}(${JSON.stringify(tc.args)}) [${tc.ok ? '✓' : (tc.errorCode ?? '✗')}]`).join(' · ')
-                          : `🔧 ${activeReplayEntry.toolName ?? 'none'}(${JSON.stringify(activeReplayEntry.toolArgs)})`}
-                      </div>
-                      {activeReplayEntry.toolResultData !== undefined && (
-                        <div style={{ fontFamily: 'monospace', fontSize: 9.5, background: '#100E0C', padding: '4px 6px', borderRadius: 4, color: '#FDE68A', maxHeight: 72, overflowY: 'auto', wordBreak: 'break-all' }}>
-                          📦 返回数据：{JSON.stringify(activeReplayEntry.toolResultData)}
-                        </div>
-                      )}
-                      {activeReplayEntry.notes && (
-                        <div style={{ color: '#C4B5FD', fontSize: 10, whiteSpace: 'pre-wrap', maxHeight: 56, overflowY: 'auto' }}>
-                          📝 笔记：{activeReplayEntry.notes}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                {/* Trajectory Multi-Dimensional Evaluation Summary */}
-                {replaySummary && (
-                  <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px', fontSize: 10, color: '#C4BCB0', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                    <div style={{ fontWeight: 700, color: '#D6CEC2' }}>📊 轨迹客观评测摘要</div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      <span>推进分 <strong style={{ color: '#FDE68A' }}>{replaySummary.progressionScore}</strong></span>
-                      <span>有效率 <strong style={{ color: '#4ADE80' }}>{Math.round(replaySummary.validActionRate * 100)}%</strong></span>
-                      <span>空转率 <strong style={{ color: '#93C5FD' }}>{Math.round(replaySummary.loopRatio * 100)}%</strong></span>
-                      <span>日均Tok <strong style={{ color: '#2DD4BF' }}>{replaySummary.tokensPerSurvivedDay}</strong></span>
-                    </div>
-                    {replaySummary.scenarioProgress && (
-                      <div style={{ color: replaySummary.scenarioPassed ? '#4ADE80' : '#FBBF24' }}>
-                        考题：{replaySummary.scenarioProgress}
-                      </div>
-                    )}
-                    {replaySummary.failureTags.length > 0 && (
-                      <div style={{ color: '#FCA5A5' }}>
-                        失败归因：{replaySummary.failureTags.join(' · ')}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {mode === 'mcp' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 11, color: '#A69C8E', background: '#141210', padding: '6px 8px', borderRadius: 6, border: '1px solid #2C2824' }}>
-              先在本地终端运行 <code style={{ color: '#FDE68A' }}>npm run agent-bridge</code>，即可供 Claude Code / Codex / Hibernaut 通过 MCP stdio 或 <code style={{ color: '#2DD4BF' }}>/mcp</code> 接管游戏。
-            </div>
-            <label style={{ fontSize: 11, color: '#A69C8E' }}>
-              本地桥接 WS 地址
-              <input value={mcpCfg.wsUrl} onChange={(e) => setMcpCfg((p) => ({ ...p, wsUrl: e.target.value }))} style={{ ...inputStyle, marginTop: 3 }} />
-            </label>
-            <label style={{ fontSize: 11, color: '#A69C8E' }}>
-              可选配对 Token
-              <input type="password" value={mcpCfg.token} onChange={(e) => setMcpCfg((p) => ({ ...p, token: e.target.value }))} placeholder="未设置可留空" style={{ ...inputStyle, marginTop: 3 }} />
-            </label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                onClick={handleToggleBridge}
-                style={{
-                  flex: 1,
-                  padding: '6px 8px',
-                  background: mcpStatus === 'connected' ? '#B91C1C' : '#0F766E',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 6,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {mcpStatus === 'connected' ? '断开连接' : mcpStatus === 'connecting' ? '连接中…' : '连接本地桥'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setHumanPaused((v) => {
-                    const next = !v;
-                    pushLog('guardrail', next ? '已开启人工暂停接管（拦截 MCP 写入）' : '已恢复允许 MCP 写入指令');
-                    return next;
-                  });
-                }}
-                style={{
-                  flex: 1,
-                  padding: '6px 8px',
-                  background: humanPaused ? '#B45309' : '#2A2520',
-                  color: '#F2EDE4',
-                  border: '1px solid #443C33',
-                  borderRadius: 6,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {humanPaused ? '已暂停接管（点此恢复）' : '暂停接管'}
-              </button>
-            </div>
-            {mcpDetail && <div style={{ fontSize: 11, color: '#FCA5A5' }}>{mcpDetail}</div>}
-          </div>
-        )}
-
-        {/* Safety Guardrails */}
-        <div style={{ borderTop: '1px solid #2E2924', paddingTop: 8 }}>
-          <div style={{ fontSize: 11.5, color: '#D6CEC2', fontWeight: 600, marginBottom: 6 }}>安全护栏（自动暂停交还人工）</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, fontSize: 11 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={guardrails.pauseOnCombat} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnCombat: e.target.checked }))} />
-              进入战斗暂停
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={guardrails.pauseOnEvent} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnEvent: e.target.checked }))} />
-              事件弹窗暂停
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={guardrails.pauseOnDeath} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnDeath: e.target.checked }))} />
-              死亡暂停
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              低血&lt;
-              <input
-                type="number"
-                min={5}
-                max={95}
-                value={guardrails.minHpPct}
-                onChange={(e) => setGuardrails((g) => ({ ...g, minHpPct: Math.max(5, Math.min(95, Number(e.target.value) || 35)) }))}
-                style={{ width: 42, background: '#141210', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 4, padding: '1px 4px', fontSize: 11 }}
-              />
-              %
-            </label>
           </div>
         </div>
+      </aside>
 
-        {/* Live Thought & Action Log Stream */}
-        <div style={{ borderTop: '1px solid #2E2924', paddingTop: 8 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-            <span style={{ fontSize: 11.5, color: '#D6CEC2', fontWeight: 600 }}>实时思考与指令日志</span>
-            <button type="button" onClick={() => setLogs([])} style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 11, cursor: 'pointer' }}>
-              清空
-            </button>
-          </div>
-          <div style={{ maxHeight: 150, overflowY: 'auto', background: '#12100E', border: '1px solid #2C2824', borderRadius: 6, padding: 6, fontSize: 11, fontFamily: 'monospace', display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {logs.length === 0 ? (
-              <span style={{ color: '#6E665C' }}>暂无日志，点击启动或单步执行开始…</span>
-            ) : (
-              logs.map((entry, idx) => (
-                <div
-                  key={`${entry.ts}-${idx}`}
+      {/* Non-blocking Widescreen Live Inspector Modal */}
+      {expandedModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            expandedModal === 'notes'
+              ? '模型笔记宽屏检视'
+              : expandedModal === 'logs'
+                ? '实时思考与指令日志宽屏检视'
+                : '模型技能库宽屏检视'
+          }
+          onClick={() => setExpandedModal(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 92,
+            background: 'rgba(8, 7, 6, 0.76)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(960px, 92vw)',
+              height: 'min(82vh, 760px)',
+              background: '#191613',
+              color: '#F2EDE4',
+              border: '1px solid #574636',
+              borderRadius: 12,
+              boxShadow: '0 24px 64px rgba(0, 0, 0, 0.75)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            {/* Modal Header */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '12px 16px',
+                borderBottom: '1px solid #36312B',
+                background: '#141210',
+                flexShrink: 0,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 14.5, color: '#FDE68A' }}>
+                  {expandedModal === 'notes'
+                    ? '📝 模型笔记（Scratchpad 实时检视）'
+                    : expandedModal === 'logs'
+                      ? `📡 实时思考与指令日志（${filteredModalLogs.length} / ${logs.length} 条）`
+                      : `🧩 Voyager 模型技能库（${agentSkills.length} 项）`}
+                </strong>
+                {(ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') && (
+                  <span style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 999, background: '#14532D', color: '#86EFAC', fontWeight: 700 }}>
+                    ● 后台实时同步中
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={handleCopyExpandedText}
                   style={{
-                    color:
-                      entry.level === 'error'
-                        ? '#FCA5A5'
-                        : entry.level === 'guardrail'
-                          ? '#FDE68A'
-                          : entry.level === 'thought'
-                            ? '#93C5FD'
-                            : '#86EFAC',
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    background: '#26201B',
+                    color: '#FDE68A',
+                    border: '1px solid #574636',
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  📋 复制全文
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpandedModal(null)}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    background: '#272420',
+                    color: '#D6CEC2',
+                    border: '1px solid #3E372F',
+                    fontSize: 11.5,
+                    cursor: 'pointer',
+                  }}
+                >
+                  关闭 (Esc)
+                </button>
+              </div>
+            </div>
+
+            {/* Extra Filter & Auto-Scroll Toolbar for Logs Modal */}
+            {expandedModal === 'logs' && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '8px 16px',
+                  borderBottom: '1px solid #2C2722',
+                  background: '#161411',
+                  flexShrink: 0,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {([
+                    ['all', '全部'],
+                    ['thought', '思考'],
+                    ['action', '动作'],
+                    ['error_guardrail', '报错/护栏'],
+                  ] as const).map(([fk, flabel]) => {
+                    const active = expandedLogFilter === fk;
+                    const count = filterAgentConsoleLogs(logs, fk).length;
+                    return (
+                      <button
+                        key={fk}
+                        type="button"
+                        onClick={() => setExpandedLogFilter(fk)}
+                        style={{
+                          padding: '3px 10px',
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: active ? 700 : 500,
+                          cursor: 'pointer',
+                          border: active
+                            ? `1px solid ${fk === 'error_guardrail' ? '#F87171' : '#D97706'}`
+                            : '1px solid #3A332C',
+                          background: active
+                            ? fk === 'error_guardrail'
+                              ? 'rgba(239, 68, 68, 0.22)'
+                              : 'rgba(217, 119, 6, 0.22)'
+                            : '#1E1A17',
+                          color: active ? (fk === 'error_guardrail' ? '#FECACA' : '#FDE68A') : '#C4B9A8',
+                        }}
+                      >
+                        {flabel} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: '#D6CEC2', cursor: 'pointer', userSelect: 'none' }}>
+                  <input
+                    type="checkbox"
+                    checked={uiPrefs.logAutoScroll}
+                    onChange={(e) => setUiPrefs((p) => ({ ...p, logAutoScroll: e.target.checked }))}
+                  />
+                  自动滚底
+                </label>
+              </div>
+            )}
+
+            {/* Modal Body */}
+            <div
+              ref={expandedModal === 'logs' ? modalLogScrollRef : undefined}
+              style={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                padding: '14px 16px',
+                background: '#100E0C',
+              }}
+            >
+              {expandedModal === 'notes' && (
+                <pre
+                  style={{
+                    margin: 0,
+                    fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
+                    fontSize: 12.5,
+                    lineHeight: 1.65,
+                    color: agentNotes ? '#E7E0D4' : '#78716C',
+                    whiteSpace: 'pre-wrap',
                     wordBreak: 'break-word',
                   }}
                 >
-                  [{entry.level}] {entry.message}
+                  {agentNotes || '模型当前尚未写入笔记（运行中调用 update_notes 将在此实时刷新）。'}
+                </pre>
+              )}
+
+              {expandedModal === 'logs' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 12, lineHeight: 1.55 }}>
+                  {filteredModalLogs.length === 0 ? (
+                    <div style={{ color: '#78716C', fontSize: 12.5 }}>当前筛选条件下暂无日志记录。</div>
+                  ) : (
+                    filteredModalLogs.map((entry, idx) => (
+                      <div
+                        key={`modal-log-${entry.ts}-${idx}`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'baseline',
+                          gap: 8,
+                          padding: '4px 8px',
+                          borderRadius: 5,
+                          background:
+                            entry.level === 'error' || (entry.level === 'action' && entry.message.includes('-> 失败：'))
+                              ? 'rgba(239, 68, 68, 0.10)'
+                              : entry.level === 'guardrail'
+                                ? 'rgba(245, 158, 11, 0.08)'
+                                : 'rgba(255, 255, 255, 0.02)',
+                          color: logLevelColor(entry),
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        <span style={{ color: '#78716C', fontSize: 11, flexShrink: 0 }}>{formatLogClock(entry.ts)}</span>
+                        <span style={{ fontWeight: 700, flexShrink: 0 }}>[{entry.level}]</span>
+                        <span style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap' }}>{entry.message}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
-              ))
-            )}
+              )}
+
+              {expandedModal === 'skills' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {agentSkills.length === 0 ? (
+                    <div style={{ color: '#78716C', fontSize: 12.5 }}>尚无已保存的 Voyager 技能。</div>
+                  ) : (
+                    agentSkills.map((sk) => (
+                      <div
+                        key={`modal-skill-${sk.name}`}
+                        style={{
+                          background: '#171411',
+                          border: '1px solid #36312B',
+                          borderRadius: 8,
+                          padding: '10px 12px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                          <div>
+                            <strong style={{ color: '#FDE68A', fontSize: 13.5 }}>{sk.name}</strong>{' '}
+                            <span style={{ color: '#2DD4BF', fontSize: 12 }}>v{sk.version}</span>
+                          </div>
+                          <span style={{ color: '#A69C8E', fontSize: 11.5 }}>
+                            成功 ✓{sk.successCount} / 失败 ✗{sk.failCount}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12, color: '#C4BCB0', marginBottom: 8 }}>{sk.description}</div>
+                        <pre
+                          style={{
+                            margin: 0,
+                            padding: '8px 10px',
+                            background: '#0D0B09',
+                            border: '1px solid #26221E',
+                            borderRadius: 6,
+                            fontSize: 11.5,
+                            lineHeight: 1.5,
+                            color: '#93C5FD',
+                            overflowX: 'auto',
+                            whiteSpace: 'pre-wrap',
+                          }}
+                        >
+                          {sk.code}
+                        </pre>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
-    </aside>
+      )}
+    </>
   );
 }

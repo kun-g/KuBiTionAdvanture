@@ -183,9 +183,25 @@ export function buildHotObservation(
       .map((e) => ({ id: e.eventId, title: e.name }));
 
     if (vm.scene.current === 'home') {
+      const upgradeChainByBase = new Map(vm.upgrades.map((u) => [u.baseBuildingId, u]));
       const ownedBuildings = vm.camp
         .filter((b) => b.owned)
-        .map((b) => ({ id: b.buildingId, name: b.displayLabel, lv: b.upgradeLevel ?? b.level }));
+        .map((b) => {
+          const chain = upgradeChainByBase.get(b.buildingId);
+          if (chain) {
+            return {
+              id: b.buildingId,
+              name: b.name,
+              lv: chain.currentLevel,
+              maxLv: chain.maxLevel,
+            };
+          }
+          return {
+            id: b.buildingId,
+            name: b.name,
+            built: true as const,
+          };
+        });
       const buildable = vm.camp
         .filter((b) => !b.owned && b.unlocked && b.canBuild)
         .map((b) => ({ id: b.buildingId, name: b.displayLabel }));
@@ -354,19 +370,26 @@ export function queryColdRecipes(
 }
 
 export function queryColdTechAndSkills(vm: GameViewModel): Record<string, unknown> {
-  return {
-    science: vm.studio.science.map((s) => ({
+  const completedScienceIds = vm.studio.science
+    .filter((s) => Boolean(s.completed))
+    .map((s) => s.id);
+  const science = vm.studio.science
+    .filter((s) => !s.completed)
+    .map((s) => ({
       id: s.id,
       name: s.name,
-      researched: Boolean(s.completed),
+      unlocked: s.unlocked,
       canResearch: s.canExecute,
-      req: s.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
-    })),
+      require: s.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
+    }));
+  return {
+    completedScienceIds,
+    science,
     skills: vm.skills.map((sk) => ({
       id: sk.skillId,
       name: sk.name,
       level: sk.level,
-      isTalent: sk.isTalent,
+      ...(sk.isTalent ? { isTalent: true } : {}),
       costItem: sk.costItemName,
       costCount: sk.costCount,
       canLearn: sk.canLearn,
@@ -387,5 +410,50 @@ export function queryColdPlaces(vm: GameViewModel): Record<string, unknown> {
         travelHours: p.timeNeed,
         resourceSummary: p.resourceSummary,
       })),
+  };
+}
+
+export function queryColdFacilities(vm: GameViewModel): Record<string, unknown> {
+  return {
+    unbuiltBuildings: vm.camp
+      .filter((b) => !b.owned && b.unlocked)
+      .map((b) => ({
+        buildingId: b.buildingId,
+        name: b.name,
+        require: b.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
+        canBuild: b.canBuild,
+      })),
+    upgrades: vm.upgrades.map((u) => ({
+      chainId: u.chainId,
+      baseBuildingId: u.baseBuildingId,
+      baseOwned: u.baseOwned,
+      currentLevel: u.currentLevel,
+      maxLevel: u.maxLevel,
+      nextUpgradeId: u.nextUpgrade?.upgradeId ?? null,
+      name: u.nextUpgrade?.name ?? `${u.baseBuildingName}（已满级）`,
+      require: u.nextUpgrade ? u.nextUpgrade.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`) : [],
+      scienceReq: u.nextUpgrade?.scienceReq ?? null,
+      canUpgrade: Boolean(u.nextUpgrade?.canUpgrade),
+    })),
+    farmCrops: vm.facilities.farm.crops.map((c) => ({
+      cropId: c.cropId,
+      outputItemId: c.outputItemId,
+      name: c.name,
+      require: c.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
+      canPlant: c.canPlant,
+    })),
+    traps: vm.facilities.traps.recipes.map((tr) => ({
+      trapId: tr.trapId,
+      name: tr.name,
+      require: tr.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
+      canSet: tr.canSet,
+    })),
+    brewing: vm.facilities.alco.recipes.map((al) => ({
+      recipeId: al.recipeId,
+      outputItemId: al.outputItemId,
+      name: al.name,
+      require: al.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
+      canStart: al.canStart,
+    })),
   };
 }

@@ -124,6 +124,9 @@ export function buildOrUpgrade(
   if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const def = catalog.getBuilding(buildingId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_BUILDING', nextState: state, events: [] };
+  if (state.buildings[buildingId]?.owned) {
+    return { ok: false, errorCode: 'BUILDING_ALREADY_BUILT', nextState: state, events: [] };
+  }
   if (!isBuildingUnlocked(state, def)) {
     return { ok: false, errorCode: 'BUILDING_PREREQUISITE_LOCKED', nextState: state, events: [] };
   }
