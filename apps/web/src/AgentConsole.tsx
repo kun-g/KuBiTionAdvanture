@@ -3,6 +3,7 @@ import { formatEventsForAgentLogs, type GameEngine, type WorldState } from '@kub
 import {
   BENCHMARK_SCENARIOS,
   buildScenarioWorldState,
+  clearPersistedAgentMemory,
   cloneWorldState,
   createAgentAutopilotPlugin,
   createBrowserBridgeClient,
@@ -14,12 +15,15 @@ import {
   getBenchmarkScenario,
   isBenchmarkScenarioId,
   parseTrajectoryJsonl,
+  reconcileAgentMemoryWithWorld,
   summarizeTrajectory,
+  writePersistedAgentMemory,
   type AgentLogEntry,
   type AgentSkillRecord,
   type AutopilotGoal,
   type BridgeConnectionStatus,
   type BrowserBridgeClient,
+  type KeyValueStoragePort,
   type LlmAgentRunner,
   type ObservationMode,
   type ParsedTrajectoryBundle,
@@ -165,9 +169,13 @@ export interface AgentConsoleProps {
   readonly engine: GameEngine;
   readonly onToast: (msg: string) => void;
   readonly onActiveStateChange?: (active: boolean) => void;
+  readonly saveReady?: boolean;
+  readonly resetEpoch?: number;
+  readonly memoryStorage?: KeyValueStoragePort | null;
   readonly initialMode?: AgentMode;
   readonly initialExpandedModal?: AgentExpandedModalKind | null;
   readonly initialNotes?: string;
+  readonly initialSkills?: readonly AgentSkillRecord[];
   readonly initialLogs?: readonly AgentLogEntry[];
 }
 
@@ -177,9 +185,13 @@ export function AgentConsole({
   engine,
   onToast,
   onActiveStateChange,
+  saveReady = true,
+  resetEpoch = 0,
+  memoryStorage,
   initialMode = 'rule',
   initialExpandedModal = null,
   initialNotes = '',
+  initialSkills,
   initialLogs = [],
 }: AgentConsoleProps): React.ReactElement | null {
   const [mode, setMode] = useState<AgentMode>(initialMode);
@@ -213,10 +225,49 @@ export function AgentConsole({
   const [expandedModal, setExpandedModal] = useState<AgentExpandedModalKind | null>(initialExpandedModal);
   const [expandedLogFilter, setExpandedLogFilter] = useState<AgentLogFilterKind>('all');
 
+  const hasExplicitTestInit = Boolean(initialNotes || (initialSkills && initialSkills.length > 0));
+  const [initialBootMemory] = useState(() => {
+    if (hasExplicitTestInit) {
+      const st = engine.getState();
+      return {
+        notes: initialNotes,
+        skills: [...(initialSkills ?? [])] as readonly AgentSkillRecord[],
+        hydrated: saveReady,
+        saveKey: saveReady ? `${st.seed}:${st.generation}` : null,
+      };
+    }
+    if (saveReady) {
+      const st = engine.getState();
+      const rec = reconcileAgentMemoryWithWorld({ seed: st.seed, generation: st.generation }, memoryStorage);
+      return {
+        notes: rec.notes,
+        skills: rec.skills,
+        hydrated: true,
+        saveKey: `${st.seed}:${st.generation}`,
+      };
+    }
+    return {
+      notes: '',
+      skills: [] as readonly AgentSkillRecord[],
+      hydrated: false,
+      saveKey: null as string | null,
+    };
+  });
+
   const [llmRunning, setLlmRunning] = useState(false);
-  const [agentNotes, setAgentNotes] = useState(initialNotes);
-  const [agentSkills, setAgentSkills] = useState<readonly AgentSkillRecord[]>([]);
+  const [agentNotes, setAgentNotes] = useState<string>(initialBootMemory.notes);
+  const [agentSkills, setAgentSkills] = useState<readonly AgentSkillRecord[]>(initialBootMemory.skills);
   const [trajSummary, setTrajSummary] = useState<TrajectorySummary | null>(null);
+
+  const latestNotesRef = useRef<string>(initialBootMemory.notes);
+  const latestSkillsRef = useRef<readonly AgentSkillRecord[]>(initialBootMemory.skills);
+  const saveReadyRef = useRef<boolean>(saveReady);
+  saveReadyRef.current = saveReady;
+  const memoryStorageRef = useRef<KeyValueStoragePort | null | undefined>(memoryStorage);
+  memoryStorageRef.current = memoryStorage;
+  const hasHydratedMemoryRef = useRef<boolean>(initialBootMemory.hydrated);
+  const hydratedSaveKeyRef = useRef<string | null>(initialBootMemory.saveKey);
+  const prevResetEpochRef = useRef<number>(resetEpoch);
 
   // Trajectory Replay Player state
   const [replayBundle, setReplayBundle] = useState<ParsedTrajectoryBundle | null>(null);
@@ -252,6 +303,39 @@ export function AgentConsole({
     setLogs((prev) => [...prev.slice(-249), { ts: Date.now(), level, message }]);
   };
 
+  function persistBoundMemory(nextNotes: string, nextSkills: readonly AgentSkillRecord[]): void {
+    latestNotesRef.current = nextNotes;
+    latestSkillsRef.current = nextSkills;
+    setAgentNotes(nextNotes);
+    setAgentSkills(nextSkills);
+    if (!saveReadyRef.current || !hasHydratedMemoryRef.current || preReplayBackupRef.current !== null) {
+      return;
+    }
+    const st = engine.getState();
+    hydratedSaveKeyRef.current = `${st.seed}:${st.generation}`;
+    writePersistedAgentMemory(
+      {
+        seed: st.seed,
+        generation: st.generation,
+        notes: nextNotes,
+        skills: nextSkills,
+      },
+      memoryStorageRef.current
+    );
+  }
+
+  function wipeBoundMemoryForActiveSave(): void {
+    const st = engine.getState();
+    hydratedSaveKeyRef.current = `${st.seed}:${st.generation}`;
+    latestNotesRef.current = '';
+    latestSkillsRef.current = [];
+    setAgentNotes('');
+    setAgentSkills([]);
+    clearPersistedAgentMemory(memoryStorageRef.current);
+    llmRunnerRef.current?.clearNotes();
+    llmRunnerRef.current?.clearSkills();
+  }
+
   // Full PluginContext adapter bound directly to engine (including getState / loadState / getCatalog)
   const ctxRef = useRef({
     getViewModel: () => engine.getViewModel(),
@@ -282,6 +366,13 @@ export function AgentConsole({
           recentGameLogsRef.current.splice(0, recentGameLogsRef.current.length - 120);
         }
       }
+      if (saveReadyRef.current && hasHydratedMemoryRef.current && preReplayBackupRef.current === null) {
+        const st = engine.getState();
+        const nextKey = `${st.seed}:${vm.generation}`;
+        if (hydratedSaveKeyRef.current !== null && nextKey !== hydratedSaveKeyRef.current) {
+          wipeBoundMemoryForActiveSave();
+        }
+      }
     });
     return () => {
       unsub();
@@ -292,6 +383,34 @@ export function AgentConsole({
       ruleHandleRef.current.plugin.unmount();
     };
   }, [engine]);
+
+  // Deferred boot hydration: wait until IndexedDB autosave.restore() completes before reconciling or writing Agent memory
+  useEffect(() => {
+    if (!saveReady || hasHydratedMemoryRef.current) return;
+    const st = engine.getState();
+    const rec = reconcileAgentMemoryWithWorld({ seed: st.seed, generation: st.generation }, memoryStorageRef.current);
+    hydratedSaveKeyRef.current = `${st.seed}:${st.generation}`;
+    hasHydratedMemoryRef.current = true;
+    latestNotesRef.current = rec.notes;
+    latestSkillsRef.current = rec.skills;
+    setAgentNotes(rec.notes);
+    setAgentSkills(rec.skills);
+    if (llmRunnerRef.current) {
+      llmRunnerRef.current.setNotes(rec.notes);
+      llmRunnerRef.current.hydrateSkills(rec.skills);
+    }
+  }, [saveReady, engine]);
+
+  // Explicit New Game / Reset Progress epoch wipe (prevents cross-run leakage even when resetting with the exact same seed)
+  useEffect(() => {
+    if (resetEpoch === prevResetEpochRef.current) return;
+    prevResetEpochRef.current = resetEpoch;
+    stopRuleLoop();
+    setReplayPlaying(false);
+    llmRunnerRef.current?.pause();
+    llmRunnerRef.current?.clearTrajectory();
+    wipeBoundMemoryForActiveSave();
+  }, [resetEpoch, engine]);
 
   useEffect(() => {
     try {
@@ -425,12 +544,14 @@ export function AgentConsole({
         ctx: ctxRef.current,
         config: normalizedCfg,
         guardrails,
+        initialNotes: latestNotesRef.current,
+        initialSkills: latestSkillsRef.current,
         getRecentLogs: () => recentGameLogsRef.current,
         onLog: (entry) => setLogs((prev) => [...prev.slice(-249), entry]),
         onPause: (reason) => onToast(`LLM 托管已暂停：${reason}`),
         onStatusChange: (running) => setLlmRunning(running),
-        onNotesChange: (nextNotes) => setAgentNotes(nextNotes),
-        onSkillsChange: (nextSkills) => setAgentSkills(nextSkills),
+        onNotesChange: (nextNotes) => persistBoundMemory(nextNotes, latestSkillsRef.current),
+        onSkillsChange: (nextSkills) => persistBoundMemory(latestNotesRef.current, nextSkills),
         onTrajectoryUpdate: (sum) => setTrajSummary(sum),
       });
     } else {
@@ -451,6 +572,7 @@ export function AgentConsole({
 
     const spec = getBenchmarkScenario(llmCfg.scenarioId)!;
     const scenarioState = buildScenarioWorldState(spec.id, engine.getCatalog());
+    hydratedSaveKeyRef.current = `${scenarioState.seed}:${scenarioState.generation}`;
     engine.loadState(scenarioState);
     recentGameLogsRef.current = [];
 
@@ -460,16 +582,15 @@ export function AgentConsole({
       maxSteps: spec.defaultMaxSteps,
     }));
 
+    wipeBoundMemoryForActiveSave();
     const runner = ensureLlmRunner();
     runner.updateConfig({
       scenarioId: spec.id,
       goal: spec.goal,
       maxSteps: spec.defaultMaxSteps,
     });
-    runner.clearNotes();
     runner.clearTrajectory();
     runner.resetInitialSnapshot(scenarioState);
-    setAgentNotes('');
     setTrajSummary(runner.summarizeTrajectory());
     pushLog('info', `已加载基准考题 [${spec.name}]（Seed: ${spec.seed}，预算 ${spec.defaultMaxSteps} 步）`);
     onToast(`已加载考题：${spec.name}`);
@@ -628,18 +749,24 @@ export function AgentConsole({
 
     engine.loadState(cloneWorldState(targetSnap));
     preReplayBackupRef.current = null;
+    hydratedSaveKeyRef.current = `${targetSnap.seed}:${targetSnap.generation}`;
     const stepNum = currentEntry?.step ?? 0;
 
-    // Sync runner to forked state & notes so user can immediately continue with LLM or play manually
+    // Sync runner to forked state, notes & Voyager skills and persist as active save memory
     const runner = ensureLlmRunner();
     if (replaySourceLabel.startsWith('当前会话') && runner.forkFromStep(stepNum)) {
+      persistBoundMemory(runner.getNotes(), runner.getSkills());
       pushLog('info', `已从当前会话第 ${stepNum} 步回滚分叉，可人工接管或换参数继续跑`);
     } else {
       runner.clearTrajectory();
       runner.resetInitialSnapshot(targetSnap);
       const restoredNotes = currentEntry?.notes ?? '';
+      const restoredSkills = replayBundle.skills ?? [];
+      latestNotesRef.current = restoredNotes;
+      latestSkillsRef.current = restoredSkills;
       runner.setNotes(restoredNotes);
-      setAgentNotes(restoredNotes);
+      runner.hydrateSkills(restoredSkills);
+      persistBoundMemory(restoredNotes, restoredSkills);
       pushLog('info', `已从回放第 ${stepNum} 步分叉接管（Seed: ${targetSnap.seed}，第 ${targetSnap.time.day} 日）`);
     }
     setMode('llm');
@@ -1120,8 +1247,9 @@ export function AgentConsole({
                     <button
                       type="button"
                       onClick={() => {
+                        latestNotesRef.current = '';
                         llmRunnerRef.current?.clearNotes();
-                        setAgentNotes('');
+                        persistBoundMemory('', latestSkillsRef.current);
                       }}
                       style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
                     >
@@ -1150,8 +1278,9 @@ export function AgentConsole({
                       <button
                         type="button"
                         onClick={() => {
+                          latestSkillsRef.current = [];
                           llmRunnerRef.current?.clearSkills();
-                          setAgentSkills([]);
+                          persistBoundMemory(latestNotesRef.current, []);
                         }}
                         style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
                       >

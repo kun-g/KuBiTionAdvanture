@@ -7,6 +7,7 @@ import {
   createPluginHost,
 } from '@kubition/application';
 import { createClassicCatalog } from '@kubition/content-classic';
+import { clearPersistedAgentMemory } from '@kubition/plugin-agent-autopilot';
 import { AgentConsole } from './AgentConsole.js';
 import { createAiNarratorPlugin } from '@kubition/plugin-ai-narrator';
 import { createAudioPlugin } from '@kubition/plugin-audio';
@@ -41,6 +42,8 @@ function App(): React.ReactElement {
   const [saveCode, setSaveCode] = useState('');
   const [customSeedInput, setCustomSeedInput] = useState('');
   const [currentSeed, setCurrentSeed] = useState(() => engine.getState().seed);
+  const [saveReady, setSaveReady] = useState(false);
+  const [resetEpoch, setResetEpoch] = useState(0);
 
   const showToast = (msg: string): void => {
     setToast(msg);
@@ -64,14 +67,20 @@ function App(): React.ReactElement {
       onSaved: (ts) => setLastAutosavedAt(ts),
     });
 
-    void autosave.restore().then((res) => {
-      if (res.status === 'restored') {
-        setCurrentSeed(engine.getState().seed);
-        showToast('已自动恢复上次游戏进度');
-      } else if (res.status === 'corrupted') {
-        showToast('自动存档已损坏，已安全开启新档');
-      }
-    });
+    void autosave
+      .restore()
+      .then((res) => {
+        if (res.status === 'restored') {
+          setCurrentSeed(engine.getState().seed);
+          showToast('已自动恢复上次游戏进度');
+        } else if (res.status === 'corrupted') {
+          clearPersistedAgentMemory();
+          showToast('自动存档已损坏，已安全开启新档');
+        }
+      })
+      .finally(() => {
+        setSaveReady(true);
+      });
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') void autosave.flushNow();
@@ -132,6 +141,7 @@ function App(): React.ReactElement {
     if (saveCode.trim()) {
       try {
         engine.loadState(storage.importJson(saveCode));
+        setCurrentSeed(engine.getState().seed);
         await storage.save(AUTOSAVE_SLOT_ID, engine.getState());
         showToast('已从 JSON 存档码恢复进度');
         setMenuOpen(false);
@@ -143,6 +153,7 @@ function App(): React.ReactElement {
     const loaded = await storage.load(slot);
     if (loaded) {
       engine.loadState(loaded);
+      setCurrentSeed(loaded.seed);
       await storage.save(AUTOSAVE_SLOT_ID, loaded);
       showToast(`已从 ${slot} 恢复进度`);
       setMenuOpen(false);
@@ -167,8 +178,10 @@ function App(): React.ReactElement {
     const nextSeed = parseCustomSeed(customSeedInput);
     const freshEngine = createGameEngine({ catalog, seed: nextSeed });
     const freshState = freshEngine.getState();
+    clearPersistedAgentMemory();
     engine.loadState(freshState);
     setCurrentSeed(freshState.seed);
+    setResetEpoch((n) => n + 1);
     await storage.save(AUTOSAVE_SLOT_ID, freshState);
     setLastAutosavedAt(Date.now());
     setConfirmReset(false);
@@ -238,7 +251,7 @@ function App(): React.ReactElement {
       )}
 
       <div ref={mountRef} />
-      <AgentConsole open={agentConsoleOpen} onClose={() => setAgentConsoleOpen(false)} engine={engine} onToast={showToast} onActiveStateChange={setAgentActive} />
+      <AgentConsole open={agentConsoleOpen} onClose={() => setAgentConsoleOpen(false)} engine={engine} onToast={showToast} onActiveStateChange={setAgentActive} saveReady={saveReady} resetEpoch={resetEpoch} />
 
       {menuOpen && (
         <div

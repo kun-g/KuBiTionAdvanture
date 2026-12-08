@@ -464,3 +464,13 @@ export {
   type ScenarioCriterionResult,
   type ScenarioEvaluation,
 } from './scenarios.js';
+
+export {
+  STORAGE_KEY_AGENT_MEMORY,
+  clearPersistedAgentMemory,
+  readPersistedAgentMemory,
+  reconcileAgentMemoryWithWorld,
+  writePersistedAgentMemory,
+  type KeyValueStoragePort,
+  type PersistedAgentMemory,
+} from './memory-persistence.js';

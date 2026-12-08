@@ -524,6 +524,7 @@ export interface LlmAgentRunner {
   setNotes(next: string): void;
   clearNotes(): void;
   getSkills(): readonly AgentSkillRecord[];
+  hydrateSkills(records: readonly AgentSkillRecord[]): void;
   clearSkills(): void;
   getTrajectory(): readonly TrajectoryEntry[];
   getInitialSnapshot(): WorldState | undefined;
@@ -548,6 +549,7 @@ export function createLlmAgentRunner(options: {
   readonly sandbox?: ScriptSandboxPort;
   readonly skillLibrary?: SkillLibrary;
   readonly initialNotes?: string;
+  readonly initialSkills?: readonly AgentSkillRecord[];
   readonly getRecentLogs?: () => readonly string[];
   readonly fetchFn?: FetchLike;
   readonly onLog?: (entry: AgentLogEntry) => void;
@@ -560,7 +562,7 @@ export function createLlmAgentRunner(options: {
   let config: LlmClientConfig = { ...options.config };
   let guardrails: SafetyGuardrails = { ...DEFAULT_SAFETY_GUARDRAILS, ...(options.guardrails ?? {}) };
   const sandbox: ScriptSandboxPort = options.sandbox ?? createBrowserWorkerSandbox();
-  const skills: SkillLibrary = options.skillLibrary ?? createSkillLibrary();
+  const skills: SkillLibrary = options.skillLibrary ?? createSkillLibrary(options.initialSkills);
   let running = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stepping = false;
@@ -1329,6 +1331,10 @@ export function createLlmAgentRunner(options: {
       options.onNotesChange?.('');
     },
     getSkills: () => skills.snapshot(),
+    hydrateSkills(records: readonly AgentSkillRecord[]) {
+      const snap = skills.hydrateSkills(records);
+      options.onSkillsChange?.(snap);
+    },
     clearSkills() {
       skills.clear();
       options.onSkillsChange?.([]);

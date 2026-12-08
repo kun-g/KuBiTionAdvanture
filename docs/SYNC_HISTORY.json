@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.46",
+      "release": "kubition-m62-agent-memory-save-persistence-and-fork.zip",
+      "syncedAt": "2026-12-08T11:21:58.775Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/51",
+      "notes": "M62: Save-Bound Agent Scratchpad & Voyager Skill Library Persistence, Boot Gate & Fork Inheritance"
+    },
+    {
       "version": "v0.1.45",
       "release": "kubition-m61-console-inspector-and-trajectory-tool-fixes.zip",
       "syncedAt": "2026-12-08T11:10:46.700Z",
