@@ -391,6 +391,7 @@ export function aggregateCommandLogs(
   let rejectedEv: Extract<DomainEvent, { type: 'ACTION_REJECTED' }> | undefined;
   let eventBlockedEv: Extract<DomainEvent, { type: 'EVENT_BLOCKED_DIALOG' }> | undefined;
   let eventResolvedEv: Extract<DomainEvent, { type: 'EVENT_RESOLVED' }> | undefined;
+  let improvisedResolvedEv: Extract<DomainEvent, { type: 'IMPROVISED_TACTIC_RESOLVED' }> | undefined;
   let combatStartedEv: Extract<DomainEvent, { type: 'COMBAT_STARTED' }> | undefined;
   let combatEndedEv: Extract<DomainEvent, { type: 'COMBAT_ENDED' }> | undefined;
   let skillLearnedEv: Extract<DomainEvent, { type: 'SKILL_LEARNED' }> | undefined;
@@ -461,6 +462,9 @@ export function aggregateCommandLogs(
         break;
       case 'EVENT_RESOLVED':
         eventResolvedEv = ev;
+        break;
+      case 'IMPROVISED_TACTIC_RESOLVED':
+        improvisedResolvedEv = ev;
         break;
       case 'COMBAT_STARTED':
         combatStartedEv = ev;
@@ -1455,6 +1459,49 @@ export function aggregateCommandLogs(
         }
         break;
       }
+      case 'APPLY_IMPROVISED_OUTCOME': {
+        if (improvisedResolvedEv) {
+          const ev = improvisedResolvedEv;
+          const outcomeWord = ev.succeeded ? '成功' : '失败';
+          const wagerText = formatItemMap(ev.wageredItems, lookup);
+          const details: string[] = [];
+          if (ev.succeeded) {
+            if (ev.escaped) {
+              details.push('免伤脱身');
+            } else if (ev.damageDealt && ev.damageDealt > 0) {
+              details.push(`重创 ${ev.targetName} ${ev.damageDealt} 伤害${ev.bossDamageCapped ? '（Boss上限35%）' : ''}`);
+            }
+            if (ev.poisonTurnsApplied && ev.poisonTurnsApplied > 0) {
+              details.push(`附加中毒 ${ev.poisonTurnsApplied} 回合`);
+            }
+            if (ev.enemyDefeated) {
+              details.push(gainAndOverflow ? `击败获 ${formatItemMap(gained, lookup) || formatItemMap(overflow, lookup)}` : '直接瓦解强敌');
+            }
+            if (ev.unlockedPlaces?.length) {
+              details.push(`解锁地点：${ev.unlockedPlaces.map((p) => resolveName(p, lookup)).join('、')}`);
+            } else if (ev.targetKind === 'event' && gainAndOverflow) {
+              details.push(`获 ${formatItemMap(gained, lookup) || formatItemMap(overflow, lookup)}`);
+            }
+            const posVitals = formatVitalDelta(vitalsDelta);
+            if (posVitals) details.push(posVitals);
+          } else {
+            if (ev.counterDamageTaken && ev.counterDamageTaken > 0) {
+              details.push(`遭反击受 ${ev.counterDamageTaken} 伤害`);
+            }
+            const negVitals = formatVitalDelta(vitalsDelta);
+            if (negVitals) details.push(negVitals);
+          }
+          const detailSuffix = details.length > 0 ? `，${details.join('，')}` : '';
+          const costSuffix = wagerText ? `（耗：${wagerText}）` : '';
+          mainEntry = makePlainEntry({
+            text: `🎲 临机破局 [胜率 ${ev.successChancePct}% · 掷骰 ${ev.roll} → ${outcomeWord}]：${ev.narrative}${detailSuffix}${costSuffix}`,
+            category: ev.targetKind === 'combat' ? 'combat' : 'alert',
+            tone: ev.succeeded ? 'gain' : 'danger',
+            time,
+          });
+        }
+        break;
+      }
       case 'REINCARNATE': {
         const gen = reincarnatedEv?.generation ?? vm.generation;
         mainEntry = makePlainEntry({
@@ -1760,6 +1807,14 @@ export function formatEventLog(
         };
       }
       return null;
+    }
+    case 'IMPROVISED_TACTIC_RESOLVED': {
+      const outcomeWord = ev.succeeded ? '成功' : '失败';
+      const wagerText = formatItemMap(ev.wageredItems, nameLookup);
+      return {
+        text: `🎲 临机破局 [胜率 ${ev.successChancePct}% · 掷骰 ${ev.roll} → ${outcomeWord}]：${ev.narrative}${wagerText ? `（耗：${wagerText}）` : ''}`,
+        tone: ev.succeeded ? 'gain' : 'danger',
+      };
     }
     case 'DUNGEON_STEPPED':
       return {

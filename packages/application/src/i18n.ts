@@ -72,6 +72,8 @@ const ZH_CN = {
   'error.INVALID_WEAPON': '无效的武器',
   'error.ITEM_NOT_IN_BAG': '背包中无此物品',
   'error.MISSING_ITEM_ID': '未指定物品',
+  'error.EMPTY_TACTIC': '请填写一句话战术方案',
+  'error.INVALID_WAGER_COUNT': '需从背包选择 1–3 种真实道具作为筹码',
   'error.MISSING_TOOL': '背包缺少所需采集工具',
   'error.MUST_BE_AT_HOME': '需返回营地才可执行',
   'error.NOTHING_TO_SCAVENGE': '此处无可拾荒物资',
@@ -182,6 +184,8 @@ const EN_US: Partial<Record<I18nKey, string>> = {
   'error.BAG_FULL': 'Bag is full',
   'error.MUST_BE_AT_HOME': 'Must return to camp first',
   'error.BUILDING_ALREADY_BUILT': 'Building is already built; use upgrade or query facilities',
+  'error.EMPTY_TACTIC': 'Please enter a short tactic',
+  'error.INVALID_WAGER_COUNT': 'Select 1 to 3 valid bag items to wager',
 };
 
 const DICTIONARIES: Record<Locale, Partial<Record<I18nKey, string>>> = {

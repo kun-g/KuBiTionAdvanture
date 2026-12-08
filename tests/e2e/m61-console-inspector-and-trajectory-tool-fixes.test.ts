@@ -335,7 +335,7 @@ describe('M61: AgentConsole Collapse/Modal Inspector + 170-Step Trajectory Tool 
     );
 
     expect(htmlLogsModal).toContain('🔌 连接与考题配置');
-    expect(htmlLogsModal).toContain('🛡️ 安全护栏：战斗 / 事件 / 死亡 / 低血&lt;35%');
+    expect(htmlLogsModal).toContain('🛡️ 安全护栏：死亡 / 低血&lt;35%');
     // Guardrail checkboxes are hidden when collapsed by default
     expect(htmlLogsModal).not.toContain('进入战斗暂停');
     expect(htmlLogsModal).toContain('⛶ 放大');

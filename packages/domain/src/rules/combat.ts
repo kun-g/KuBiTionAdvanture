@@ -160,6 +160,8 @@ function finalizeVictory(
   };
 }
 
+export const settleCombatVictory = finalizeVictory;
+
 export function setQuickWeapons(
   state: WorldState,
   weaponIds: readonly string[],

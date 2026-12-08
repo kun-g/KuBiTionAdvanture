@@ -3,23 +3,32 @@ import { formatEventsForAgentLogs, type GameEngine, type WorldState } from '@kub
 import {
   BENCHMARK_SCENARIOS,
   buildScenarioWorldState,
+  clearPersistedAgentMemory,
   cloneWorldState,
   createAgentAutopilotPlugin,
   createBrowserBridgeClient,
   createLlmAgentRunner,
+  DEFAULT_LLM_SAFETY_GUARDRAILS,
   DEFAULT_SAFETY_GUARDRAILS,
+  describeAgentRunPhase,
   estimateToolProfileStats,
   evaluateScenario,
   formatAutopilotOutcome,
   getBenchmarkScenario,
   isBenchmarkScenarioId,
   parseTrajectoryJsonl,
+  reconcileAgentMemoryWithWorld,
   summarizeTrajectory,
+  writePersistedAgentMemory,
+  type AgentActionCardMeta,
   type AgentLogEntry,
+  type AgentPhaseBanner,
+  type AgentRunPhase,
   type AgentSkillRecord,
   type AutopilotGoal,
   type BridgeConnectionStatus,
   type BrowserBridgeClient,
+  type KeyValueStoragePort,
   type LlmAgentRunner,
   type ObservationMode,
   type ParsedTrajectoryBundle,
@@ -118,7 +127,7 @@ export function filterAgentConsoleLogs(
     (e) =>
       e.level === 'error' ||
       e.level === 'guardrail' ||
-      (e.level === 'action' && e.message.includes('-> 失败：'))
+      (e.level === 'action' && (e.card?.ok === false || e.message.includes('-> 失败：')))
   );
 }
 
@@ -159,16 +168,342 @@ export function buildExpandedModalCopyText(
     .join('\n\n');
 }
 
+function AgentHeartbeatBanner({
+  banner,
+  onCancelStep,
+  compact = false,
+}: {
+  readonly banner: AgentPhaseBanner;
+  readonly onCancelStep?: () => void;
+  readonly compact?: boolean;
+}): React.ReactElement | null {
+  if (!banner.active) return null;
+  const isWarn = banner.tone === 'warn';
+  const isCooldown = banner.tone === 'cooldown';
+  return (
+    <div
+      data-agent-heartbeat={banner.kind}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        padding: compact ? '4px 8px' : '6px 10px',
+        borderRadius: 6,
+        fontSize: compact ? 10.5 : 11.5,
+        fontWeight: 600,
+        background: isWarn
+          ? 'rgba(217, 119, 6, 0.22)'
+          : isCooldown
+            ? 'rgba(30, 58, 138, 0.22)'
+            : 'rgba(13, 148, 136, 0.20)',
+        border: `1px solid ${
+          isWarn ? '#F59E0B' : isCooldown ? '#3B82F6' : '#14B8A6'
+        }`,
+        color: isWarn ? '#FDE68A' : isCooldown ? '#BFDBFE' : '#99F6E4',
+      }}
+    >
+      <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{banner.label}</span>
+      {banner.canCancelStep && onCancelStep && (
+        <button
+          type="button"
+          onClick={onCancelStep}
+          style={{
+            padding: '2px 8px',
+            borderRadius: 5,
+            border: '1px solid #EF4444',
+            background: '#7F1D1D',
+            color: '#FECACA',
+            fontSize: 10.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+            flexShrink: 0,
+          }}
+        >
+          取消本步
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AgentGamifiedLogCard({
+  entry,
+  rawExpanded,
+  onToggleRaw,
+  showClock = false,
+}: {
+  readonly entry: AgentLogEntry;
+  readonly rawExpanded: boolean;
+  readonly onToggleRaw: () => void;
+  readonly showClock?: boolean;
+}): React.ReactElement {
+  const clockEl = showClock ? (
+    <span style={{ color: '#78716C', fontSize: 10.5, fontFamily: 'monospace', flexShrink: 0 }}>
+      {formatLogClock(entry.ts)}
+    </span>
+  ) : null;
+
+  if (entry.level === 'thought') {
+    return (
+      <div
+        data-log-card="thought"
+        style={{
+          padding: '6px 8px',
+          borderRadius: 6,
+          borderLeft: '3px solid #3B82F6',
+          background: 'rgba(30, 58, 138, 0.14)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 3,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <span style={{ fontSize: 10.5, fontWeight: 700, color: '#93C5FD' }}>💭 思考</span>
+          {clockEl}
+        </div>
+        <div style={{ fontSize: 11.5, lineHeight: 1.5, color: '#DBEAFE', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+          {entry.message}
+        </div>
+      </div>
+    );
+  }
+
+  if (entry.level === 'action' && entry.card) {
+    const card: AgentActionCardMeta = entry.card;
+    const qp = card.queryPreview;
+    return (
+      <div
+        data-log-card="action"
+        style={{
+          padding: '6px 8px',
+          borderRadius: 7,
+          background: card.ok ? '#181512' : 'rgba(127, 29, 29, 0.18)',
+          border: `1px solid ${card.ok ? '#332D26' : 'rgba(239, 68, 68, 0.45)'}`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 5,
+        }}
+      >
+        {/* Header Row: Icon + Game Action Title + Target + Status Pill + { } Raw JSON Toggle */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' }}>
+            {clockEl}
+            <span style={{ fontSize: 12.5 }}>{card.icon}</span>
+            <strong style={{ fontSize: 11.5, color: '#F2EDE4' }}>{card.title}</strong>
+            {card.targetSummary && (
+              <span
+                style={{
+                  fontSize: 10.5,
+                  padding: '0.5px 6px',
+                  borderRadius: 999,
+                  background: '#25201B',
+                  border: '1px solid #443B32',
+                  color: '#FDE68A',
+                  fontWeight: 600,
+                }}
+              >
+                {card.targetSummary}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                padding: '1px 6px',
+                borderRadius: 999,
+                background: card.ok ? 'rgba(20, 83, 45, 0.42)' : 'rgba(127, 29, 29, 0.45)',
+                border: `1px solid ${card.ok ? 'rgba(74, 222, 128, 0.4)' : 'rgba(248, 113, 113, 0.45)'}`,
+                color: card.ok ? '#86EFAC' : '#FECACA',
+                maxWidth: 220,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={card.statusLabel}
+            >
+              {card.statusLabel}
+            </span>
+            <button
+              type="button"
+              aria-label="切换原始 JSON"
+              aria-expanded={rawExpanded}
+              onClick={onToggleRaw}
+              title="查看底层协议原始参数与返回 JSON"
+              style={{
+                padding: '1px 5px',
+                borderRadius: 4,
+                fontFamily: 'ui-monospace, Menlo, monospace',
+                fontSize: 10,
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: rawExpanded ? '#3B2F23' : '#1E1A16',
+                color: rawExpanded ? '#FDE68A' : '#A69C8E',
+                border: `1px solid ${rawExpanded ? '#D97706' : '#3A332C'}`,
+              }}
+            >
+              {'{ }'}
+            </button>
+          </div>
+        </div>
+
+        {/* Deduplicated Scratchpad Note Summary */}
+        {card.notePreview && (
+          <div
+            style={{
+              fontSize: 11,
+              color: '#DDD6FE',
+              background: 'rgba(76, 29, 149, 0.18)',
+              border: '1px solid rgba(139, 92, 246, 0.30)',
+              borderRadius: 5,
+              padding: '4px 7px',
+              lineHeight: 1.45,
+            }}
+          >
+            {card.notePreview}
+          </div>
+        )}
+
+        {/* Cold Query & Script Structured Game Badges */}
+        {qp && (
+          <div
+            style={{
+              background: '#12100E',
+              border: '1px solid #2A2520',
+              borderRadius: 5,
+              padding: '5px 7px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+            }}
+          >
+            <div style={{ fontSize: 10.5, fontWeight: 700, color: '#D6CEC2' }}>{qp.summaryLabel}</div>
+            {qp.badges.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {qp.badges.map((b, bIdx) => (
+                  <span
+                    key={`${b.label}-${bIdx}`}
+                    style={{
+                      fontSize: 10,
+                      padding: '1px 6px',
+                      borderRadius: 4,
+                      background: b.highlight ? 'rgba(20, 83, 45, 0.35)' : '#1C1915',
+                      border: `1px solid ${b.highlight ? 'rgba(74, 222, 128, 0.38)' : '#352E27'}`,
+                      color: b.highlight ? '#86EFAC' : b.muted ? '#8A8073' : '#E7E0D4',
+                      fontWeight: b.highlight ? 700 : 500,
+                    }}
+                  >
+                    {b.label}
+                  </span>
+                ))}
+                {qp.overflowCount > 0 && (
+                  <span style={{ fontSize: 10, padding: '1px 5px', color: '#A69C8E' }}>
+                    +{qp.overflowCount} 项
+                  </span>
+                )}
+              </div>
+            )}
+            {qp.logLines && qp.logLines.length > 0 && (
+              <div style={{ fontSize: 10, color: '#93C5FD', fontFamily: 'monospace' }}>
+                {qp.logLines.join(' · ')}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible Raw JSON Debug Payload */}
+        {rawExpanded && (
+          <pre
+            data-raw-json="true"
+            style={{
+              margin: 0,
+              padding: '6px 8px',
+              borderRadius: 5,
+              background: '#0C0A09',
+              border: '1px solid #2C2722',
+              color: '#A7F3D0',
+              fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
+              fontSize: 10,
+              lineHeight: 1.45,
+              maxHeight: 180,
+              overflow: 'auto',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-all',
+            }}
+          >
+            {JSON.stringify(
+              {
+                tool: card.rawDebug.toolName,
+                args: card.rawDebug.args,
+                ok: card.rawDebug.ok,
+                ...(card.rawDebug.errorCode ? { errorCode: card.rawDebug.errorCode } : {}),
+                ...(card.rawDebug.errorReason ? { errorReason: card.rawDebug.errorReason } : {}),
+                ...(card.rawDebug.data !== undefined ? { data: card.rawDebug.data } : {}),
+              },
+              null,
+              2
+            )}
+          </pre>
+        )}
+      </div>
+    );
+  }
+
+  // Guardrail / Error / Info / Plain fallback
+  const isErr = entry.level === 'error' || (entry.level === 'action' && entry.message.includes('-> 失败：'));
+  const isGuard = entry.level === 'guardrail';
+  const prefixIcon = isErr ? '❌' : isGuard ? '🛡️' : entry.level === 'action' ? '🤖' : 'ℹ️';
+  return (
+    <div
+      data-log-card={entry.level}
+      style={{
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 6,
+        padding: '4px 7px',
+        borderRadius: 6,
+        background: isErr
+          ? 'rgba(239, 68, 68, 0.12)'
+          : isGuard
+            ? 'rgba(245, 158, 11, 0.10)'
+            : 'rgba(255, 255, 255, 0.025)',
+        border: `1px solid ${
+          isErr ? 'rgba(239, 68, 68, 0.35)' : isGuard ? 'rgba(245, 158, 11, 0.30)' : '#26221E'
+        }`,
+        color: isErr ? '#FCA5A5' : isGuard ? '#FDE68A' : '#D6CEC2',
+        fontSize: 11.5,
+        wordBreak: 'break-word',
+      }}
+    >
+      {clockEl}
+      <span style={{ flexShrink: 0 }}>{prefixIcon}</span>
+      <span style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap' }}>{entry.message}</span>
+    </div>
+  );
+}
+
 export interface AgentConsoleProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly engine: GameEngine;
   readonly onToast: (msg: string) => void;
   readonly onActiveStateChange?: (active: boolean) => void;
+  readonly onBenchmarkScenarioChange?: (benchmarkActive: boolean) => void;
+  readonly saveReady?: boolean;
+  readonly resetEpoch?: number;
+  readonly memoryStorage?: KeyValueStoragePort | null;
   readonly initialMode?: AgentMode;
   readonly initialExpandedModal?: AgentExpandedModalKind | null;
   readonly initialNotes?: string;
+  readonly initialSkills?: readonly AgentSkillRecord[];
   readonly initialLogs?: readonly AgentLogEntry[];
+  readonly initialPhase?: AgentRunPhase;
+  readonly initialExpandAllRawJson?: boolean;
+  readonly nowMsOverride?: number;
+  readonly onCancelCurrentStep?: () => void;
 }
 
 export function AgentConsole({
@@ -177,10 +512,19 @@ export function AgentConsole({
   engine,
   onToast,
   onActiveStateChange,
+  onBenchmarkScenarioChange,
+  saveReady = true,
+  resetEpoch = 0,
+  memoryStorage,
   initialMode = 'rule',
   initialExpandedModal = null,
   initialNotes = '',
+  initialSkills,
   initialLogs = [],
+  initialPhase = { kind: 'idle' },
+  initialExpandAllRawJson = false,
+  nowMsOverride,
+  onCancelCurrentStep,
 }: AgentConsoleProps): React.ReactElement | null {
   const [mode, setMode] = useState<AgentMode>(initialMode);
   const [ruleGoal, setRuleGoal] = useState<AutopilotGoal>('survive');
@@ -213,10 +557,49 @@ export function AgentConsole({
   const [expandedModal, setExpandedModal] = useState<AgentExpandedModalKind | null>(initialExpandedModal);
   const [expandedLogFilter, setExpandedLogFilter] = useState<AgentLogFilterKind>('all');
 
+  const hasExplicitTestInit = Boolean(initialNotes || (initialSkills && initialSkills.length > 0));
+  const [initialBootMemory] = useState(() => {
+    if (hasExplicitTestInit) {
+      const st = engine.getState();
+      return {
+        notes: initialNotes,
+        skills: [...(initialSkills ?? [])] as readonly AgentSkillRecord[],
+        hydrated: saveReady,
+        saveKey: saveReady ? `${st.seed}:${st.generation}` : null,
+      };
+    }
+    if (saveReady) {
+      const st = engine.getState();
+      const rec = reconcileAgentMemoryWithWorld({ seed: st.seed, generation: st.generation }, memoryStorage);
+      return {
+        notes: rec.notes,
+        skills: rec.skills,
+        hydrated: true,
+        saveKey: `${st.seed}:${st.generation}`,
+      };
+    }
+    return {
+      notes: '',
+      skills: [] as readonly AgentSkillRecord[],
+      hydrated: false,
+      saveKey: null as string | null,
+    };
+  });
+
   const [llmRunning, setLlmRunning] = useState(false);
-  const [agentNotes, setAgentNotes] = useState(initialNotes);
-  const [agentSkills, setAgentSkills] = useState<readonly AgentSkillRecord[]>([]);
+  const [agentNotes, setAgentNotes] = useState<string>(initialBootMemory.notes);
+  const [agentSkills, setAgentSkills] = useState<readonly AgentSkillRecord[]>(initialBootMemory.skills);
   const [trajSummary, setTrajSummary] = useState<TrajectorySummary | null>(null);
+
+  const latestNotesRef = useRef<string>(initialBootMemory.notes);
+  const latestSkillsRef = useRef<readonly AgentSkillRecord[]>(initialBootMemory.skills);
+  const saveReadyRef = useRef<boolean>(saveReady);
+  saveReadyRef.current = saveReady;
+  const memoryStorageRef = useRef<KeyValueStoragePort | null | undefined>(memoryStorage);
+  memoryStorageRef.current = memoryStorage;
+  const hasHydratedMemoryRef = useRef<boolean>(initialBootMemory.hydrated);
+  const hydratedSaveKeyRef = useRef<string | null>(initialBootMemory.saveKey);
+  const prevResetEpochRef = useRef<number>(resetEpoch);
 
   // Trajectory Replay Player state
   const [replayBundle, setReplayBundle] = useState<ParsedTrajectoryBundle | null>(null);
@@ -240,8 +623,14 @@ export function AgentConsole({
   const humanPausedRef = useRef(false);
   humanPausedRef.current = humanPaused;
 
-  const [guardrails, setGuardrails] = useState<SafetyGuardrails>(DEFAULT_SAFETY_GUARDRAILS);
+  const guardrailsTouchedRef = useRef(false);
+  const [guardrails, setGuardrails] = useState<SafetyGuardrails>(() =>
+    initialMode === 'llm' ? DEFAULT_LLM_SAFETY_GUARDRAILS : DEFAULT_SAFETY_GUARDRAILS
+  );
   const [logs, setLogs] = useState<AgentLogEntry[]>(() => [...initialLogs]);
+  const [runPhase, setRunPhase] = useState<AgentRunPhase>(initialPhase);
+  const [phaseClockMs, setPhaseClockMs] = useState<number>(() => nowMsOverride ?? Date.now());
+  const [rawExpandedMap, setRawExpandedMap] = useState<Record<string, boolean>>({});
 
   const recentGameLogsRef = useRef<string[]>([]);
   const ruleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -251,6 +640,39 @@ export function AgentConsole({
   const pushLog = (level: AgentLogEntry['level'], message: string) => {
     setLogs((prev) => [...prev.slice(-249), { ts: Date.now(), level, message }]);
   };
+
+  function persistBoundMemory(nextNotes: string, nextSkills: readonly AgentSkillRecord[]): void {
+    latestNotesRef.current = nextNotes;
+    latestSkillsRef.current = nextSkills;
+    setAgentNotes(nextNotes);
+    setAgentSkills(nextSkills);
+    if (!saveReadyRef.current || !hasHydratedMemoryRef.current || preReplayBackupRef.current !== null) {
+      return;
+    }
+    const st = engine.getState();
+    hydratedSaveKeyRef.current = `${st.seed}:${st.generation}`;
+    writePersistedAgentMemory(
+      {
+        seed: st.seed,
+        generation: st.generation,
+        notes: nextNotes,
+        skills: nextSkills,
+      },
+      memoryStorageRef.current
+    );
+  }
+
+  function wipeBoundMemoryForActiveSave(): void {
+    const st = engine.getState();
+    hydratedSaveKeyRef.current = `${st.seed}:${st.generation}`;
+    latestNotesRef.current = '';
+    latestSkillsRef.current = [];
+    setAgentNotes('');
+    setAgentSkills([]);
+    clearPersistedAgentMemory(memoryStorageRef.current);
+    llmRunnerRef.current?.clearNotes();
+    llmRunnerRef.current?.clearSkills();
+  }
 
   // Full PluginContext adapter bound directly to engine (including getState / loadState / getCatalog)
   const ctxRef = useRef({
@@ -282,6 +704,13 @@ export function AgentConsole({
           recentGameLogsRef.current.splice(0, recentGameLogsRef.current.length - 120);
         }
       }
+      if (saveReadyRef.current && hasHydratedMemoryRef.current && preReplayBackupRef.current === null) {
+        const st = engine.getState();
+        const nextKey = `${st.seed}:${vm.generation}`;
+        if (hydratedSaveKeyRef.current !== null && nextKey !== hydratedSaveKeyRef.current) {
+          wipeBoundMemoryForActiveSave();
+        }
+      }
     });
     return () => {
       unsub();
@@ -292,6 +721,34 @@ export function AgentConsole({
       ruleHandleRef.current.plugin.unmount();
     };
   }, [engine]);
+
+  // Deferred boot hydration: wait until IndexedDB autosave.restore() completes before reconciling or writing Agent memory
+  useEffect(() => {
+    if (!saveReady || hasHydratedMemoryRef.current) return;
+    const st = engine.getState();
+    const rec = reconcileAgentMemoryWithWorld({ seed: st.seed, generation: st.generation }, memoryStorageRef.current);
+    hydratedSaveKeyRef.current = `${st.seed}:${st.generation}`;
+    hasHydratedMemoryRef.current = true;
+    latestNotesRef.current = rec.notes;
+    latestSkillsRef.current = rec.skills;
+    setAgentNotes(rec.notes);
+    setAgentSkills(rec.skills);
+    if (llmRunnerRef.current) {
+      llmRunnerRef.current.setNotes(rec.notes);
+      llmRunnerRef.current.hydrateSkills(rec.skills);
+    }
+  }, [saveReady, engine]);
+
+  // Explicit New Game / Reset Progress epoch wipe (prevents cross-run leakage even when resetting with the exact same seed)
+  useEffect(() => {
+    if (resetEpoch === prevResetEpochRef.current) return;
+    prevResetEpochRef.current = resetEpoch;
+    stopRuleLoop();
+    setReplayPlaying(false);
+    llmRunnerRef.current?.pause();
+    llmRunnerRef.current?.clearTrajectory();
+    wipeBoundMemoryForActiveSave();
+  }, [resetEpoch, engine]);
 
   useEffect(() => {
     try {
@@ -355,6 +812,22 @@ export function AgentConsole({
   useEffect(() => {
     onActiveStateChange?.(ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected');
   }, [ruleRunning, llmRunning, replayPlaying, mcpStatus, onActiveStateChange]);
+
+  useEffect(() => {
+    onBenchmarkScenarioChange?.(isBenchmarkScenarioId(llmCfg.scenarioId));
+  }, [llmCfg.scenarioId, onBenchmarkScenarioChange]);
+
+  useEffect(() => {
+    if (guardrailsTouchedRef.current) return;
+    setGuardrails(mode === 'llm' ? DEFAULT_LLM_SAFETY_GUARDRAILS : DEFAULT_SAFETY_GUARDRAILS);
+  }, [mode]);
+
+  useEffect(() => {
+    if (nowMsOverride !== undefined || runPhase.kind === 'idle') return;
+    setPhaseClockMs(Date.now());
+    const id = setInterval(() => setPhaseClockMs(Date.now()), 150);
+    return () => clearInterval(id);
+  }, [runPhase, nowMsOverride]);
 
   // Auto-play timer for Trajectory Replay Player
   useEffect(() => {
@@ -425,12 +898,15 @@ export function AgentConsole({
         ctx: ctxRef.current,
         config: normalizedCfg,
         guardrails,
+        initialNotes: latestNotesRef.current,
+        initialSkills: latestSkillsRef.current,
         getRecentLogs: () => recentGameLogsRef.current,
         onLog: (entry) => setLogs((prev) => [...prev.slice(-249), entry]),
         onPause: (reason) => onToast(`LLM 托管已暂停：${reason}`),
         onStatusChange: (running) => setLlmRunning(running),
-        onNotesChange: (nextNotes) => setAgentNotes(nextNotes),
-        onSkillsChange: (nextSkills) => setAgentSkills(nextSkills),
+        onPhaseChange: (phase) => setRunPhase(phase),
+        onNotesChange: (nextNotes) => persistBoundMemory(nextNotes, latestSkillsRef.current),
+        onSkillsChange: (nextSkills) => persistBoundMemory(latestNotesRef.current, nextSkills),
         onTrajectoryUpdate: (sum) => setTrajSummary(sum),
       });
     } else {
@@ -451,6 +927,7 @@ export function AgentConsole({
 
     const spec = getBenchmarkScenario(llmCfg.scenarioId)!;
     const scenarioState = buildScenarioWorldState(spec.id, engine.getCatalog());
+    hydratedSaveKeyRef.current = `${scenarioState.seed}:${scenarioState.generation}`;
     engine.loadState(scenarioState);
     recentGameLogsRef.current = [];
 
@@ -460,16 +937,15 @@ export function AgentConsole({
       maxSteps: spec.defaultMaxSteps,
     }));
 
+    wipeBoundMemoryForActiveSave();
     const runner = ensureLlmRunner();
     runner.updateConfig({
       scenarioId: spec.id,
       goal: spec.goal,
       maxSteps: spec.defaultMaxSteps,
     });
-    runner.clearNotes();
     runner.clearTrajectory();
     runner.resetInitialSnapshot(scenarioState);
-    setAgentNotes('');
     setTrajSummary(runner.summarizeTrajectory());
     pushLog('info', `已加载基准考题 [${spec.name}]（Seed: ${spec.seed}，预算 ${spec.defaultMaxSteps} 步）`);
     onToast(`已加载考题：${spec.name}`);
@@ -495,10 +971,20 @@ export function AgentConsole({
     await runner.stepOnce();
   }
 
+  function handleCancelCurrentStep(): void {
+    if (onCancelCurrentStep) {
+      onCancelCurrentStep();
+    }
+    if (llmRunnerRef.current?.abortCurrentStep()) {
+      onToast('已取消当前模型推理请求');
+    }
+  }
+
   function handleEmergencyStop(): void {
     stopRuleLoop();
     setReplayPlaying(false);
     llmRunnerRef.current?.emergencyStop();
+    setRunPhase({ kind: 'idle' });
     setHumanPaused(true);
     onToast('已急停所有 Agent 并切换为人工接管');
   }
@@ -628,18 +1114,24 @@ export function AgentConsole({
 
     engine.loadState(cloneWorldState(targetSnap));
     preReplayBackupRef.current = null;
+    hydratedSaveKeyRef.current = `${targetSnap.seed}:${targetSnap.generation}`;
     const stepNum = currentEntry?.step ?? 0;
 
-    // Sync runner to forked state & notes so user can immediately continue with LLM or play manually
+    // Sync runner to forked state, notes & Voyager skills and persist as active save memory
     const runner = ensureLlmRunner();
     if (replaySourceLabel.startsWith('当前会话') && runner.forkFromStep(stepNum)) {
+      persistBoundMemory(runner.getNotes(), runner.getSkills());
       pushLog('info', `已从当前会话第 ${stepNum} 步回滚分叉，可人工接管或换参数继续跑`);
     } else {
       runner.clearTrajectory();
       runner.resetInitialSnapshot(targetSnap);
       const restoredNotes = currentEntry?.notes ?? '';
+      const restoredSkills = replayBundle.skills ?? [];
+      latestNotesRef.current = restoredNotes;
+      latestSkillsRef.current = restoredSkills;
       runner.setNotes(restoredNotes);
-      setAgentNotes(restoredNotes);
+      runner.hydrateSkills(restoredSkills);
+      persistBoundMemory(restoredNotes, restoredSkills);
       pushLog('info', `已从回放第 ${stepNum} 步分叉接管（Seed: ${targetSnap.seed}，第 ${targetSnap.time.day} 日）`);
     }
     setMode('llm');
@@ -738,15 +1230,11 @@ export function AgentConsole({
       : (uiPrefs.guardrailsCollapsed ? 230 : 170);
 
   const filteredModalLogs = filterAgentConsoleLogs(logs, expandedLogFilter);
+  const phaseBanner = describeAgentRunPhase(runPhase, nowMsOverride ?? phaseClockMs);
+  const isRawJsonOpen = (key: string): boolean => rawExpandedMap[key] ?? initialExpandAllRawJson;
+  const toggleRawJson = (key: string): void =>
+    setRawExpandedMap((prev) => ({ ...prev, [key]: !(prev[key] ?? initialExpandAllRawJson) }));
 
-  const logLevelColor = (entry: AgentLogEntry): string => {
-    if (entry.level === 'error' || (entry.level === 'action' && entry.message.includes('-> 失败：'))) {
-      return '#FCA5A5';
-    }
-    if (entry.level === 'guardrail') return '#FDE68A';
-    if (entry.level === 'thought') return '#93C5FD';
-    return '#86EFAC';
-  };
 
   return (
     <>
@@ -823,6 +1311,12 @@ export function AgentConsole({
             </button>
           ))}
         </div>
+
+        {phaseBanner.active && (
+          <div style={{ padding: '6px 12px 0', flexShrink: 0 }}>
+            <AgentHeartbeatBanner banner={phaseBanner} onCancelStep={handleCancelCurrentStep} compact />
+          </div>
+        )}
 
         {/* Scrollable Body */}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -1120,8 +1614,9 @@ export function AgentConsole({
                     <button
                       type="button"
                       onClick={() => {
+                        latestNotesRef.current = '';
                         llmRunnerRef.current?.clearNotes();
-                        setAgentNotes('');
+                        persistBoundMemory('', latestSkillsRef.current);
                       }}
                       style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
                     >
@@ -1150,8 +1645,9 @@ export function AgentConsole({
                       <button
                         type="button"
                         onClick={() => {
+                          latestSkillsRef.current = [];
                           llmRunnerRef.current?.clearSkills();
-                          setAgentSkills([]);
+                          persistBoundMemory(latestNotesRef.current, []);
                         }}
                         style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
                       >
@@ -1485,15 +1981,15 @@ export function AgentConsole({
             {!uiPrefs.guardrailsCollapsed && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, fontSize: 11, marginTop: 7, paddingTop: 6, borderTop: '1px solid #26221E' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={guardrails.pauseOnCombat} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnCombat: e.target.checked }))} />
+                  <input type="checkbox" checked={guardrails.pauseOnCombat} onChange={(e) => { guardrailsTouchedRef.current = true; setGuardrails((g) => ({ ...g, pauseOnCombat: e.target.checked })); }} />
                   进入战斗暂停
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={guardrails.pauseOnEvent} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnEvent: e.target.checked }))} />
+                  <input type="checkbox" checked={guardrails.pauseOnEvent} onChange={(e) => { guardrailsTouchedRef.current = true; setGuardrails((g) => ({ ...g, pauseOnEvent: e.target.checked })); }} />
                   事件弹窗暂停
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={guardrails.pauseOnDeath} onChange={(e) => setGuardrails((g) => ({ ...g, pauseOnDeath: e.target.checked }))} />
+                  <input type="checkbox" checked={guardrails.pauseOnDeath} onChange={(e) => { guardrailsTouchedRef.current = true; setGuardrails((g) => ({ ...g, pauseOnDeath: e.target.checked })); }} />
                   死亡暂停
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -1503,7 +1999,7 @@ export function AgentConsole({
                     min={5}
                     max={95}
                     value={guardrails.minHpPct}
-                    onChange={(e) => setGuardrails((g) => ({ ...g, minHpPct: Math.max(5, Math.min(95, Number(e.target.value) || 35)) }))}
+                    onChange={(e) => { guardrailsTouchedRef.current = true; setGuardrails((g) => ({ ...g, minHpPct: Math.max(5, Math.min(95, Number(e.target.value) || 35)) })); }}
                     style={{ width: 42, background: '#100E0C', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 4, padding: '1px 4px', fontSize: 11 }}
                   />
                   %
@@ -1530,21 +2026,24 @@ export function AgentConsole({
                 </button>
               </div>
             </div>
-            <div style={{ maxHeight: inlineLogsMaxHeight, overflowY: 'auto', background: '#12100E', border: '1px solid #2C2824', borderRadius: 6, padding: 6, fontSize: 11, fontFamily: 'monospace', display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {logs.length === 0 ? (
+            <div style={{ maxHeight: inlineLogsMaxHeight, overflowY: 'auto', background: '#12100E', border: '1px solid #2C2824', borderRadius: 6, padding: 6, fontSize: 11, display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {logs.length === 0 && !phaseBanner.active ? (
                 <span style={{ color: '#6E665C' }}>暂无日志，点击启动或单步执行开始…</span>
               ) : (
-                logs.map((entry, idx) => (
-                  <div
-                    key={`${entry.ts}-${idx}`}
-                    style={{
-                      color: logLevelColor(entry),
-                      wordBreak: 'break-word',
-                    }}
-                  >
-                    [{entry.level}] {entry.message}
-                  </div>
-                ))
+                logs.map((entry, idx) => {
+                  const rawKey = `inline-${entry.ts}-${idx}`;
+                  return (
+                    <AgentGamifiedLogCard
+                      key={rawKey}
+                      entry={entry}
+                      rawExpanded={isRawJsonOpen(rawKey)}
+                      onToggleRaw={() => toggleRawJson(rawKey)}
+                    />
+                  );
+                })
+              )}
+              {phaseBanner.active && (
+                <AgentHeartbeatBanner banner={phaseBanner} onCancelStep={handleCancelCurrentStep} compact />
               )}
             </div>
           </div>
@@ -1745,34 +2244,28 @@ export function AgentConsole({
               )}
 
               {expandedModal === 'logs' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 12, lineHeight: 1.55 }}>
-                  {filteredModalLogs.length === 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12, lineHeight: 1.55 }}>
+                  {phaseBanner.active && (
+                    <AgentHeartbeatBanner banner={phaseBanner} onCancelStep={handleCancelCurrentStep} />
+                  )}
+                  {filteredModalLogs.length === 0 && !phaseBanner.active ? (
                     <div style={{ color: '#78716C', fontSize: 12.5 }}>当前筛选条件下暂无日志记录。</div>
                   ) : (
-                    filteredModalLogs.map((entry, idx) => (
-                      <div
-                        key={`modal-log-${entry.ts}-${idx}`}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'baseline',
-                          gap: 8,
-                          padding: '4px 8px',
-                          borderRadius: 5,
-                          background:
-                            entry.level === 'error' || (entry.level === 'action' && entry.message.includes('-> 失败：'))
-                              ? 'rgba(239, 68, 68, 0.10)'
-                              : entry.level === 'guardrail'
-                                ? 'rgba(245, 158, 11, 0.08)'
-                                : 'rgba(255, 255, 255, 0.02)',
-                          color: logLevelColor(entry),
-                          wordBreak: 'break-word',
-                        }}
-                      >
-                        <span style={{ color: '#78716C', fontSize: 11, flexShrink: 0 }}>{formatLogClock(entry.ts)}</span>
-                        <span style={{ fontWeight: 700, flexShrink: 0 }}>[{entry.level}]</span>
-                        <span style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap' }}>{entry.message}</span>
-                      </div>
-                    ))
+                    filteredModalLogs.map((entry, idx) => {
+                      const rawKey = `modal-${entry.ts}-${idx}`;
+                      return (
+                        <AgentGamifiedLogCard
+                          key={`modal-log-${entry.ts}-${idx}`}
+                          entry={entry}
+                          rawExpanded={isRawJsonOpen(rawKey)}
+                          onToggleRaw={() => toggleRawJson(rawKey)}
+                          showClock
+                        />
+                      );
+                    })
+                  )}
+                  {phaseBanner.active && filteredModalLogs.length > 0 && (
+                    <AgentHeartbeatBanner banner={phaseBanner} onCancelStep={handleCancelCurrentStep} />
                   )}
                 </div>
               )}

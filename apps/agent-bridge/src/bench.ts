@@ -128,9 +128,7 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
       initialNotes = targetEntry.notes ?? '';
       forkedFromStep = targetStep;
     }
-    for (const sk of bundle.skills) {
-      skillLib.saveSkill({ name: sk.name, description: sk.description, code: sk.code });
-    }
+    skillLib.hydrateSkills(bundle.skills);
     seed = engine.getState().seed;
   }
 

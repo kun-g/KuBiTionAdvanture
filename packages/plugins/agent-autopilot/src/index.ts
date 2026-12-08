@@ -28,6 +28,7 @@ import {
 import {
   checkSafetyGuardrails,
   createLlmAgentRunner,
+  DEFAULT_LLM_SAFETY_GUARDRAILS,
   DEFAULT_SAFETY_GUARDRAILS,
   EMPTY_SCRATCHPAD_PLACEHOLDER,
   isZeroTimeOrReadOnlyTool,
@@ -79,6 +80,7 @@ export {
   READ_ONLY_TOOL_NAMES,
   checkSafetyGuardrails,
   createLlmAgentRunner,
+  DEFAULT_LLM_SAFETY_GUARDRAILS,
   DEFAULT_SAFETY_GUARDRAILS,
   EMPTY_SCRATCHPAD_PLACEHOLDER,
   isZeroTimeOrReadOnlyTool,
@@ -464,3 +466,35 @@ export {
   type ScenarioCriterionResult,
   type ScenarioEvaluation,
 } from './scenarios.js';
+
+export {
+  STORAGE_KEY_AGENT_MEMORY,
+  clearPersistedAgentMemory,
+  readPersistedAgentMemory,
+  reconcileAgentMemoryWithWorld,
+  writePersistedAgentMemory,
+  type KeyValueStoragePort,
+  type PersistedAgentMemory,
+} from './memory-persistence.js';
+
+export {
+  SLOW_LLM_WARNING_THRESHOLD_MS,
+  describeAgentRunPhase,
+  describeToolCallAction,
+  summarizeToolCallLabel,
+  formatGamifiedToolCard,
+  type AgentRunPhase,
+  type AgentPhaseBanner,
+  type AgentQueryBadge,
+  type AgentQueryPreview,
+  type AgentActionRawDebug,
+  type AgentActionCardMeta,
+  type ToolDisplayDescriptor,
+} from './log-card-formatter.js';
+export {
+  IMPROVISED_DM_SYSTEM_PROMPT,
+  buildImprovisedDmUserPrompt,
+  parseImprovisedDmVerdict,
+  evaluateImprovisedTacticWithLlm,
+  type ImprovisedDmLlmConfig,
+} from './improvised-dm.js';

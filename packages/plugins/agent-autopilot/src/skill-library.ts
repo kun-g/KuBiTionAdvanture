@@ -18,6 +18,7 @@ export interface AgentSkillSummary {
 
 export interface SkillLibrary {
   saveSkill(input: { readonly name: string; readonly description: string; readonly code: string }): AgentSkillRecord;
+  hydrateSkills(records: readonly AgentSkillRecord[]): readonly AgentSkillRecord[];
   getSkill(name: string): AgentSkillRecord | null;
   deleteSkill(name: string): boolean;
   recordOutcome(name: string, ok: boolean): AgentSkillRecord | null;
@@ -26,12 +27,38 @@ export interface SkillLibrary {
   clear(): void;
 }
 
+function cloneSkillRecord(sk: AgentSkillRecord): AgentSkillRecord {
+  const cleanName = String(sk.name ?? '').trim();
+  return {
+    name: cleanName,
+    description: String(sk.description ?? '').trim(),
+    code: String(sk.code ?? ''),
+    version: Math.max(1, Math.floor(Number(sk.version) || 1)),
+    successCount: Math.max(0, Math.floor(Number(sk.successCount) || 0)),
+    failCount: Math.max(0, Math.floor(Number(sk.failCount) || 0)),
+    updatedAt: Number.isFinite(sk.updatedAt) && sk.updatedAt > 0 ? sk.updatedAt : Date.now(),
+  };
+}
+
 export function createSkillLibrary(initial?: readonly AgentSkillRecord[]): SkillLibrary {
   const store = new Map<string, AgentSkillRecord>();
-  if (initial) {
-    for (const sk of initial) {
-      store.set(sk.name, { ...sk });
+
+  const snapshot = (): readonly AgentSkillRecord[] =>
+    [...store.values()].map((s) => ({ ...s }));
+
+  const hydrateSkills = (records: readonly AgentSkillRecord[]): readonly AgentSkillRecord[] => {
+    store.clear();
+    for (const sk of records) {
+      if (!sk || typeof sk !== 'object') continue;
+      const normalized = cloneSkillRecord(sk);
+      if (!normalized.name || !normalized.code.trim()) continue;
+      store.set(normalized.name, normalized);
     }
+    return snapshot();
+  };
+
+  if (initial && initial.length > 0) {
+    hydrateSkills(initial);
   }
 
   return {
@@ -50,6 +77,7 @@ export function createSkillLibrary(initial?: readonly AgentSkillRecord[]): Skill
       store.set(cleanName, next);
       return next;
     },
+    hydrateSkills,
     getSkill(name) {
       return store.get(name.trim()) ?? null;
     },
@@ -76,9 +104,7 @@ export function createSkillLibrary(initial?: readonly AgentSkillRecord[]): Skill
         failCount: s.failCount,
       }));
     },
-    snapshot() {
-      return [...store.values()].map((s) => ({ ...s }));
-    },
+    snapshot,
     clear() {
       store.clear();
     },

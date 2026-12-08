@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getSeasonLabel, t, type BagItemView, type DomainEvent, type GameCommand, type GameViewModel, type PluginContext } from '@kubition/application';
+import { getSeasonLabel, t, type BagItemView, type DomainEvent, type GameCommand, type GameViewModel, type ImprovisedTacticsPort, type PluginContext } from '@kubition/application';
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
 import {
@@ -13,10 +13,17 @@ import { DropConfirmModal, type PendingDropItem } from './DropConfirmModal.js';
 import { getWinterFacilityBanner, resolveFacilityActionButton } from './facility-status.js';
 import { shouldShowBuildingCost, shouldShowRecipeCost, sortBuildList, sortScienceRecipes, sortUpgradeChains } from './list-sorting.js';
 import { FacilityPanelShell } from './FacilityPanelShell.js';
+import {
+  ImprovisedTacticsBench,
+  ImprovisedVerdictCard,
+  type ImprovisedResolvedEvent,
+} from './ImprovisedTacticsBench.js';
 
 interface Props {
   readonly ctx: PluginContext;
   readonly manifest?: AssetManifestPort;
+  readonly improvisedTactics?: ImprovisedTacticsPort;
+  readonly initialEventModalId?: string | null;
 }
 
 type SideTab = 'actions' | 'studio' | 'camp' | 'events' | 'bag' | 'log';
@@ -53,7 +60,12 @@ function bagItemColor(item: BagItemView): string {
   return '#F2EDE4';
 }
 
-export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): React.ReactElement {
+export function Renderer2DView({
+  ctx,
+  manifest: injectedManifest,
+  improvisedTactics,
+  initialEventModalId = null,
+}: Props): React.ReactElement {
   const [vm, setVm] = useState<GameViewModel>(() => ctx.getViewModel());
   const [outboundMap, setOutboundMap] = useState(false);
   const [sideTab, setSideTab] = useState<SideTab>('bag');
@@ -68,7 +80,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [logFilter, setLogFilter] = useState<LogFilterTab>('all');
   const [unreadAlertCount, setUnreadAlertCount] = useState<number>(0);
   const [animLabel, setAnimLabel] = useState<string | null>(null);
-  const [activeEventModal, setActiveEventModal] = useState<{ eventId: string; resolvedDialog?: readonly string[]; unlockedPlaces?: readonly string[]; giftItems?: Readonly<Record<string, number>>; triggerMonsterId?: string } | null>(null);
+  const [activeEventModal, setActiveEventModal] = useState<{ eventId: string; resolvedDialog?: readonly string[]; unlockedPlaces?: readonly string[]; giftItems?: Readonly<Record<string, number>>; triggerMonsterId?: string } | null>(
+    initialEventModalId ? { eventId: initialEventModalId } : null
+  );
+  const [latestCombatImprovisedVerdict, setLatestCombatImprovisedVerdict] = useState<ImprovisedResolvedEvent | null>(null);
+  const [latestEventImprovisedVerdict, setLatestEventImprovisedVerdict] = useState<ImprovisedResolvedEvent | null>(null);
   const [trampModalOpen, setTrampModalOpen] = useState(false);
   const [trampFeedback, setTrampFeedback] = useState<string | null>(null);
   const [activeFacilityId, setActiveFacilityId] = useState<string | null>(null);
@@ -396,6 +412,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       stage.update(nextVm, deriveVisualTab(nextVm, nextShowMap), events);
       if (events.length > 0) {
         for (const ev of events) {
+          if (ev.type === 'COMBAT_STARTED') {
+            setLatestCombatImprovisedVerdict(null);
+          }
           if (ev.type === 'EVENT_RESOLVED') {
             setActiveEventModal((prev) =>
               prev && prev.eventId === ev.eventId
@@ -2338,6 +2357,24 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                 跑路
               </button>
             </div>
+            <ImprovisedTacticsBench
+              ctx={ctx}
+              vm={vm}
+              targetKind="combat"
+              improvisedTactics={improvisedTactics}
+              manifest={artManifest}
+              onResolvedVerdict={(verdict) => setLatestCombatImprovisedVerdict(verdict)}
+            />
+          </div>
+        )}
+
+        {!vm.battle && latestCombatImprovisedVerdict && (
+          <div style={{ padding: '10px 14px', borderTop: '1px solid #4A3832', background: '#181412' }}>
+            <ImprovisedVerdictCard
+              verdict={latestCombatImprovisedVerdict}
+              nameLookup={vm.nameLookup}
+              onDismiss={() => setLatestCombatImprovisedVerdict(null)}
+            />
           </div>
         )}
 
@@ -3972,6 +4009,34 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   <button type="button" className="kr2d-btn" onClick={() => setActiveEventModal(null)}>
                     返回
                   </button>
+                </div>
+              )}
+
+              {(!resolved || ev.forever) &&
+                !ev.experienced &&
+                (ev.interactionType === 'quest' ||
+                  ev.interactionType === 'quest_repeatable' ||
+                  ev.interactionType === 'story_gift') && (
+                  <div style={{ marginTop: 10 }}>
+                    <ImprovisedTacticsBench
+                      ctx={ctx}
+                      vm={vm}
+                      targetKind="event"
+                      eventId={ev.eventId}
+                      improvisedTactics={improvisedTactics}
+                      manifest={artManifest}
+                      onResolvedVerdict={(verdict) => setLatestEventImprovisedVerdict(verdict)}
+                    />
+                  </div>
+                )}
+
+              {resolved && !ev.forever && latestEventImprovisedVerdict?.eventId === ev.eventId && (
+                <div style={{ marginTop: 10 }}>
+                  <ImprovisedVerdictCard
+                    verdict={latestEventImprovisedVerdict}
+                    nameLookup={vm.nameLookup}
+                    onDismiss={() => setLatestEventImprovisedVerdict(null)}
+                  />
                 </div>
               )}
             </div>
