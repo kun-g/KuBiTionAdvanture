@@ -7,6 +7,7 @@ import {
   DEFAULT_SAFETY_GUARDRAILS,
   formatAutopilotOutcome,
   type AgentLogEntry,
+  type AgentSkillRecord,
   type AutopilotGoal,
   type BridgeConnectionStatus,
   type BrowserBridgeClient,
@@ -30,6 +31,8 @@ interface SavedLlmCfg {
   temperature: number;
   maxWindowTurns: number;
   maxSteps: number;
+  enableScripts: boolean;
+  enableSkills: boolean;
 }
 
 interface SavedMcpCfg {
@@ -72,10 +75,13 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
       temperature: 0.2,
       maxWindowTurns: 6,
       maxSteps: 0,
+      enableScripts: false,
+      enableSkills: false,
     })
   );
   const [llmRunning, setLlmRunning] = useState(false);
   const [agentNotes, setAgentNotes] = useState('');
+  const [agentSkills, setAgentSkills] = useState<readonly AgentSkillRecord[]>([]);
   const [trajSummary, setTrajSummary] = useState<TrajectorySummary | null>(null);
 
   const [mcpCfg, setMcpCfg] = useState<SavedMcpCfg>(() =>
@@ -216,6 +222,7 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
         onPause: (reason) => onToast(`LLM 托管已暂停：${reason}`),
         onStatusChange: (running) => setLlmRunning(running),
         onNotesChange: (nextNotes) => setAgentNotes(nextNotes),
+        onSkillsChange: (nextSkills) => setAgentSkills(nextSkills),
         onTrajectoryUpdate: (sum) => setTrajSummary(sum),
       });
     } else {
@@ -466,6 +473,16 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
                     <input type="number" min={0} max={5000} value={llmCfg.maxSteps} onChange={(e) => setLlmCfg((p) => ({ ...p, maxSteps: Math.max(0, Number(e.target.value) || 0) }))} style={{ ...inputStyle, marginTop: 2 }} />
                   </label>
                 </div>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11, color: '#E7E0D4', paddingTop: 2 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={llmCfg.enableScripts} onChange={(e) => setLlmCfg((p) => ({ ...p, enableScripts: e.target.checked }))} />
+                    启用脚本编排 (run_script)
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={llmCfg.enableSkills} onChange={(e) => setLlmCfg((p) => ({ ...p, enableSkills: e.target.checked }))} />
+                    启用 Voyager 技能库
+                  </label>
+                </div>
               </div>
             </details>
 
@@ -512,6 +529,47 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
                 {agentNotes || '模型尚未写入笔记（可由模型自主调用 update_notes 维护长期计划与红线）'}
               </div>
             </div>
+
+            {llmCfg.enableSkills && (
+              <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: '#2DD4BF' }}>🧩 模型技能库（{agentSkills.length}）</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      llmRunnerRef.current?.clearSkills();
+                      setAgentSkills([]);
+                    }}
+                    style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
+                  >
+                    清空
+                  </button>
+                </div>
+                {agentSkills.length === 0 ? (
+                  <div style={{ fontSize: 10.5, color: '#6E665C' }}>尚无已保存技能（模型可通过 save_skill 沉淀可复用脚本）</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 120, overflowY: 'auto' }}>
+                    {agentSkills.map((sk) => (
+                      <details key={sk.name} style={{ background: '#1B1815', border: '1px solid #2F2A24', borderRadius: 5, padding: '4px 6px' }}>
+                        <summary style={{ cursor: 'pointer', fontSize: 11, display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                          <span>
+                            <strong style={{ color: '#FDE68A' }}>{sk.name}</strong>{' '}
+                            <span style={{ color: '#2DD4BF' }}>v{sk.version}</span>
+                          </span>
+                          <span style={{ color: '#A69C8E', fontSize: 10 }}>
+                            ✓{sk.successCount} / ✗{sk.failCount}
+                          </span>
+                        </summary>
+                        <div style={{ fontSize: 10.5, color: '#C4BCB0', margin: '3px 0' }}>{sk.description}</div>
+                        <pre style={{ margin: 0, padding: 5, background: '#100E0C', borderRadius: 4, fontSize: 10, color: '#93C5FD', overflowX: 'auto', whiteSpace: 'pre-wrap' }}>
+                          {sk.code}
+                        </pre>
+                      </details>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

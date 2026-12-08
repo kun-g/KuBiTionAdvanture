@@ -318,8 +318,63 @@ export function listAgentTools(): readonly AgentToolSpec[] {
   return AGENT_TOOLS;
 }
 
-/** Converts our tool registry directly into OpenAI Chat Completions `tools` format. */
-export function listOpenAiTools(): ReadonlyArray<{
+export const SCRIPT_TOOL_SPECS: readonly AgentToolSpec[] = [
+  makeTool(
+    'run_script',
+    'Execute an isolated async JavaScript orchestration script inside a zero-shared-memory sandbox. Available APIs: await game.getState(), await game.query(tool, args), await game.call(tool, args), await game.runSkill(name, args), log(...args).',
+    {
+      code: { type: 'string', description: 'Async JavaScript body to execute inside the isolated sandbox' },
+      maxActions: { type: 'number', description: 'Optional max game.call actions quota (default 25, hard cap 60)' },
+    },
+    ['code']
+  ),
+];
+
+export const SKILL_TOOL_SPECS: readonly AgentToolSpec[] = [
+  makeTool(
+    'save_skill',
+    'Idempotently create (v1) or update (increment version) a reusable executable Voyager skill in your Skill Library.',
+    {
+      name: { type: 'string', description: 'Unique skill name (e.g. gather_wood_loop)' },
+      description: { type: 'string', description: 'Short description of what this skill does and expected args' },
+      code: { type: 'string', description: 'Async JavaScript body using game.getState/query/call/runSkill, args, log' },
+    },
+    ['name', 'description', 'code']
+  ),
+  makeTool(
+    'run_skill',
+    'Execute a saved Voyager skill by name inside the isolated sandbox, optionally passing args.',
+    {
+      name: { type: 'string', description: 'Name of the saved skill to execute' },
+      args: { type: 'object', description: 'Optional JSON arguments passed to the skill as `args`' },
+      maxActions: { type: 'number', description: 'Optional max actions quota (default 25, hard cap 60)' },
+    },
+    ['name']
+  ),
+  makeTool(
+    'get_skill',
+    'Read back the full source code, version, and success/fail stats of a saved skill for inspection or iteration.',
+    {
+      name: { type: 'string', description: 'Name of the saved skill' },
+    },
+    ['name'],
+    true
+  ),
+  makeTool(
+    'delete_skill',
+    'Delete an obsolete or broken skill from your Skill Library.',
+    {
+      name: { type: 'string', description: 'Name of the skill to delete' },
+    },
+    ['name']
+  ),
+];
+
+/** Converts our tool registry directly into OpenAI Chat Completions `tools` format, optionally including script/skill tools. */
+export function listOpenAiTools(options?: {
+  readonly enableScripts?: boolean;
+  readonly enableSkills?: boolean;
+}): ReadonlyArray<{
   readonly type: 'function';
   readonly function: {
     readonly name: string;
@@ -327,7 +382,10 @@ export function listOpenAiTools(): ReadonlyArray<{
     readonly parameters: AgentToolJsonSchema;
   };
 }> {
-  return AGENT_TOOLS.map((t) => ({
+  const specs: AgentToolSpec[] = [...AGENT_TOOLS];
+  if (options?.enableScripts) specs.push(...SCRIPT_TOOL_SPECS);
+  if (options?.enableSkills) specs.push(...SKILL_TOOL_SPECS);
+  return specs.map((t) => ({
     type: 'function',
     function: {
       name: t.name,
