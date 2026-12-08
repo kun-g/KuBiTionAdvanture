@@ -9,6 +9,7 @@
     "src/**/*",
     "../../packages/plugins/agent-autopilot/src/**/*",
     "../../packages/application/src/**/*",
-    "../../packages/domain/src/**/*"
+    "../../packages/domain/src/**/*",
+    "../../packages/content-classic/src/**/*"
   ]
 }

@@ -12,6 +12,7 @@ import {
   type BrowserBridgeClient,
   type LlmAgentRunner,
   type SafetyGuardrails,
+  type TrajectorySummary,
 } from '@kubition/plugin-agent-autopilot';
 
 type AgentMode = 'rule' | 'llm' | 'mcp';
@@ -25,6 +26,10 @@ interface SavedLlmCfg {
   apiKey: string;
   goal: string;
   stepIntervalMs: number;
+  systemPrompt: string;
+  temperature: number;
+  maxWindowTurns: number;
+  maxSteps: number;
 }
 
 interface SavedMcpCfg {
@@ -63,9 +68,15 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
       apiKey: '',
       goal: '保持健康体征，优先采集资源并升级营地设施',
       stepIntervalMs: 1800,
+      systemPrompt: '',
+      temperature: 0.2,
+      maxWindowTurns: 6,
+      maxSteps: 0,
     })
   );
   const [llmRunning, setLlmRunning] = useState(false);
+  const [agentNotes, setAgentNotes] = useState('');
+  const [trajSummary, setTrajSummary] = useState<TrajectorySummary | null>(null);
 
   const [mcpCfg, setMcpCfg] = useState<SavedMcpCfg>(() =>
     loadJson<SavedMcpCfg>(STORAGE_KEY_MCP, {
@@ -190,18 +201,25 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   }
 
   function ensureLlmRunner(): LlmAgentRunner {
+    const normalizedCfg = {
+      ...llmCfg,
+      systemPrompt: llmCfg.systemPrompt.trim() || undefined,
+      maxSteps: llmCfg.maxSteps > 0 ? llmCfg.maxSteps : undefined,
+    };
     if (!llmRunnerRef.current) {
       llmRunnerRef.current = createLlmAgentRunner({
         ctx: ctxRef.current,
-        config: llmCfg,
+        config: normalizedCfg,
         guardrails,
         getRecentLogs: () => recentGameLogsRef.current,
         onLog: (entry) => setLogs((prev) => [...prev.slice(-49), entry]),
         onPause: (reason) => onToast(`LLM 托管已暂停：${reason}`),
         onStatusChange: (running) => setLlmRunning(running),
+        onNotesChange: (nextNotes) => setAgentNotes(nextNotes),
+        onTrajectoryUpdate: (sum) => setTrajSummary(sum),
       });
     } else {
-      llmRunnerRef.current.updateConfig(llmCfg);
+      llmRunnerRef.current.updateConfig(normalizedCfg);
       llmRunnerRef.current.updateGuardrails(guardrails);
     }
     return llmRunnerRef.current;
@@ -233,6 +251,24 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     setLlmCfg((prev) => ({ ...prev, apiKey: '' }));
     pushLog('info', '已清除本地保存的 API Key');
     onToast('已清除 API Key');
+  }
+
+  function handleExportTrajectory(): void {
+    const jsonl = llmRunnerRef.current?.exportTrajectoryJsonl() ?? '';
+    if (!jsonl.trim()) {
+      onToast('当前尚无轨迹数据可导出');
+      return;
+    }
+    const blob = new Blob([jsonl], { type: 'application/x-ndjson;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kubition-trajectory-seed${engine.getState().seed}.jsonl`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    onToast('已导出轨迹 JSONL 文件');
   }
 
   function handleToggleBridge(): void {
@@ -401,6 +437,38 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
               自然语言目标
               <textarea rows={2} value={llmCfg.goal} onChange={(e) => setLlmCfg((p) => ({ ...p, goal: e.target.value }))} style={{ ...inputStyle, marginTop: 3, resize: 'vertical' }} />
             </label>
+            <details style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '5px 8px' }}>
+              <summary style={{ cursor: 'pointer', fontSize: 11, fontWeight: 600, color: '#D6CEC2', userSelect: 'none' }}>
+                实验参数（System Prompt / 温度 / 窗口 / 步数上限）
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                  自定义 System Prompt（留空使用默认）
+                  <textarea
+                    rows={3}
+                    value={llmCfg.systemPrompt}
+                    onChange={(e) => setLlmCfg((p) => ({ ...p, systemPrompt: e.target.value }))}
+                    placeholder="留空则使用默认生存 Agent 系统提示词..."
+                    style={{ ...inputStyle, marginTop: 3, resize: 'vertical', fontFamily: 'monospace', fontSize: 10.5 }}
+                  />
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
+                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                    Temperature
+                    <input type="number" min={0} max={2} step={0.1} value={llmCfg.temperature} onChange={(e) => setLlmCfg((p) => ({ ...p, temperature: Math.max(0, Math.min(2, Number(e.target.value) || 0)) }))} style={{ ...inputStyle, marginTop: 2 }} />
+                  </label>
+                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                    记忆窗口
+                    <input type="number" min={1} max={30} value={llmCfg.maxWindowTurns} onChange={(e) => setLlmCfg((p) => ({ ...p, maxWindowTurns: Math.max(1, Number(e.target.value) || 6) }))} style={{ ...inputStyle, marginTop: 2 }} />
+                  </label>
+                  <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                    步数上限(0不限)
+                    <input type="number" min={0} max={5000} value={llmCfg.maxSteps} onChange={(e) => setLlmCfg((p) => ({ ...p, maxSteps: Math.max(0, Number(e.target.value) || 0) }))} style={{ ...inputStyle, marginTop: 2 }} />
+                  </label>
+                </div>
+              </div>
+            </details>
+
             <div style={{ display: 'flex', gap: 6 }}>
               <button type="button" onClick={toggleLlmAuto} style={{ flex: 1, padding: '6px 8px', background: llmRunning ? '#B45309' : '#15803D', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
                 {llmRunning ? '暂停' : '启动自动'}
@@ -408,6 +476,41 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
               <button type="button" onClick={() => void runLlmStepOnce()} style={{ flex: 1, padding: '6px 8px', background: '#2A2520', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
                 单步执行
               </button>
+            </div>
+
+            {/* Live Lab Metrics + Export JSONL */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '5px 8px', fontSize: 10.5 }}>
+              <span style={{ color: '#A69C8E' }}>
+                步数 <strong style={{ color: '#FDE68A' }}>{trajSummary?.totalSteps ?? 0}</strong> · Token{' '}
+                <strong style={{ color: '#2DD4BF' }}>{trajSummary?.totalTokens ?? 0}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={handleExportTrajectory}
+                style={{ padding: '3px 8px', background: '#26201B', color: '#FDE68A', border: '1px solid #574636', borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
+              >
+                导出轨迹 JSONL
+              </button>
+            </div>
+
+            {/* Model Self-Managed Scratchpad Notes */}
+            <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <span style={{ fontSize: 11, fontWeight: 600, color: '#C4B5FD' }}>📝 模型笔记（Scratchpad）</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    llmRunnerRef.current?.clearNotes();
+                    setAgentNotes('');
+                  }}
+                  style={{ background: 'transparent', border: 'none', color: '#8A8073', fontSize: 10.5, cursor: 'pointer' }}
+                >
+                  清空
+                </button>
+              </div>
+              <div style={{ maxHeight: 76, overflowY: 'auto', fontSize: 10.5, color: agentNotes ? '#E7E0D4' : '#6E665C', whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
+                {agentNotes || '模型尚未写入笔记（可由模型自主调用 update_notes 维护长期计划与红线）'}
+              </div>
             </div>
           </div>
         )}
