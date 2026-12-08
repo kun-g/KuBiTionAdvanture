@@ -3,6 +3,7 @@ import { getSeasonLabel, t, type BagItemView, type DomainEvent, type GameCommand
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
 import { formatEventLog, type LogEntry } from './log-formatter.js';
+import { shouldShowBuildingCost, shouldShowRecipeCost, sortBuildList, sortScienceRecipes, sortUpgradeChains } from './list-sorting.js';
 import { FacilityPanelShell } from './FacilityPanelShell.js';
 
 interface Props {
@@ -1351,7 +1352,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             })()}
 
             {vm.scene.current === 'home' && !outboundMap && !vm.battle && !vm.dungeon.active && activeFacilityId === '__build__' && (() => {
-              const buildList = vm.camp.filter((b) => !b.owned || b.buildingId === highlightedBuildId);
+              const buildList = sortBuildList(vm.camp.filter((b) => !b.owned || b.buildingId === highlightedBuildId));
               return (
                 <FacilityPanelShell
                   onBack={() => setActiveFacilityId(null)}
@@ -1383,6 +1384,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                               borderRadius: 8,
                               background: isHi ? '#26201B' : '#141210',
                               border: `1px solid ${isHi ? '#D95D24' : '#2C2722'}`,
+                              opacity: b.owned ? 0.68 : 1,
                             }}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
@@ -1391,17 +1393,25 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                               )}
                               <div style={{ minWidth: 0 }}>
                                 <div style={{ fontSize: 12.5, fontWeight: 700, color: b.owned ? '#2DD4BF' : '#F2EDE4' }}>{b.name}</div>
-                                <div style={{ fontSize: 10.5, color: '#A69C8E' }}>耗时 {b.timeNeed}h</div>
+                                {shouldShowBuildingCost(b) && (
+                                  <div style={{ fontSize: 10.5, color: '#A69C8E' }}>耗时 {b.timeNeed}h</div>
+                                )}
                               </div>
                             </div>
                             <div style={{ fontSize: 11, lineHeight: 1.35 }}>
-                              {b.requirements.map((q) => (
-                                <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6, display: 'inline-block' }}>
-                                  {q.name} 需{q.need}/有{q.have}
-                                </span>
-                              ))}
-                              {!b.unlocked && b.prereqLabel && (
-                                <div style={{ fontSize: 10.5, color: '#EAB308', marginTop: 2 }}>{b.prereqLabel}</div>
+                              {shouldShowBuildingCost(b) ? (
+                                <>
+                                  {b.requirements.map((q) => (
+                                    <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6, display: 'inline-block' }}>
+                                      {q.name} 需{q.need}/有{q.have}
+                                    </span>
+                                  ))}
+                                  {!b.unlocked && b.prereqLabel && (
+                                    <div style={{ fontSize: 10.5, color: '#EAB308', marginTop: 2 }}>{b.prereqLabel}</div>
+                                  )}
+                                </>
+                              ) : (
+                                <span style={{ color: '#4ADE80', fontWeight: 600 }}>已建成</span>
                               )}
                             </div>
                             <div style={{ fontSize: 11, color: '#C4BCB0', lineHeight: 1.35 }}>
@@ -2046,30 +2056,64 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             )}
                           </>
                         ) : (
-                          filteredRecipes.slice(0, 25).map((r) => (
-                            <div className="kr2d-row" key={r.id}>
-                              <div>
-                                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{r.name} <span style={{ fontSize: 10.5, color: '#A69C8E' }}>({formatHoursLabel(r.timeCostHours)})</span></div>
-                                {r.desc && <div style={{ fontSize: 11, color: '#C4BCB0', marginTop: 1 }}>{r.desc}</div>}
-                                <div style={{ fontSize: 11 }}>
-                                  {r.requirements.map((q) => (
-                                    <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
-                                      {q.name} 需{q.need}/有{q.have}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
-                                disabled={!r.canExecute}
-                                title={r.disabledReason}
-                                onClick={() => dispatchWithFeedback(r.command, r.name)}
-                              >
-                                {r.completed ? '已研发' : r.unlocked ? (r.canExecute ? '研发' : (r.disabledReason ?? '材料不足')) : '未解锁'}
-                              </button>
-                            </div>
-                          ))
+                          (() => {
+                            const grouped = sortScienceRecipes(filteredRecipes);
+                            return (
+                              <>
+                                {grouped.pending.map((r) => (
+                                  <div className="kr2d-row" key={r.id}>
+                                    <div>
+                                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                                        {r.name}{' '}
+                                        {shouldShowRecipeCost(r) && (
+                                          <span style={{ fontSize: 10.5, color: '#A69C8E' }}>({formatHoursLabel(r.timeCostHours)})</span>
+                                        )}
+                                      </div>
+                                      {r.desc && <div style={{ fontSize: 11, color: '#C4BCB0', marginTop: 1 }}>{r.desc}</div>}
+                                      {shouldShowRecipeCost(r) && (
+                                        <div style={{ fontSize: 11 }}>
+                                          {r.requirements.map((q) => (
+                                            <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 6 }}>
+                                              {q.name} 需{q.need}/有{q.have}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
+                                      disabled={!r.canExecute}
+                                      title={r.disabledReason}
+                                      onClick={() => dispatchWithFeedback(r.command, r.name)}
+                                    >
+                                      {r.unlocked ? (r.canExecute ? '研发' : (r.disabledReason ?? '材料不足')) : '未解锁'}
+                                    </button>
+                                  </div>
+                                ))}
+                                {grouped.completed.length > 0 && (
+                                  <details style={{ marginTop: 8, borderTop: '1px solid #2E2924', paddingTop: 6 }}>
+                                    <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 600, color: '#8A8073', padding: '4px 2px', userSelect: 'none' }}>
+                                      已研发（{grouped.completed.length}）
+                                    </summary>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
+                                      {grouped.completed.map((r) => (
+                                        <div className="kr2d-row" key={r.id} style={{ opacity: 0.68 }}>
+                                          <div>
+                                            <div style={{ fontSize: 12.5, fontWeight: 600, color: '#D6CFC2' }}>{r.name}</div>
+                                            {r.desc && <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 1 }}>{r.desc}</div>}
+                                          </div>
+                                          <span style={{ fontSize: 11, fontWeight: 600, color: '#4ADE80', background: 'rgba(20, 83, 45, 0.35)', border: '1px solid rgba(74, 222, 128, 0.35)', borderRadius: 999, padding: '2px 9px', whiteSpace: 'nowrap' }}>
+                                            已研发
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </details>
+                                )}
+                              </>
+                            );
+                          })()
                         )}
                         {role === 'cooker' && renderUpgradeBar()}
                       </div>
@@ -2590,27 +2634,40 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               {studioItems.length === 0 ? (
                 <div className="kr2d-empty">暂无已解锁的配方，请先建造对应工坊或研发前置科技。</div>
               ) : (
-                studioItems.slice(0, 40).map((r) => (
-                  <div className="kr2d-row" key={`${r.station}-${r.id}`}>
+                (studioTab === 'science' ? sortScienceRecipes(studioItems).ordered : studioItems).slice(0, 40).map((r) => (
+                  <div className="kr2d-row" key={`${r.station}-${r.id}`} style={r.completed ? { opacity: 0.68 } : undefined}>
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>{r.name} <span style={{ fontSize: 11, color: '#A69C8E' }}>({r.timeCostHours}h)</span></div>
-                      <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>
-                        {r.requirements.map((q) => (
-                          <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
-                            {q.name} 需{q.need}/有{q.have}
-                          </span>
-                        ))}
-                        {r.requirements.length === 0 && '无材料消耗'}
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>
+                        {r.name}
+                        {shouldShowRecipeCost(r) && <span style={{ fontSize: 11, color: '#A69C8E' }}> ({r.timeCostHours}h)</span>}
                       </div>
+                      {shouldShowRecipeCost(r) ? (
+                        <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>
+                          {r.requirements.map((q) => (
+                            <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                              {q.name} 需{q.need}/有{q.have}
+                            </span>
+                          ))}
+                          {r.requirements.length === 0 && '无材料消耗'}
+                        </div>
+                      ) : (
+                        r.desc && <div style={{ fontSize: 11, color: '#A69C8E', marginTop: 2 }}>{r.desc}</div>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
-                      disabled={!r.canExecute}
-                      onClick={() => dispatchWithFeedback(r.command, `${r.name}...`)}
-                    >
-                      {r.completed ? '已研发' : r.canExecute ? (r.station === 'science' ? '研发' : '制作') : (r.disabledReason ?? '不可用')}
-                    </button>
+                    {r.completed ? (
+                      <span style={{ fontSize: 11, fontWeight: 600, color: '#4ADE80', background: 'rgba(20, 83, 45, 0.35)', border: '1px solid rgba(74, 222, 128, 0.35)', borderRadius: 999, padding: '2px 9px', whiteSpace: 'nowrap' }}>
+                        已研发
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`kr2d-btn ${r.canExecute ? 'primary' : ''}`}
+                        disabled={!r.canExecute}
+                        onClick={() => dispatchWithFeedback(r.command, `${r.name}...`)}
+                      >
+                        {r.canExecute ? (r.station === 'science' ? '研发' : '制作') : (r.disabledReason ?? '不可用')}
+                      </button>
+                    )}
                   </div>
                 ))
               )}
@@ -2655,25 +2712,27 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                       </label>
                     )}
                   </div>
-                  {visibleBuildings.map((b) => (
-                    <div className="kr2d-row" key={b.buildingId}>
+                  {sortBuildList(visibleBuildings).map((b) => (
+                    <div className="kr2d-row" key={b.buildingId} style={b.owned ? { opacity: 0.68 } : undefined}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 13.5, fontWeight: 600 }}>
                           {b.owned ? b.displayLabel : b.name}
-                          {!b.owned && (
+                          {shouldShowBuildingCost(b) && (
                             <span style={{ fontSize: 11, color: '#A69C8E', marginLeft: 6 }}>
                               耗时 {b.timeNeed}h
                             </span>
                           )}
                         </div>
                         {b.desc && <div style={{ fontSize: 11.5, color: '#D6CFC2', marginTop: 2 }}>{b.desc}</div>}
-                        <div style={{ fontSize: 11, marginTop: 3 }}>
-                          {b.requirements.map((q) => (
-                            <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
-                              {q.name} 需{q.need}/有{q.have}
-                            </span>
-                          ))}
-                        </div>
+                        {shouldShowBuildingCost(b) && (
+                          <div style={{ fontSize: 11, marginTop: 3 }}>
+                            {b.requirements.map((q) => (
+                              <span key={q.itemId} style={{ color: q.have >= q.need ? '#4ADE80' : '#F87171', marginRight: 8 }}>
+                                {q.name} 需{q.need}/有{q.have}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         {!b.unlocked && b.prereqLabel && (
                           <div style={{ fontSize: 11, color: '#EAB308', marginTop: 2 }}>{b.prereqLabel}</div>
                         )}
@@ -2691,8 +2750,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                 </>
               )}
 
-              {campSubTab === 'upgrade' && vm.upgrades.map((u) => (
-                <div className="kr2d-row" key={u.chainId}>
+              {campSubTab === 'upgrade' && sortUpgradeChains(vm.upgrades).map((u) => (
+                <div className="kr2d-row" key={u.chainId} style={!u.nextUpgrade ? { opacity: 0.68 } : undefined}>
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 600 }}>
                       {u.baseBuildingName}升级 <span style={{ fontSize: 11, color: '#2DD4BF' }}>Lv.{u.currentLevel}/{u.maxLevel}</span>

@@ -2,6 +2,7 @@ import { t, getResourceTierLabel } from './i18n.js';
 import {
   computeBodyTemperature,
   computeEnvTemperature,
+  computeRangeBonus,
   getMaxState,
   computePassiveBonuses,
   computeTradeMaxStock,
@@ -1754,7 +1755,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
           meleeBonusPct,
           shootBonusPct,
           magicBonusPct,
-          rangeBonus: state.player.skills.agile ?? 0,
+          rangeBonus: computeRangeBonus(state, catalog),
           tempBuff: Math.round(tempBuff * 10) / 10,
           travelSpeedBonusPct: Math.round((1 - passives.travelSpeedMul) * 100),
           collectSpeedBonusPct: Math.round((1 - passives.collectCostMul) * 100),

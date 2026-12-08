@@ -1,0 +1,13 @@
+{
+  "name": "@kubition/agent-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/apps/agent-bridge/src/server.js",
+  "bin": {
+    "kubition-agent-bridge": "dist/apps/agent-bridge/src/cli.js"
+  },
+  "dependencies": {
+    "@kubition/plugin-agent-autopilot": "*"
+  }
+}

@@ -476,6 +476,7 @@ export interface DomainCatalogView {
     readonly tempUpMul?: number;
     readonly tempBuff?: number;
     readonly rec?: Readonly<Record<string, number>>;
+    readonly agileInc?: number;
     readonly meleeMul?: number;
     readonly shootMul?: number;
     readonly magicMul?: number;

@@ -32,10 +32,10 @@ describe('M40: FacilityPanelShell Scroll Unification, Hover-Only Warm Amber Outl
     );
     expect(stageSrc).not.toContain('#F3E6C8');
     expect(stageSrc).not.toContain('restOutlineSp');
-    expect(stageSrc).toContain('#F6C86E');
+    expect(stageSrc).toContain('0xf6c86e');
     expect(stageSrc).toContain('ALPHA_THRESHOLD = 128');
-    expect(stageSrc).toContain('hoverOutlineSp.visible = true');
-    expect(stageSrc).toContain('hoverOutlineSp.visible = false');
+    expect(stageSrc).toContain('drawNameplate(true)');
+    expect(stageSrc).toContain('drawNameplate(false)');
   });
 
   it('3. Cooker Lv.0 resolves to 100% solid building_cooker_lv0_solid.png, is preloaded, and exists on disk', () => {

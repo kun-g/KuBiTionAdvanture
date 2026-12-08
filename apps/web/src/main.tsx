@@ -7,7 +7,7 @@ import {
   createPluginHost,
 } from '@kubition/application';
 import { createClassicCatalog } from '@kubition/content-classic';
-import { createAgentAutopilotPlugin } from '@kubition/plugin-agent-autopilot';
+import { AgentConsole } from './AgentConsole.js';
 import { createAiNarratorPlugin } from '@kubition/plugin-ai-narrator';
 import { createAudioPlugin } from '@kubition/plugin-audio';
 import { createRenderer2DPlugin } from '@kubition/plugin-renderer-2d';
@@ -32,7 +32,8 @@ function App(): React.ReactElement {
   const [muted, setMuted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [agentEnabled, setAgentEnabled] = useState(false);
+  const [agentConsoleOpen, setAgentConsoleOpen] = useState(false);
+  const [agentActive, setAgentActive] = useState(false);
   const [narratorEnabled, setNarratorEnabled] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [lastAutosavedAt, setLastAutosavedAt] = useState<number | null>(null);
@@ -44,11 +45,7 @@ function App(): React.ReactElement {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
   };
 
-  const agentRef = useRef(
-    createAgentAutopilotPlugin({
-      onInterrupt: (reason) => showToast(`托管触发人工接管：${reason}`),
-    })
-  );
+
   const narratorRef = useRef(
     createAiNarratorPlugin({
       onEntry: (line) => setLatestNarration(line),
@@ -107,10 +104,7 @@ function App(): React.ReactElement {
     };
   }, [rendererMode]);
 
-  useEffect(() => {
-    if (agentEnabled) void host.mount(agentRef.current.plugin);
-    else void host.unmount('agent-autopilot');
-  }, [agentEnabled]);
+
 
   useEffect(() => {
     if (narratorEnabled) void host.mount(narratorRef.current.plugin);
@@ -123,10 +117,7 @@ function App(): React.ReactElement {
     audioHandle.setMuted(next);
   }
 
-  function runAgentStep(): void {
-    const out = agentRef.current.stepOnce();
-    showToast(`托管执行：${out.status} (${out.reason})`);
-  }
+
 
   async function handleSave(slot = 'slot-1'): Promise<void> {
     await storage.save(slot, engine.getState());
@@ -190,6 +181,22 @@ function App(): React.ReactElement {
           )}
           <button
             type="button"
+            onClick={() => setAgentConsoleOpen((v) => !v)}
+            style={{
+              padding: '6px 12px',
+              background: agentConsoleOpen ? '#D95D24' : agentActive ? '#14532D' : '#24201C',
+              color: '#F2EDE4',
+              border: agentConsoleOpen ? '1px solid #F97316' : agentActive ? '1px solid #22C55E' : '1px solid #3E372F',
+              borderRadius: 7,
+              fontSize: 12.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            🤖 Agent
+          </button>
+          <button
+            type="button"
             onClick={() => { setMenuOpen(true); setConfirmReset(false); }}
             style={{
               padding: '6px 12px',
@@ -214,6 +221,7 @@ function App(): React.ReactElement {
       )}
 
       <div ref={mountRef} />
+      <AgentConsole open={agentConsoleOpen} onClose={() => setAgentConsoleOpen(false)} engine={engine} onToast={showToast} onActiveStateChange={setAgentActive} />
 
       {menuOpen && (
         <div
@@ -357,22 +365,7 @@ function App(): React.ReactElement {
               <div style={{ borderTop: '1px solid #36312B', paddingTop: 12 }}>
                 <div style={{ fontSize: 12.5, color: '#A69C8E', marginBottom: 8 }}>实验性扩展插件</div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => setAgentEnabled(!agentEnabled)}
-                    style={{ padding: '6px 10px', background: agentEnabled ? '#4F46E5' : '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
-                  >
-                    {agentEnabled ? '🤖 托管已挂载' : '🤖 挂载托管'}
-                  </button>
-                  {agentEnabled && (
-                    <button
-                      type="button"
-                      onClick={runAgentStep}
-                      style={{ padding: '6px 10px', background: '#D95D24', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
-                    >
-                      托管走一步
-                    </button>
-                  )}
+
                   <button
                     type="button"
                     onClick={() => setNarratorEnabled(!narratorEnabled)}
