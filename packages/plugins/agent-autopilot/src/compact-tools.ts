@@ -26,13 +26,13 @@ function makeCompactTool(
   };
 }
 
-/** 9 high-cohesion semantically aggregated tools (default `compact` profile, ~70% fewer schema tokens than 48 granular tools). */
+/** 9 high-cohesion semantically aggregated tools (default `compact` profile, ~70% fewer schema tokens than granular tools). */
 export const COMPACT_TOOL_SPECS: readonly AgentToolSpec[] = [
   makeCompactTool(
     'query',
-    'Read-only lookup: state, storage, recipes, tech_skills, places.',
+    'Read-only lookup: state, storage, recipes, tech_skills, places, facilities (unbuiltBuildings, 5 upgrade chains, farmCrops, traps, brewing).',
     {
-      scope: { type: 'string', enum: ['state', 'storage', 'recipes', 'tech_skills', 'places'] },
+      scope: { type: 'string', enum: ['state', 'storage', 'recipes', 'tech_skills', 'places', 'facilities'] },
       station: { type: 'string', enum: ['all', 'make', 'cook', 'alchemy', 'magic'] },
       craftableOnly: { type: 'boolean' },
     },
@@ -41,7 +41,7 @@ export const COMPACT_TOOL_SPECS: readonly AgentToolSpec[] = [
   ),
   makeCompactTool(
     'explore',
-    'Travel, return_home, collect, scavenge, hunt, take_loot.',
+    'Travel, return_home, collect, scavenge, hunt, take_loot (placeId defaults to current wilderness place when omitted).',
     {
       action: { type: 'string', enum: ['travel', 'return_home', 'collect', 'scavenge', 'hunt', 'take_loot'] },
       placeId: { type: 'string' },
@@ -65,7 +65,7 @@ export const COMPACT_TOOL_SPECS: readonly AgentToolSpec[] = [
   ),
   makeCompactTool(
     'camp_facility',
-    'Build/upgrade, farm/trap/brew, draw_water, toilet, sleep.',
+    'Build one-time building, upgrade 5 facility chains (sleepPlace/cooker/bigBox/well/toilet), farm/trap/brew, draw_water, toilet, sleep.',
     {
       action: {
         type: 'string',
@@ -86,7 +86,7 @@ export const COMPACT_TOOL_SPECS: readonly AgentToolSpec[] = [
   ),
   makeCompactTool(
     'inventory',
-    'Use, equip/unequip, drop, transfer, store, sort, security, quick weapons.',
+    'Use (supports count >= 1), equip/unequip, drop, transfer, store, sort, security, quick weapons.',
     {
       action: {
         type: 'string',
@@ -157,18 +157,19 @@ export const CODEACT_GAME_SDK_CHEATSHEET = `
 [CodeAct Sandbox SDK Cheatsheet]
 Inside run_script / skills, write async JS using ONLY the injected \`game\` object + \`log(...args)\` + \`args\`:
   await game.getState() // -> HotObservation
-  await game.query('get_state' | 'inspect_storage' | 'list_recipes' | 'list_tech_and_skills' | 'list_places', args?)
-  await game.call(toolName, args) // supports BOTH 9 compact tools & 48 granular tools:
+  await game.query('get_state' | 'inspect_storage' | 'list_recipes' | 'list_tech_and_skills' | 'list_places' | 'list_facilities', args?)
+  await game.call(toolName, args) // supports BOTH 9 compact tools & granular tools:
     - Compact:
+      game.call('query', { scope: 'state'|'storage'|'recipes'|'tech_skills'|'places'|'facilities', station?, craftableOnly? })
       game.call('explore', { action: 'travel'|'return_home'|'collect'|'scavenge'|'hunt'|'take_loot', placeId?, resourceId?, times?, itemId?, count? })
       game.call('craft_or_cook', { station: 'make'|'cook'|'alchemy'|'magic', recipeId, count? })
-      game.call('camp_facility', { action: 'build'|'upgrade'|'plant'|'harvest_crop'|'set_trap'|'harvest_trap'|'remove_trap'|'brew'|'harvest_brew'|'draw_water'|'toilet'|'sleep', ... })
-      game.call('inventory', { action: 'use'|'equip'|'unequip'|'drop'|'transfer'|'store_materials'|'store_all'|'sort'|'toggle_security'|'set_quick_weapons', ... })
+      game.call('camp_facility', { action: 'build'|'upgrade'|'plant'|'harvest_crop'|'set_trap'|'harvest_trap'|'remove_trap'|'brew'|'harvest_brew'|'draw_water'|'toilet'|'sleep', buildingId?, chainId?, upgradeId?, cropId?, ... })
+      game.call('inventory', { action: 'use'|'equip'|'unequip'|'drop'|'transfer'|'store_materials'|'store_all'|'sort'|'toggle_security'|'set_quick_weapons', itemId?, count?, ... })
       game.call('social_event', { action: 'trade'|'barter'|'feed_tramp'|'town_event'|'resolve_event'|'choose_faction'|'theft', ... })
       game.call('progression', { action: 'research_science'|'learn_skill'|'reincarnate', ... })
       game.call('combat', { action: 'start'|'attack'|'flee'|'use_item', ... })
       game.call('dungeon', { action: 'enter'|'next_room'|'next_stair'|'leave'|'boss' })
-    - Granular aliases also work: 'travel', 'return_home', 'collect', 'craft', 'cook', 'sleep', 'use_item', 'equip_item', 'build', 'learn_skill', 'research_science', 'combat_action', 'dungeon_step', etc.
+    - Granular aliases also work: 'travel', 'return_home', 'collect', 'craft', 'cook', 'sleep', 'use_item', 'equip_item', 'build', 'upgrade_building_chain', 'plant_crop', 'list_facilities', 'learn_skill', 'research_science', 'combat_action', 'dungeon_step', etc.
   await game.runSkill(name, args?) // compose saved Voyager skills (max depth 4)
 `.trim();
 
@@ -194,10 +195,14 @@ export function resolveCompactToolCall(
       recipes: 'list_recipes',
       tech_skills: 'list_tech_and_skills',
       places: 'list_places',
+      facilities: 'list_facilities',
     };
     const target = map[scope];
     if (!target) {
-      return { ok: false, errorReason: `query 参数 scope 无效（收到 "${scope}"，可选：state|storage|recipes|tech_skills|places）` };
+      return {
+        ok: false,
+        errorReason: `query 参数 scope 无效（收到 "${scope}"，可选：state|storage|recipes|tech_skills|places|facilities）`,
+      };
     }
     return { ok: true, targetTool: target, targetArgs: args };
   }

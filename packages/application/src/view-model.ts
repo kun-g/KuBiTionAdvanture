@@ -136,6 +136,7 @@ export interface BuildingUpgradeChainView {
     readonly name: string;
     readonly desc: string;
     readonly timeNeed: number;
+    readonly scienceReq?: string | null;
     readonly requirements: readonly RequirementView[];
     readonly canUpgrade: boolean;
     readonly canExecute: boolean;
@@ -246,6 +247,7 @@ export interface GameViewModel {
       readonly slots: readonly (FarmPlotState & { readonly itemName: string; readonly remainingHours: number })[];
       readonly crops: readonly {
         readonly cropId: string;
+        readonly outputItemId: string;
         readonly name: string;
         readonly yieldAmount: number;
         readonly timeMax: number;
@@ -281,6 +283,7 @@ export interface GameViewModel {
       readonly slots: readonly (AlcoSlotState & { readonly itemName: string; readonly remainingHours: number })[];
       readonly recipes: readonly {
         readonly recipeId: string;
+        readonly outputItemId: string;
         readonly name: string;
         readonly yieldAmount: number;
         readonly timeMax: number;
@@ -783,16 +786,18 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         upgradeLevel,
         displayLabel,
         unlocked,
-        canBuild: state.scene.current === 'home' && unlocked && hasRequiredItems(state, req),
-        canExecute: state.scene.current === 'home' && unlocked && hasRequiredItems(state, req),
+        canBuild: !bState.owned && state.scene.current === 'home' && unlocked && hasRequiredItems(state, req),
+        canExecute: !bState.owned && state.scene.current === 'home' && unlocked && hasRequiredItems(state, req),
         disabledReason:
-          state.scene.current !== 'home'
-            ? '需返回营地'
-            : prereqLabel
-              ? prereqLabel
-              : !hasRequiredItems(state, req)
-                ? '材料不足'
-                : undefined,
+          bState.owned
+            ? '已建成'
+            : state.scene.current !== 'home'
+              ? '需返回营地'
+              : prereqLabel
+                ? prereqLabel
+                : !hasRequiredItems(state, req)
+                  ? '材料不足'
+                  : undefined,
         role,
         ...(prereqLabel ? { prereqLabel } : {}),
       };
@@ -814,6 +819,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
           name: catalog.getItem(nextId)?.name ?? nextId,
           desc: catalog.getItem(nextId)?.desc ?? '设施升级',
           timeNeed: nextDef.timeNeed ?? catalog.balance.DEFAULT_BUILD_TIME ?? 4,
+          scienceReq: nextDef.science ?? null,
           requirements: mapReqList(state, nextDef.require ?? {}, catalog),
           canUpgrade:
             state.scene.current === 'home' &&
@@ -905,6 +911,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         const req = cdef.require ?? {};
         return {
           cropId,
+          outputItemId: cdef.itemGet,
           name: catalog.getItem(cdef.itemGet)?.name ?? cdef.desc?.replace(/^\[|\]$/g, '') ?? cropId,
           yieldAmount: cdef.itemAmount,
           timeMax: cdef.timeMax,
@@ -987,6 +994,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         const req = adef.require ?? {};
         return {
           recipeId,
+          outputItemId: adef.itemGet,
           name: formatAlcoDisplayName(recipeId, adef),
           yieldAmount: adef.itemAmount,
           timeMax: adef.timeMax,

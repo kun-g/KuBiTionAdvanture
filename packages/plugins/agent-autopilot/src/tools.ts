@@ -1,6 +1,7 @@
 import type { GameCommand, GameViewModel, PluginContext } from '@kubition/application';
 import {
   buildHotObservation,
+  queryColdFacilities,
   queryColdPlaces,
   queryColdRecipes,
   queryColdStorage,
@@ -54,6 +55,7 @@ export const READ_ONLY_TOOL_NAMES = new Set<string>([
   'list_recipes',
   'list_tech_and_skills',
   'list_places',
+  'list_facilities',
 ]);
 
 const ERROR_REASONS: Readonly<Record<string, string>> = {
@@ -64,27 +66,58 @@ const ERROR_REASONS: Readonly<Record<string, string>> = {
   INSUFFICIENT_SANITY: '精神值不足',
   INSUFFICIENT_ITEMS: '背包/箱子中对应物品数量不足',
   INSUFFICIENT_FUEL: '冬季取暖燃料不足',
+  BUILDING_ALREADY_BUILT: '该建筑已建成，无需重复建造；如需升级设施请调用 upgrade 或查询 facilities',
+  BUILDING_HAS_NO_UPGRADE_CHAIN: '该建筑没有升级链（农田容量由科研扩建，播种请用 plant）',
+  UPGRADE_ALREADY_MAXED: '该设施已升至最高等级，无需继续升级',
+  UPGRADE_ALREADY_OWNED: '该升级项已完成，请查询 facilities 获取下一级 nextUpgradeId',
+  BASE_BUILDING_NOT_OWNED: '需先建造基础建筑后才能升级',
   BUILDING_PREREQUISITE_LOCKED: '前置建筑尚未建造',
   BUILDING_LOCKED: '关联设施尚未建造',
   SCIENCE_LOCKED: '所需科研技术尚未研发',
   PREREQUISITE_SCIENCE_LOCKED: '前置科研尚未完成',
+  PREREQUISITE_UPGRADE_LOCKED: '需先完成上一级设施升级',
   SCIENCE_ALREADY_COMPLETED: '该科研已完成，无需重复研发',
   EVENT_LOCKED: '前置事件尚未触发',
   PLACE_LOCKED: '该地点尚未解锁',
+  NOT_AT_PLACE: '当前不在目标野外地点（请先 travel 前往或省略 placeId 默认当前地点）',
   RESOURCE_DEPLETED: '该资源已采空（次日再生）',
   MISSING_TOOL: '缺少采集所需工具',
   WINTER_REQUIRES_HEATED_BED: '冬季睡觉需要先研发火炕',
   WINTER_ALCO_FROZEN: '冬季无法酿酒',
+  WINTER_FARM_FROZEN: '冬季无法种植农作物',
   OUT_OF_AMMO: '远程武器弹药不足',
   NOT_IN_COMBAT: '当前不在战斗中',
   SKILL_MAX_LEVEL: '该技能已达最高等级',
   COOLDOWN_ACTIVE: '该设施仍在冷却中',
   WELL_EMPTY: '水井储水量不足',
   BAG_FULL: '背包空间不足',
+  INVALID_COUNT: '数量参数无效（需为 >= 1 的整数）',
 };
 
-export function describeErrorCode(errorCode?: string): string | undefined {
+export function describeErrorCode(errorCode?: string, vm?: GameViewModel): string | undefined {
   if (!errorCode) return undefined;
+  if (vm) {
+    if (errorCode === 'UNKNOWN_UPGRADE') {
+      const examples = vm.upgrades
+        .map((u) =>
+          u.nextUpgrade
+            ? `${u.baseBuildingId}/${u.chainId} -> ${u.nextUpgrade.upgradeId}(${u.nextUpgrade.name})`
+            : `${u.baseBuildingId}(已满级)`
+        )
+        .join('；');
+      return `未知升级项；当前合法升级链与下一级 upgradeId：${examples}（也可直接传 buildingId 自动解析下一级，或调用 query({ scope: "facilities" })）`;
+    }
+    if (errorCode === 'UNKNOWN_CROP') {
+      const cropHints = vm.facilities.farm.crops
+        .map((c) => `${c.cropId}(产出:${c.outputItemId}/${c.name})`)
+        .join('、');
+      return `未知作物；合法 cropId 列表：${cropHints}`;
+    }
+    if (errorCode === 'UNKNOWN_RESOURCE' && vm.placeResources.length > 0) {
+      const resHints = vm.placeResources.map((r) => `${r.resourceId}(${r.name})`).join('、');
+      return `未知资源点；当前地点合法 resourceId：${resHints}`;
+    }
+  }
   return ERROR_REASONS[errorCode] ?? `操作被拒绝 (${errorCode})`;
 }
 
@@ -123,7 +156,7 @@ const AGENT_TOOLS: readonly AgentToolSpec[] = [
     ['notes']
   ),
 
-  // 5 Cold Read-Only Query Tools
+  // 6 Cold Read-Only Query Tools
   makeTool('get_state', 'Fetch the current compact hot observation (vitals, bag, scene focus, recent logs).', {}, [], true),
   makeTool('inspect_storage', 'Inspect all items currently stored inside the camp bigBox storage.', {}, [], true),
   makeTool(
@@ -136,24 +169,33 @@ const AGENT_TOOLS: readonly AgentToolSpec[] = [
     [],
     true
   ),
-  makeTool('list_tech_and_skills', 'List science tech tree and all 16 Academy skills with levels and costs.', {}, [], true),
+  makeTool('list_tech_and_skills', 'List completedScienceIds, available science tech tree, and all 16 Academy skills.', {}, [], true),
   makeTool('list_places', 'List all unlocked world map places, travel hours, and available resources.', {}, [], true),
+  makeTool(
+    'list_facilities',
+    'List unbuilt camp buildings, 5 facility upgrade chains (nextUpgradeId & requirements), farm crops, traps, and brewing recipes.',
+    {},
+    [],
+    true
+  ),
 
   // Movement & Exploration
   makeTool('travel', 'Travel from camp or current place to an unlocked overworld place.', { placeId: { type: 'string', description: 'Target place ID' } }, ['placeId']),
   makeTool('return_home', 'Return to camp from a wilderness place.', {}),
   makeTool(
     'collect',
-    'Collect a resource node at the current place.',
+    'Collect a resource node at the current place (placeId defaults to current wilderness place when omitted).',
     {
-      placeId: { type: 'string', description: 'Current place ID' },
-      resourceId: { type: 'string', description: 'Resource node ID' },
+      placeId: { type: 'string', description: 'Optional place ID (defaults to current place)' },
+      resourceId: { type: 'string', description: 'Resource node ID (or output itemId fallback)' },
       times: { type: 'number', description: 'Number of times to collect (default 1)' },
+      count: { type: 'number', description: 'Alias for times' },
+      itemId: { type: 'string', description: 'Optional output item ID fallback when resourceId is omitted' },
     },
-    ['placeId', 'resourceId']
+    []
   ),
-  makeTool('scavenge', 'Scavenge loose items at the current wilderness place.', { placeId: { type: 'string', description: 'Current place ID' } }, ['placeId']),
-  makeTool('hunt', 'Hunt a monster at the current wilderness place.', { placeId: { type: 'string', description: 'Current place ID' } }, ['placeId']),
+  makeTool('scavenge', 'Scavenge loose items at the current wilderness place.', { placeId: { type: 'string', description: 'Optional current place ID' } }, []),
+  makeTool('hunt', 'Hunt a monster at the current wilderness place.', { placeId: { type: 'string', description: 'Optional current place ID' } }, []),
   makeTool(
     'take_ground_loot',
     'Pick up loot from the ground into the bag.',
@@ -198,19 +240,20 @@ const AGENT_TOOLS: readonly AgentToolSpec[] = [
   makeTool('learn_skill', 'Learn or upgrade one of the 16 skills at the Academy.', { skillId: { type: 'string', description: 'Skill ID' } }, ['skillId']),
 
   // Buildings & Upgrades
-  makeTool('build', 'Build or upgrade a camp building.', { buildingId: { type: 'string', description: 'Building ID' } }, ['buildingId']),
+  makeTool('build', 'Build an unbuilt camp building (one-time construction).', { buildingId: { type: 'string', description: 'Building ID' } }, ['buildingId']),
   makeTool(
     'upgrade_building_chain',
-    'Install a building upgrade chain item (e.g., bed/cooker/box/well/toilet tier).',
+    'Upgrade one of the 5 upgradable facilities (sleepPlace, cooker, bigBox, well, toilet). Accepts buildingId or chainId to auto-resolve next tier.',
     {
+      buildingId: { type: 'string', description: 'Optional base building ID (auto-resolves next tier)' },
       chainId: { type: 'string', description: 'Upgrade chain ID' },
-      upgradeId: { type: 'string', description: 'Upgrade item ID' },
+      upgradeId: { type: 'string', description: 'Next upgrade item ID' },
     },
-    ['chainId', 'upgradeId']
+    []
   ),
 
   // Camp Facilities
-  makeTool('plant_crop', 'Plant a crop in an empty farm plot.', { cropId: { type: 'string', description: 'Crop ID' } }, ['cropId']),
+  makeTool('plant_crop', 'Plant a crop in an empty farm plot (accepts cropId or output itemId like wheat).', { cropId: { type: 'string', description: 'Crop ID or output item ID' } }, ['cropId']),
   makeTool('harvest_crop', 'Harvest a mature farm plot.', { slotId: { type: 'string', description: 'Farm slot ID' } }, ['slotId']),
   makeTool('set_trap', 'Set a hunting or sentry trap at camp.', { trapId: { type: 'string', description: 'Trap recipe ID' } }, ['trapId']),
   makeTool('harvest_trap', 'Harvest a triggered trap.', { slotId: { type: 'string', description: 'Trap slot ID' } }, ['slotId']),
@@ -253,7 +296,15 @@ const AGENT_TOOLS: readonly AgentToolSpec[] = [
   makeTool('attempt_theft', 'Attempt stealth theft at the theft place.', {}),
 
   // Inventory, Equipment, Storage & Sleep
-  makeTool('use_item', 'Consume a food, drink, potion, or skill book from the bag.', { itemId: { type: 'string', description: 'Item ID' } }, ['itemId']),
+  makeTool(
+    'use_item',
+    'Consume a food, drink, potion, or skill book from the bag (supports count >= 1).',
+    {
+      itemId: { type: 'string', description: 'Item ID' },
+      count: { type: 'number', description: 'Optional quantity to consume sequentially (default 1)' },
+    },
+    ['itemId']
+  ),
   makeTool('equip_item', 'Equip a weapon, armor, or accessory.', { itemId: { type: 'string', description: 'Item ID' } }, ['itemId']),
   makeTool(
     'unequip_slot',
@@ -447,6 +498,159 @@ export function estimateToolProfileStats(options?: {
   };
 }
 
+interface NormalizedToolInvocation {
+  readonly ok: boolean;
+  readonly normalizedArgs?: Record<string, unknown>;
+  readonly errorCode?: string;
+  readonly errorReason?: string;
+}
+
+/**
+ * Resolves smart parameter defaults & common LLM aliases dynamically from current ViewModel (zero hardcoded entity IDs):
+ * - Default current wilderness `placeId` on `collect`, `scavenge`, `hunt`;
+ * - `collect` `count` -> `times` alias and `itemId` -> `resourceId` yield matching;
+ * - `plant_crop` output `itemId` -> `cropId` matching;
+ * - `upgrade_building_chain` `buildingId` / `chainId` -> next `chainId + nextUpgradeId` auto-resolution (with explicit error for non-upgradable buildings).
+ */
+function normalizeSmartToolArgs(
+  toolName: string,
+  args: Record<string, unknown>,
+  vm: GameViewModel
+): NormalizedToolInvocation {
+  if (toolName === 'scavenge' || toolName === 'hunt') {
+    const rawPlace = String(args.placeId ?? '').trim();
+    const placeId = rawPlace || (vm.scene.current === 'place' && vm.scene.placeId ? vm.scene.placeId : '');
+    return { ok: true, normalizedArgs: { ...args, placeId } };
+  }
+
+  if (toolName === 'collect') {
+    const rawPlace = String(args.placeId ?? '').trim();
+    const placeId = rawPlace || (vm.scene.current === 'place' && vm.scene.placeId ? vm.scene.placeId : '');
+    const times =
+      args.times !== undefined
+        ? Number(args.times)
+        : args.count !== undefined
+          ? Number(args.count)
+          : 1;
+
+    let resourceId = String(args.resourceId ?? '').trim();
+    const fallbackItemId = String(args.itemId ?? '').trim();
+
+    const matchResourceByItemOrId = (candidate: string): string | null => {
+      if (!candidate) return null;
+      const exact = vm.placeResources.find((r) => r.resourceId === candidate);
+      if (exact) return exact.resourceId;
+      const byYieldCollectable = vm.placeResources.find(
+        (r) => r.canCollect && r.yields.some((y) => y.itemId === candidate || y.name === candidate)
+      );
+      if (byYieldCollectable) return byYieldCollectable.resourceId;
+      const byYieldAny = vm.placeResources.find(
+        (r) => r.yields.some((y) => y.itemId === candidate || y.name === candidate)
+      );
+      return byYieldAny ? byYieldAny.resourceId : null;
+    };
+
+    if (!resourceId && fallbackItemId) {
+      resourceId = matchResourceByItemOrId(fallbackItemId) ?? fallbackItemId;
+    } else if (resourceId && !vm.placeResources.some((r) => r.resourceId === resourceId)) {
+      const resolved = matchResourceByItemOrId(resourceId);
+      if (resolved) resourceId = resolved;
+    }
+
+    return {
+      ok: true,
+      normalizedArgs: {
+        ...args,
+        placeId,
+        resourceId,
+        times,
+      },
+    };
+  }
+
+  if (toolName === 'plant_crop') {
+    const rawCrop = String(args.cropId ?? args.itemId ?? args.recipeId ?? '').trim();
+    const crops = vm.facilities.farm.crops;
+    if (rawCrop && !crops.some((c) => c.cropId === rawCrop)) {
+      const byOutput = crops.find((c) => c.outputItemId === rawCrop || c.name === rawCrop);
+      if (byOutput) {
+        return { ok: true, normalizedArgs: { ...args, cropId: byOutput.cropId } };
+      }
+    }
+    return { ok: true, normalizedArgs: { ...args, cropId: rawCrop } };
+  }
+
+  if (toolName === 'upgrade_building_chain') {
+    const rawBld = String(args.buildingId ?? '').trim();
+    const rawChain = String(args.chainId ?? '').trim();
+    const rawUpg = String(args.upgradeId ?? '').trim();
+
+    // 1. If caller gave a concrete nextUpgradeId (possibly omitting chainId or putting baseBuildingId in chainId)
+    if (rawUpg) {
+      const byNextUpg = vm.upgrades.find((u) => u.nextUpgrade?.upgradeId === rawUpg);
+      if (byNextUpg && (!rawChain || rawChain === byNextUpg.baseBuildingId || rawChain === byNextUpg.chainId)) {
+        return {
+          ok: true,
+          normalizedArgs: {
+            ...args,
+            chainId: byNextUpg.chainId,
+            upgradeId: rawUpg,
+          },
+        };
+      }
+    }
+
+    // 2. Check if caller passed buildingId or chainId (or put buildingId/chainId inside upgradeId)
+    const candidates = [rawChain, rawBld, rawUpg].filter(Boolean);
+    for (const cand of candidates) {
+      const chain = vm.upgrades.find((u) => u.chainId === cand || u.baseBuildingId === cand);
+      if (chain && (!rawUpg || rawUpg === chain.baseBuildingId || rawUpg === chain.chainId)) {
+        if (!chain.nextUpgrade) {
+          return {
+            ok: false,
+            errorCode: 'UPGRADE_ALREADY_MAXED',
+            errorReason: `设施「${chain.baseBuildingName}」已升至最高等级（Lv.${chain.currentLevel}/${chain.maxLevel}），无需继续升级`,
+          };
+        }
+        return {
+          ok: true,
+          normalizedArgs: {
+            ...args,
+            chainId: chain.chainId,
+            upgradeId: chain.nextUpgrade.upgradeId,
+          },
+        };
+      }
+    }
+
+    // 3. Check if caller attempted to upgrade a one-time building that has no upgrade chain
+    for (const cand of candidates) {
+      const nonUpgradable = vm.camp.find((b) => !b.hasUpgradeChain && b.buildingId === cand);
+      if (nonUpgradable) {
+        const reason =
+          nonUpgradable.role === 'farm'
+            ? `该建筑（${nonUpgradable.name}）没有升级链（农田容量由科研扩建，播种请用 plant）`
+            : `该建筑（${nonUpgradable.name}）没有升级链（仅 ${vm.upgrades.map((u) => u.baseBuildingId).join('/')} 支持 upgrade；如需扩建功能请查科研或 facilities）`;
+        return {
+          ok: false,
+          errorCode: 'BUILDING_HAS_NO_UPGRADE_CHAIN',
+          errorReason: reason,
+        };
+      }
+    }
+
+    // 4. Normalize baseBuildingId passed in chainId alongside an explicit upgradeId (e.g. already-owned upgradeId)
+    if (rawChain) {
+      const chain = vm.upgrades.find((u) => u.baseBuildingId === rawChain);
+      if (chain) {
+        return { ok: true, normalizedArgs: { ...args, chainId: chain.chainId, upgradeId: rawUpg } };
+      }
+    }
+  }
+
+  return { ok: true, normalizedArgs: args };
+}
+
 function buildCommandFromTool(toolName: string, args: Record<string, unknown>): GameCommand | null {
   switch (toolName) {
     case 'travel':
@@ -637,7 +841,7 @@ export function invokeAgentTool(
     };
   }
 
-  // 1. Handle 5 Cold Read-Only Tools (allowed even when human-paused)
+  // 1. Handle 6 Cold Read-Only Tools (allowed even when human-paused)
   if (READ_ONLY_TOOL_NAMES.has(toolName)) {
     const vm = ctx.getViewModel();
     const hot = snapHot(vm);
@@ -663,6 +867,9 @@ export function invokeAgentTool(
     if (toolName === 'list_places') {
       return { ok: true, data: queryColdPlaces(vm), hotObservation: hot };
     }
+    if (toolName === 'list_facilities') {
+      return { ok: true, data: queryColdFacilities(vm), hotObservation: hot };
+    }
   }
 
   // 2. Human pause guardrail intercepts all write commands
@@ -675,26 +882,90 @@ export function invokeAgentTool(
     };
   }
 
-  // 3. Dispatch GameCommand and immediately attach fresh hotObservation
-  const cmd = buildCommandFromTool(toolName, args);
+  // 3. Smart argument defaults & alias resolution
+  const preVm = ctx.getViewModel();
+  const normalized = normalizeSmartToolArgs(toolName, args, preVm);
+  if (!normalized.ok) {
+    return {
+      ok: false,
+      errorCode: normalized.errorCode ?? 'INVALID_TOOL_ACTION',
+      errorReason: normalized.errorReason ?? describeErrorCode(normalized.errorCode, preVm),
+      hotObservation: snapHot(preVm),
+    };
+  }
+  const effectiveArgs = normalized.normalizedArgs ?? args;
+
+  // 4. Multi-use batch consumption for use_item (`count > 1`)
+  if (toolName === 'use_item' && effectiveArgs.count !== undefined) {
+    const rawCount = Math.floor(Number(effectiveArgs.count));
+    if (!Number.isFinite(rawCount) || rawCount < 1) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_COUNT',
+        errorReason: describeErrorCode('INVALID_COUNT', preVm),
+        hotObservation: snapHot(preVm),
+      };
+    }
+    const targetCount = Math.min(50, rawCount);
+    const itemId = String(effectiveArgs.itemId ?? '');
+    let usedCount = 0;
+    let stoppedErrorCode: string | undefined;
+
+    for (let i = 0; i < targetCount; i++) {
+      const stepRes = ctx.dispatch({ type: 'USE_ITEM', itemId });
+      if (!stepRes.ok) {
+        stoppedErrorCode = stepRes.errorCode ?? 'COMMAND_REJECTED';
+        break;
+      }
+      usedCount += 1;
+      if (ctx.getViewModel().dead) break;
+    }
+
+    const freshVm = ctx.getViewModel();
+    const freshLogs = options?.getRecentLogs ? options.getRecentLogs() : logs;
+    const freshHot = buildHotObservation(freshVm, freshLogs, lastIdx, options?.obsConfig);
+
+    if (usedCount === 0) {
+      return {
+        ok: false,
+        errorCode: stoppedErrorCode ?? 'COMMAND_REJECTED',
+        errorReason: describeErrorCode(stoppedErrorCode, freshVm),
+        hotObservation: freshHot,
+      };
+    }
+    return {
+      ok: true,
+      data: {
+        itemId,
+        requestedCount: targetCount,
+        usedCount,
+        ...(stoppedErrorCode ? { stoppedReason: stoppedErrorCode } : {}),
+      },
+      hotObservation: freshHot,
+    };
+  }
+
+  // 5. Dispatch GameCommand and immediately attach fresh hotObservation
+  const cmd = buildCommandFromTool(toolName, effectiveArgs);
   if (!cmd) {
     const errorCode = `UNKNOWN_AGENT_TOOL:${toolName}`;
     return {
       ok: false,
       errorCode,
       errorReason: `未知工具名称：${toolName}`,
-      hotObservation: snapHot(ctx.getViewModel()),
+      hotObservation: snapHot(preVm),
     };
   }
 
   const res = ctx.dispatch(cmd);
+  const freshVm = ctx.getViewModel();
   const freshLogs = options?.getRecentLogs ? options.getRecentLogs() : logs;
-  const freshHot = buildHotObservation(ctx.getViewModel(), freshLogs, lastIdx, options?.obsConfig);
+  const freshHot = buildHotObservation(freshVm, freshLogs, lastIdx, options?.obsConfig);
   if (!res.ok) {
     return {
       ok: false,
       errorCode: res.errorCode ?? 'COMMAND_REJECTED',
-      errorReason: describeErrorCode(res.errorCode),
+      errorReason: describeErrorCode(res.errorCode, freshVm),
       hotObservation: freshHot,
     };
   }

@@ -1,6 +1,7 @@
 import type { GameCommand, GamePluginPort, GameViewModel, PluginContext } from '@kubition/application';
 import {
   buildHotObservation,
+  queryColdFacilities,
   queryColdPlaces,
   queryColdRecipes,
   queryColdStorage,
@@ -66,6 +67,7 @@ import {
 
 export {
   buildHotObservation,
+  queryColdFacilities,
   queryColdPlaces,
   queryColdRecipes,
   queryColdStorage,
