@@ -370,3 +370,21 @@ export function createAgentAutopilotPlugin(options?: {
     },
   };
 }
+
+export {
+  createBrowserWorkerSandbox,
+  DEFAULT_MAX_SKILL_DEPTH,
+  DEFAULT_SCRIPT_MAX_ACTIONS,
+  DEFAULT_SCRIPT_TIMEOUT_MS,
+  HARD_SCRIPT_MAX_ACTIONS,
+  type ScriptExecutionRequest,
+  type ScriptExecutionResult,
+  type ScriptExecutionRpcBridge,
+  type ScriptSandboxPort,
+} from './sandbox.js';
+export {
+  createSkillLibrary,
+  type AgentSkillRecord,
+  type AgentSkillSummary,
+  type SkillLibrary,
+} from './skill-library.js';

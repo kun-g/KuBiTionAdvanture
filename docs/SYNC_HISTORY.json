@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.41",
+      "release": "kubition-m54-sandbox-anti-cheat-and-voyager-skills.zip",
+      "syncedAt": "2026-12-08T06:07:42.648Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/46",
+      "notes": "M54: Anti-Cheat Isolated Script Sandbox & Voyager Skill Library"
+    },
+    {
       "version": "v0.1.40",
       "release": "kubition-m53-agent-lab-notes-trajectory-bench.zip",
       "syncedAt": "2026-12-08T06:02:40.567Z",

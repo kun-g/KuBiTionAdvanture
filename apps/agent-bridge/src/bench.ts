@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createGameEngine, type PluginContext } from '@kubition/application';
 import { createClassicCatalog } from '@kubition/content-classic';
+import { createNodeWorkerSandbox } from './node-sandbox.js';
 import {
   createLlmAgentRunner,
+  type AgentSkillRecord,
   type FetchLike,
   type SafetyGuardrails,
   type TrajectoryEntry,
@@ -21,6 +23,10 @@ export interface HeadlessBenchmarkOptions {
   readonly systemPrompt?: string;
   readonly temperature?: number;
   readonly maxWindowTurns?: number;
+  readonly enableScripts?: boolean;
+  readonly enableSkills?: boolean;
+  readonly scriptTimeoutMs?: number;
+  readonly scriptMaxActions?: number;
   readonly outPath?: string;
   readonly guardrails?: Partial<SafetyGuardrails>;
   readonly fetchFn?: FetchLike;
@@ -32,6 +38,7 @@ export interface HeadlessBenchmarkResult {
   readonly stopReason: string;
   readonly summary: TrajectorySummary;
   readonly trajectory: readonly TrajectoryEntry[];
+  readonly skills: readonly AgentSkillRecord[];
   readonly jsonl: string;
 }
 
@@ -100,8 +107,13 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
       temperature: options.temperature ?? 0.2,
       maxWindowTurns: options.maxWindowTurns ?? 6,
       maxSteps: Math.max(1, options.maxSteps),
+      enableScripts: Boolean(options.enableScripts),
+      enableSkills: Boolean(options.enableSkills),
+      scriptTimeoutMs: options.scriptTimeoutMs,
+      scriptMaxActions: options.scriptMaxActions,
       stepIntervalMs: 0,
     },
+    sandbox: createNodeWorkerSandbox(),
     guardrails,
     getRecentLogs: () => recentLogs,
     fetchFn: options.fetchFn,
@@ -128,6 +140,7 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
   }
 
   const trajectory = runner.getTrajectory();
+  const skills = runner.getSkills();
   const summary = runner.summarizeTrajectory();
   const jsonl = runner.exportTrajectoryJsonl();
 
@@ -142,6 +155,7 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
     stopReason,
     summary,
     trajectory,
+    skills,
     jsonl,
   };
 }

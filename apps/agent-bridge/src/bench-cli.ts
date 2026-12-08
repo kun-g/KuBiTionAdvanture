@@ -12,6 +12,10 @@ function parseCliArgs(argv: readonly string[]): {
   promptFile?: string;
   temperature: number;
   window: number;
+  enableScripts: boolean;
+  enableSkills: boolean;
+  scriptTimeoutMs?: number;
+  scriptMaxActions?: number;
   outPath?: string;
 } {
   let seed: string | undefined;
@@ -24,6 +28,10 @@ function parseCliArgs(argv: readonly string[]): {
   let promptFile: string | undefined;
   let temperature = 0.2;
   let window = 6;
+  let enableScripts = false;
+  let enableSkills = false;
+  let scriptTimeoutMs: number | undefined;
+  let scriptMaxActions: number | undefined;
   let outPath: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
@@ -39,10 +47,14 @@ function parseCliArgs(argv: readonly string[]): {
     else if (a === '--prompt-file' && next) { promptFile = next; i++; }
     else if (a === '--temperature' && next) { temperature = Number(next); i++; }
     else if (a === '--window' && next) { window = Math.max(1, Number(next) || 6); i++; }
+    else if (a === '--enable-scripts') { enableScripts = true; }
+    else if (a === '--enable-skills') { enableSkills = true; }
+    else if (a === '--script-timeout-ms' && next) { scriptTimeoutMs = Number(next); i++; }
+    else if (a === '--script-max-actions' && next) { scriptMaxActions = Number(next); i++; }
     else if (a === '--out' && next) { outPath = next; i++; }
   }
 
-  return { seed, savePath, baseUrl, apiKey, model, maxSteps, goal, promptFile, temperature, window, outPath };
+  return { seed, savePath, baseUrl, apiKey, model, maxSteps, goal, promptFile, temperature, window, enableScripts, enableSkills, scriptTimeoutMs, scriptMaxActions, outPath };
 }
 
 async function main(): Promise<void> {
@@ -64,6 +76,10 @@ async function main(): Promise<void> {
     systemPrompt,
     temperature: args.temperature,
     maxWindowTurns: args.window,
+    enableScripts: args.enableScripts,
+    enableSkills: args.enableSkills,
+    scriptTimeoutMs: args.scriptTimeoutMs,
+    scriptMaxActions: args.scriptMaxActions,
     outPath: args.outPath,
     onStep: (entry) => {
       console.log(

@@ -1,6 +1,20 @@
 import type { GameViewModel, PluginContext } from '@kubition/application';
 import { buildHotObservation, type HotObservation } from './observation.js';
-import { invokeAgentTool, listOpenAiTools, type AgentToolResult } from './tools.js';
+import { invokeAgentTool, listOpenAiTools, READ_ONLY_TOOL_NAMES, type AgentToolResult } from './tools.js';
+import {
+  createBrowserWorkerSandbox,
+  DEFAULT_MAX_SKILL_DEPTH,
+  DEFAULT_SCRIPT_MAX_ACTIONS,
+  DEFAULT_SCRIPT_TIMEOUT_MS,
+  HARD_SCRIPT_MAX_ACTIONS,
+  type ScriptExecutionRpcBridge,
+  type ScriptSandboxPort,
+} from './sandbox.js';
+import {
+  createSkillLibrary,
+  type AgentSkillRecord,
+  type SkillLibrary,
+} from './skill-library.js';
 
 export interface SafetyGuardrails {
   readonly pauseOnDeath: boolean;
@@ -38,6 +52,10 @@ export interface LlmClientConfig {
   readonly temperature?: number;
   readonly maxWindowTurns?: number;
   readonly maxSteps?: number;
+  readonly enableScripts?: boolean;
+  readonly enableSkills?: boolean;
+  readonly scriptTimeoutMs?: number;
+  readonly scriptMaxActions?: number;
 }
 
 export interface TokenUsage {
@@ -61,6 +79,7 @@ export interface TrajectoryEntry {
   readonly latencyMs: number;
   readonly tokenUsage: TokenUsage;
   readonly notes: string;
+  readonly skillEvent?: { readonly action: 'saved' | 'deleted' | 'ran'; readonly name: string; readonly version?: number };
   readonly hotObservation: HotObservation;
 }
 
@@ -77,12 +96,14 @@ export interface TrajectorySummary {
   readonly completionTokens: number;
   readonly totalTokens: number;
   readonly finalNotes: string;
+  readonly skillsCount: number;
 }
 
 export function summarizeTrajectory(
   entries: readonly TrajectoryEntry[],
   finalVm: GameViewModel,
-  finalNotes = ''
+  finalNotes = '',
+  skillsCount = 0
 ): TrajectorySummary {
   let totalLatencyMs = 0;
   let promptTokens = 0;
@@ -107,11 +128,19 @@ export function summarizeTrajectory(
     completionTokens,
     totalTokens,
     finalNotes,
+    skillsCount,
   };
 }
 
-export function exportTrajectoryJsonl(entries: readonly TrajectoryEntry[]): string {
-  return entries.map((e) => JSON.stringify(e)).join('\n') + (entries.length > 0 ? '\n' : '');
+export function exportTrajectoryJsonl(
+  entries: readonly TrajectoryEntry[],
+  skillsSnapshot?: readonly AgentSkillRecord[]
+): string {
+  const lines = entries.map((e) => JSON.stringify(e));
+  if (skillsSnapshot && skillsSnapshot.length > 0) {
+    lines.push(JSON.stringify({ type: 'skill_library_snapshot', skills: skillsSnapshot }));
+  }
+  return lines.join('\n') + (lines.length > 0 ? '\n' : '');
 }
 
 export interface AgentLogEntry {
@@ -154,6 +183,8 @@ export interface LlmAgentRunner {
   getNotes(): string;
   setNotes(next: string): void;
   clearNotes(): void;
+  getSkills(): readonly AgentSkillRecord[];
+  clearSkills(): void;
   getTrajectory(): readonly TrajectoryEntry[];
   clearTrajectory(): void;
   summarizeTrajectory(): TrajectorySummary;
@@ -171,16 +202,21 @@ export function createLlmAgentRunner(options: {
   readonly ctx: PluginContext;
   readonly config: LlmClientConfig;
   readonly guardrails?: Partial<SafetyGuardrails>;
+  readonly sandbox?: ScriptSandboxPort;
+  readonly skillLibrary?: SkillLibrary;
   readonly getRecentLogs?: () => readonly string[];
   readonly fetchFn?: FetchLike;
   readonly onLog?: (entry: AgentLogEntry) => void;
   readonly onPause?: (reason: string, vm: GameViewModel) => void;
   readonly onStatusChange?: (running: boolean) => void;
   readonly onNotesChange?: (notes: string) => void;
+  readonly onSkillsChange?: (skills: readonly AgentSkillRecord[]) => void;
   readonly onTrajectoryUpdate?: (summary: TrajectorySummary) => void;
 }): LlmAgentRunner {
   let config: LlmClientConfig = { ...options.config };
   let guardrails: SafetyGuardrails = { ...DEFAULT_SAFETY_GUARDRAILS, ...(options.guardrails ?? {}) };
+  const sandbox: ScriptSandboxPort = options.sandbox ?? createBrowserWorkerSandbox();
+  const skills: SkillLibrary = options.skillLibrary ?? createSkillLibrary();
   let running = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stepping = false;
@@ -206,12 +242,66 @@ export function createLlmAgentRunner(options: {
     options.onStatusChange?.(false);
   };
 
+  const buildRpcBridge = (): ScriptExecutionRpcBridge => ({
+    async getState() {
+      const logs = options.getRecentLogs ? options.getRecentLogs() : [];
+      const hot = buildHotObservation(options.ctx.getViewModel(), logs, lastLogIndex);
+      lastLogIndex = hot.nextLogIndex;
+      return hot;
+    },
+    async query(toolName, args) {
+      if (!READ_ONLY_TOOL_NAMES.has(toolName)) {
+        const logs = options.getRecentLogs ? options.getRecentLogs() : [];
+        return {
+          ok: false,
+          errorCode: 'NOT_READ_ONLY_TOOL',
+          errorReason: `game.query 仅允许调用只读工具（拒绝 ${toolName}）`,
+          hotObservation: buildHotObservation(options.ctx.getViewModel(), logs, lastLogIndex),
+        };
+      }
+      const res = invokeAgentTool(options.ctx, toolName, args, {
+        getRecentLogs: options.getRecentLogs,
+        lastLogIndex,
+      });
+      lastLogIndex = res.hotObservation.nextLogIndex;
+      return res;
+    },
+    async call(toolName, args) {
+      const res = invokeAgentTool(options.ctx, toolName, args, {
+        getRecentLogs: options.getRecentLogs,
+        lastLogIndex,
+        onUpdateNotes: (nextNotes) => {
+          notes = nextNotes;
+          options.onNotesChange?.(notes);
+        },
+      });
+      lastLogIndex = res.hotObservation.nextLogIndex;
+      return res;
+    },
+    checkGuardrail() {
+      return checkSafetyGuardrails(options.ctx.getViewModel(), guardrails);
+    },
+    getSkillCode(name) {
+      return skills.getSkill(name)?.code ?? null;
+    },
+    recordSkillOutcome(name, ok) {
+      skills.recordOutcome(name, ok);
+      options.onSkillsChange?.(skills.snapshot());
+    },
+  });
+
   const buildDefaultSystemPrompt = () =>
     [
       'You are an autonomous survival-game agent playing KuBiTionAdvanture (超苦逼冒险者).',
       `Current player goal: ${config.goal || 'Survive, gather resources, keep vitals healthy, and progress steadily.'}`,
       'Rules: Always call exactly one tool per turn. Use cold query tools (list_recipes, list_places, inspect_storage, list_tech_and_skills) only when needed; every action tool already returns the updated hotObservation.',
       'You may call update_notes({ notes }) at any time (0 game time cost) to maintain your long-term plan, missing materials list, and risk rules across turns.',
+      ...(config.enableScripts
+        ? ['You have run_script({ code, maxActions? }) to orchestrate multi-step tool calls cleanly inside an isolated sandbox using await game.getState()/query()/call()/runSkill().']
+        : []),
+      ...(config.enableSkills
+        ? ['You have a Voyager Skill Library (save_skill, run_skill, get_skill, delete_skill). Save reusable multi-step routines as skills and iterate on them by version.']
+        : []),
       'Be concise in your thought (1 short Chinese sentence) before calling the tool.',
     ].join('\n');
 
@@ -226,6 +316,11 @@ export function createLlmAgentRunner(options: {
       ? `${basePrompt}\n\n[模型自管笔记 / Scratchpad]\n${notes.trim()}`
       : basePrompt;
 
+    const hotPayload: Record<string, unknown> = { ...hot };
+    if (config.enableSkills) {
+      hotPayload.skillLibrary = skills.listSummaries();
+    }
+
     const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
       { role: 'system', content: systemContent },
     ];
@@ -235,10 +330,213 @@ export function createLlmAgentRunner(options: {
     }
     messages.push({
       role: 'user',
-      content: `当前热状态摘要：\n${JSON.stringify(hot)}`,
+      content: `当前热状态摘要：\n${JSON.stringify(hotPayload)}`,
     });
     return messages;
   };
+
+  async function executeToolCall(
+    toolName: string,
+    parsedArgs: Record<string, unknown>
+  ): Promise<{
+    readonly toolResult: AgentToolResult;
+    readonly skillEvent?: TrajectoryEntry['skillEvent'];
+  }> {
+    const snapHot = () => {
+      const logs = options.getRecentLogs ? options.getRecentLogs() : [];
+      const h = buildHotObservation(options.ctx.getViewModel(), logs, lastLogIndex);
+      lastLogIndex = h.nextLogIndex;
+      return h;
+    };
+
+    if (toolName === 'run_script') {
+      if (!config.enableScripts) {
+        return {
+          toolResult: {
+            ok: false,
+            errorCode: 'SCRIPTS_DISABLED',
+            errorReason: '当前实验未开启脚本编排（enableScripts=false）',
+            hotObservation: snapHot(),
+          },
+        };
+      }
+      const code = String(parsedArgs.code ?? '');
+      const reqMaxActions = Math.max(
+        1,
+        Math.min(
+          HARD_SCRIPT_MAX_ACTIONS,
+          Number(parsedArgs.maxActions ?? config.scriptMaxActions ?? DEFAULT_SCRIPT_MAX_ACTIONS)
+        )
+      );
+      const execRes = await sandbox.execute(
+        {
+          code,
+          timeoutMs: config.scriptTimeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS,
+          maxActions: reqMaxActions,
+          maxSkillDepth: DEFAULT_MAX_SKILL_DEPTH,
+        },
+        buildRpcBridge()
+      );
+      return {
+        toolResult: {
+          ok: execRes.ok,
+          ...(execRes.errorReason ? { errorCode: execRes.terminatedBy ?? 'SCRIPT_ERROR', errorReason: execRes.errorReason } : {}),
+          data: {
+            value: execRes.value,
+            logs: execRes.logs,
+            actionsExecuted: execRes.actionsExecuted,
+            terminatedBy: execRes.terminatedBy,
+          },
+          hotObservation: execRes.hotObservation ?? snapHot(),
+        },
+      };
+    }
+
+    if (toolName === 'save_skill') {
+      if (!config.enableSkills) {
+        return {
+          toolResult: {
+            ok: false,
+            errorCode: 'SKILLS_DISABLED',
+            errorReason: '当前实验未开启 Voyager 技能库（enableSkills=false）',
+            hotObservation: snapHot(),
+          },
+        };
+      }
+      const name = String(parsedArgs.name ?? '').trim();
+      const description = String(parsedArgs.description ?? '');
+      const code = String(parsedArgs.code ?? '');
+      if (!name || !code.trim()) {
+        return {
+          toolResult: {
+            ok: false,
+            errorCode: 'INVALID_SKILL_INPUT',
+            errorReason: 'save_skill 需要非空的 name 与 code',
+            hotObservation: snapHot(),
+          },
+        };
+      }
+      const rec = skills.saveSkill({ name, description, code });
+      options.onSkillsChange?.(skills.snapshot());
+      return {
+        toolResult: {
+          ok: true,
+          data: { name: rec.name, version: rec.version, description: rec.description },
+          hotObservation: snapHot(),
+        },
+        skillEvent: { action: 'saved', name: rec.name, version: rec.version },
+      };
+    }
+
+    if (toolName === 'get_skill') {
+      const name = String(parsedArgs.name ?? '').trim();
+      const rec = skills.getSkill(name);
+      if (!rec) {
+        return {
+          toolResult: {
+            ok: false,
+            errorCode: 'SKILL_NOT_FOUND',
+            errorReason: `未找到技能：${name}`,
+            hotObservation: snapHot(),
+          },
+        };
+      }
+      return {
+        toolResult: {
+          ok: true,
+          data: { ...rec },
+          hotObservation: snapHot(),
+        },
+      };
+    }
+
+    if (toolName === 'delete_skill') {
+      const name = String(parsedArgs.name ?? '').trim();
+      const deleted = skills.deleteSkill(name);
+      if (deleted) options.onSkillsChange?.(skills.snapshot());
+      return {
+        toolResult: {
+          ok: deleted,
+          ...(deleted ? {} : { errorCode: 'SKILL_NOT_FOUND', errorReason: `未找到技能：${name}` }),
+          data: { name, deleted },
+          hotObservation: snapHot(),
+        },
+        ...(deleted ? { skillEvent: { action: 'deleted' as const, name } } : {}),
+      };
+    }
+
+    if (toolName === 'run_skill') {
+      if (!config.enableSkills) {
+        return {
+          toolResult: {
+            ok: false,
+            errorCode: 'SKILLS_DISABLED',
+            errorReason: '当前实验未开启 Voyager 技能库（enableSkills=false）',
+            hotObservation: snapHot(),
+          },
+        };
+      }
+      const name = String(parsedArgs.name ?? '').trim();
+      const rec = skills.getSkill(name);
+      if (!rec) {
+        return {
+          toolResult: {
+            ok: false,
+            errorCode: 'SKILL_NOT_FOUND',
+            errorReason: `未找到技能：${name}`,
+            hotObservation: snapHot(),
+          },
+        };
+      }
+      const skillArgs = (parsedArgs.args && typeof parsedArgs.args === 'object' ? parsedArgs.args : {}) as Record<string, unknown>;
+      const reqMaxActions = Math.max(
+        1,
+        Math.min(
+          HARD_SCRIPT_MAX_ACTIONS,
+          Number(parsedArgs.maxActions ?? config.scriptMaxActions ?? DEFAULT_SCRIPT_MAX_ACTIONS)
+        )
+      );
+      const execRes = await sandbox.execute(
+        {
+          code: rec.code,
+          args: skillArgs,
+          timeoutMs: config.scriptTimeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS,
+          maxActions: reqMaxActions,
+          maxSkillDepth: DEFAULT_MAX_SKILL_DEPTH,
+        },
+        buildRpcBridge()
+      );
+      skills.recordOutcome(rec.name, execRes.ok);
+      options.onSkillsChange?.(skills.snapshot());
+      return {
+        toolResult: {
+          ok: execRes.ok,
+          ...(execRes.errorReason ? { errorCode: execRes.terminatedBy ?? 'SKILL_ERROR', errorReason: execRes.errorReason } : {}),
+          data: {
+            skill: rec.name,
+            version: rec.version,
+            value: execRes.value,
+            logs: execRes.logs,
+            actionsExecuted: execRes.actionsExecuted,
+            terminatedBy: execRes.terminatedBy,
+          },
+          hotObservation: execRes.hotObservation ?? snapHot(),
+        },
+        skillEvent: { action: 'ran', name: rec.name, version: rec.version },
+      };
+    }
+
+    const res = invokeAgentTool(options.ctx, toolName, parsedArgs, {
+      getRecentLogs: options.getRecentLogs,
+      lastLogIndex,
+      onUpdateNotes: (nextNotes) => {
+        notes = nextNotes;
+        options.onNotesChange?.(notes);
+      },
+    });
+    lastLogIndex = res.hotObservation.nextLogIndex;
+    return { toolResult: res };
+  }
 
   async function stepOnce(): Promise<LlmStepResult> {
     if (stepping) return { status: 'idle', reason: 'STEP_IN_PROGRESS' };
@@ -246,7 +544,6 @@ export function createLlmAgentRunner(options: {
     try {
       const vm = options.ctx.getViewModel();
 
-      // Check maxSteps experiment limit first
       if (config.maxSteps && config.maxSteps > 0 && trajectory.length >= config.maxSteps) {
         pause();
         emitLog('guardrail', `已达实验最大步数上限（${config.maxSteps} 步），自动暂停：MAX_STEPS_REACHED`);
@@ -280,7 +577,10 @@ export function createLlmAgentRunner(options: {
         body: JSON.stringify({
           model: config.model,
           messages: buildMessages(hot),
-          tools: listOpenAiTools(),
+          tools: listOpenAiTools({
+            enableScripts: config.enableScripts,
+            enableSkills: config.enableSkills,
+          }),
           tool_choice: 'auto',
           temperature: config.temperature ?? 0.2,
         }),
@@ -343,7 +643,7 @@ export function createLlmAgentRunner(options: {
           hotObservation: hot,
         };
         trajectory.push(entry);
-        options.onTrajectoryUpdate?.(summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes));
+        options.onTrajectoryUpdate?.(summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes, skills.snapshot().length));
         history.push({ thought, action: 'none', outcome: '未调用工具' });
         return { status: 'idle', thought, entry, reason: 'NO_TOOL_CALL' };
       }
@@ -357,20 +657,12 @@ export function createLlmAgentRunner(options: {
         }
       }
 
-      const toolResult = invokeAgentTool(options.ctx, toolCall.name, parsedArgs, {
-        getRecentLogs: options.getRecentLogs,
-        lastLogIndex,
-        onUpdateNotes: (nextNotes) => {
-          notes = nextNotes;
-          options.onNotesChange?.(notes);
-        },
-      });
-      lastLogIndex = toolResult.hotObservation.nextLogIndex;
+      const { toolResult, skillEvent } = await executeToolCall(toolCall.name, parsedArgs);
 
       const outcomeText = toolResult.ok
         ? `成功 (${toolCall.name})`
         : `失败：${toolResult.errorReason ?? toolResult.errorCode ?? '未知错误'}`;
-      emitLog('action', `${toolCall.name}(${JSON.stringify(parsedArgs)}) -> ${outcomeText}`);
+      emitLog('action', `${toolCall.name}(${JSON.stringify(parsedArgs).slice(0, 120)}) -> ${outcomeText}`);
 
       const afterHot = toolResult.hotObservation;
       const entry: TrajectoryEntry = {
@@ -388,14 +680,15 @@ export function createLlmAgentRunner(options: {
         latencyMs,
         tokenUsage,
         notes,
+        ...(skillEvent ? { skillEvent } : {}),
         hotObservation: afterHot,
       };
       trajectory.push(entry);
-      options.onTrajectoryUpdate?.(summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes));
+      options.onTrajectoryUpdate?.(summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes, skills.snapshot().length));
 
       history.push({
         thought,
-        action: `${toolCall.name}(${JSON.stringify(parsedArgs)})`,
+        action: `${toolCall.name}(${JSON.stringify(parsedArgs).slice(0, 120)})`,
         outcome: outcomeText,
       });
       const maxTurns = Math.max(1, config.maxWindowTurns ?? 6);
@@ -465,12 +758,17 @@ export function createLlmAgentRunner(options: {
       notes = '';
       options.onNotesChange?.('');
     },
+    getSkills: () => skills.snapshot(),
+    clearSkills() {
+      skills.clear();
+      options.onSkillsChange?.([]);
+    },
     getTrajectory: () => [...trajectory],
     clearTrajectory() {
       trajectory.length = 0;
-      options.onTrajectoryUpdate?.(summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes));
+      options.onTrajectoryUpdate?.(summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes, skills.snapshot().length));
     },
-    summarizeTrajectory: () => summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes),
-    exportTrajectoryJsonl: () => exportTrajectoryJsonl(trajectory),
+    summarizeTrajectory: () => summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes, skills.snapshot().length),
+    exportTrajectoryJsonl: () => exportTrajectoryJsonl(trajectory, skills.snapshot()),
   };
 }
