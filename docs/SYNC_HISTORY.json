@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.44",
+      "release": "kubition-m60-transactional-log-aggregation-and-timeline.zip",
+      "syncedAt": "2026-12-08T10:34:43.799Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/49",
+      "notes": "M58: Direct LLM Protocol Fixes (Cold Query Data Return, Native tool_calls History & Chinese recentLogs)；M60: Transactional Log Aggregation, Alert Stratification, Consecutive Folding & Timeline"
+    },
+    {
       "version": "v0.1.43",
       "release": "kubition-m59-concurrent-scratchpad-and-tool-call-pairing.zip",
       "syncedAt": "2026-12-08T09:08:30.401Z",

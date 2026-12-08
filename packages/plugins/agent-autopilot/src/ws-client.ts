@@ -28,8 +28,8 @@ export function createBrowserBridgeClient(options: BrowserBridgeClientOptions): 
 
   const internalLogs: string[] = [];
   if (!options.getRecentLogs) {
-    options.ctx.subscribe((vm, events) => {
-      const formatted = formatEventsForAgentLogs(events, vm.nameLookup);
+    options.ctx.subscribe((vm, events, command) => {
+      const formatted = formatEventsForAgentLogs(events, vm.nameLookup, vm, command);
       if (formatted.length > 0) {
         internalLogs.push(...formatted);
         if (internalLogs.length > 120) {

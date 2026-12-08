@@ -7,7 +7,7 @@ import type { GameViewModel } from '../view-model.js';
 export interface PluginContext {
   getViewModel(): GameViewModel;
   dispatch(command: GameCommand): CommandResult;
-  subscribe(listener: (vm: GameViewModel, events: readonly DomainEvent[]) => void): () => void;
+  subscribe(listener: (vm: GameViewModel, events: readonly DomainEvent[], command?: GameCommand) => void): () => void;
   getState?(): Readonly<WorldState>;
   loadState?(state: WorldState): void;
   getCatalog?(): ContentCatalogPort;

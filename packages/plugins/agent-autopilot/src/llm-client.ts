@@ -573,8 +573,8 @@ export function createLlmAgentRunner(options: {
   // Fallback formatted Chinese log stream when caller does not supply getRecentLogs
   const internalRecentLogs: string[] = [];
   if (!options.getRecentLogs) {
-    options.ctx.subscribe((vm, events) => {
-      const formatted = formatEventsForAgentLogs(events, vm.nameLookup);
+    options.ctx.subscribe((vm, events, command) => {
+      const formatted = formatEventsForAgentLogs(events, vm.nameLookup, vm, command);
       if (formatted.length > 0) {
         internalRecentLogs.push(...formatted);
         if (internalRecentLogs.length > 120) {
