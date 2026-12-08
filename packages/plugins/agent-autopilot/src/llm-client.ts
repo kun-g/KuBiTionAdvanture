@@ -32,6 +32,12 @@ import {
   type AgentSkillRecord,
   type SkillLibrary,
 } from './skill-library.js';
+import {
+  formatGamifiedToolCard,
+  summarizeToolCallLabel,
+  type AgentActionCardMeta,
+  type AgentRunPhase,
+} from './log-card-formatter.js';
 
 export const MAX_TOOL_RESULT_DATA_CHARS = 8000;
 
@@ -64,6 +70,14 @@ export const DEFAULT_SAFETY_GUARDRAILS: SafetyGuardrails = {
   minHpPct: 35,
   pauseOnCombat: true,
   pauseOnEvent: true,
+};
+
+/** Direct LLM default guardrails: let the LLM fight & resolve events autonomously while preserving death & low-HP (<35%) protection. */
+export const DEFAULT_LLM_SAFETY_GUARDRAILS: SafetyGuardrails = {
+  pauseOnDeath: true,
+  minHpPct: 35,
+  pauseOnCombat: false,
+  pauseOnEvent: false,
 };
 
 export function checkSafetyGuardrails(vm: GameViewModel, guardrails: SafetyGuardrails): string | null {
@@ -461,6 +475,7 @@ export interface AgentLogEntry {
   readonly ts: number;
   readonly level: 'thought' | 'action' | 'guardrail' | 'error' | 'info';
   readonly message: string;
+  readonly card?: AgentActionCardMeta;
 }
 
 export interface LlmStepResult {
@@ -517,6 +532,8 @@ export interface LlmAgentRunner {
   pause(): void;
   emergencyStop(): void;
   isRunning(): boolean;
+  getPhase(): AgentRunPhase;
+  abortCurrentStep(): boolean;
   updateConfig(patch: Partial<LlmClientConfig>): void;
   updateGuardrails(patch: Partial<SafetyGuardrails>): void;
   getHistory(): readonly HistoryTurn[];
@@ -524,6 +541,7 @@ export interface LlmAgentRunner {
   setNotes(next: string): void;
   clearNotes(): void;
   getSkills(): readonly AgentSkillRecord[];
+  hydrateSkills(records: readonly AgentSkillRecord[]): void;
   clearSkills(): void;
   getTrajectory(): readonly TrajectoryEntry[];
   getInitialSnapshot(): WorldState | undefined;
@@ -548,22 +566,26 @@ export function createLlmAgentRunner(options: {
   readonly sandbox?: ScriptSandboxPort;
   readonly skillLibrary?: SkillLibrary;
   readonly initialNotes?: string;
+  readonly initialSkills?: readonly AgentSkillRecord[];
   readonly getRecentLogs?: () => readonly string[];
   readonly fetchFn?: FetchLike;
   readonly onLog?: (entry: AgentLogEntry) => void;
   readonly onPause?: (reason: string, vm: GameViewModel) => void;
   readonly onStatusChange?: (running: boolean) => void;
+  readonly onPhaseChange?: (phase: AgentRunPhase) => void;
   readonly onNotesChange?: (notes: string) => void;
   readonly onSkillsChange?: (skills: readonly AgentSkillRecord[]) => void;
   readonly onTrajectoryUpdate?: (summary: TrajectorySummary) => void;
 }): LlmAgentRunner {
   let config: LlmClientConfig = { ...options.config };
-  let guardrails: SafetyGuardrails = { ...DEFAULT_SAFETY_GUARDRAILS, ...(options.guardrails ?? {}) };
+  let guardrails: SafetyGuardrails = { ...DEFAULT_LLM_SAFETY_GUARDRAILS, ...(options.guardrails ?? {}) };
   const sandbox: ScriptSandboxPort = options.sandbox ?? createBrowserWorkerSandbox();
-  const skills: SkillLibrary = options.skillLibrary ?? createSkillLibrary();
+  const skills: SkillLibrary = options.skillLibrary ?? createSkillLibrary(options.initialSkills);
   let running = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stepping = false;
+  let currentPhase: AgentRunPhase = { kind: 'idle' };
+  let activeAbortController: AbortController | null = null;
   let lastLogIndex = 0;
   let notes = options.initialNotes ?? '';
   let initialSnapshot: WorldState | undefined = options.ctx.getState ? cloneWorldState(options.ctx.getState()) : undefined;
@@ -613,8 +635,13 @@ export function createLlmAgentRunner(options: {
   const captureSnapshot = (): WorldState | undefined =>
     options.ctx.getState ? cloneWorldState(options.ctx.getState()) : undefined;
 
-  const emitLog = (level: AgentLogEntry['level'], message: string) => {
-    options.onLog?.({ ts: Date.now(), level, message });
+  const emitLog = (level: AgentLogEntry['level'], message: string, card?: AgentActionCardMeta) => {
+    options.onLog?.({ ts: Date.now(), level, message, ...(card ? { card } : {}) });
+  };
+
+  const setPhase = (nextPhase: AgentRunPhase) => {
+    currentPhase = nextPhase;
+    options.onPhaseChange?.(currentPhase);
   };
 
   const stopTimer = () => {
@@ -627,7 +654,23 @@ export function createLlmAgentRunner(options: {
   const pause = () => {
     running = false;
     stopTimer();
+    if (!stepping) {
+      setPhase({ kind: 'idle' });
+    }
     options.onStatusChange?.(false);
+  };
+
+  const abortCurrentStep = (): boolean => {
+    if (!activeAbortController) return false;
+    const ctrl = activeAbortController;
+    activeAbortController = null;
+    running = false;
+    stopTimer();
+    options.onStatusChange?.(false);
+    ctrl.abort();
+    setPhase({ kind: 'idle' });
+    emitLog('guardrail', '已手动取消当前模型推理请求');
+    return true;
   };
 
   const buildRpcBridge = (): ScriptExecutionRpcBridge => ({
@@ -1005,10 +1048,14 @@ export function createLlmAgentRunner(options: {
       }
 
       const t0 = Date.now();
+      const controller = new AbortController();
+      activeAbortController = controller;
+      setPhase({ kind: 'requesting_llm', startedAt: t0, model: config.model });
       const fetcher: FetchLike = options.fetchFn ?? ((url, init) => fetch(url, init));
-      const resp = await fetcher(endpoint, {
+      const fetchPromise = fetcher(endpoint, {
         method: 'POST',
         headers,
+        signal: controller.signal,
         body: JSON.stringify({
           model: config.model,
           messages: buildMessages(hot),
@@ -1021,6 +1068,36 @@ export function createLlmAgentRunner(options: {
           temperature: config.temperature ?? 0.2,
         }),
       });
+      let resp: Awaited<ReturnType<FetchLike>>;
+      try {
+        resp = await Promise.race([
+          fetchPromise,
+          new Promise<never>((_, reject) => {
+            if (controller.signal.aborted) {
+              reject(new Error('__AGENT_STEP_ABORTED__'));
+              return;
+            }
+            controller.signal.addEventListener(
+              'abort',
+              () => reject(new Error('__AGENT_STEP_ABORTED__')),
+              { once: true }
+            );
+          }),
+        ]);
+      } catch (fetchErr) {
+        if (
+          controller.signal.aborted ||
+          (fetchErr instanceof Error &&
+            (fetchErr.name === 'AbortError' || fetchErr.message === '__AGENT_STEP_ABORTED__'))
+        ) {
+          return { status: 'idle', reason: 'STEP_ABORTED' };
+        }
+        throw fetchErr;
+      } finally {
+        if (activeAbortController === controller) {
+          activeAbortController = null;
+        }
+      }
       const latencyMs = Math.max(0, Date.now() - t0);
 
       if (!resp.ok) {
@@ -1169,6 +1246,12 @@ export function createLlmAgentRunner(options: {
             hotObservation: latestHot,
           };
         } else {
+          const preLookup = options.ctx.getViewModel().nameLookup;
+          setPhase({
+            kind: 'executing_action',
+            startedAt: Date.now(),
+            toolLabel: summarizeToolCallLabel(pc.toolName, pc.parsedArgs, preLookup),
+          });
           const execOut = await executeToolCall(pc.toolName, pc.parsedArgs);
           toolResult = execOut.toolResult;
           latestHot = toolResult.hotObservation;
@@ -1185,11 +1268,9 @@ export function createLlmAgentRunner(options: {
         }
 
         const toolResultJson = serializeToolResultForLlm(toolResult);
-        const dataHint = toolResult.data !== undefined ? ` | data=${JSON.stringify(toolResult.data).slice(0, 140)}` : '';
-        const outcomeText = toolResult.ok
-          ? `成功 (${pc.toolName})${dataHint}`
-          : `失败：${toolResult.errorReason ?? toolResult.errorCode ?? '未知错误'}`;
-        emitLog('action', `${pc.toolName}(${pc.argsJson.slice(0, 120)}) -> ${outcomeText}`);
+        const postLookup = options.ctx.getViewModel().nameLookup;
+        const formattedCard = formatGamifiedToolCard(pc.toolName, pc.parsedArgs, toolResult, postLookup);
+        emitLog('action', formattedCard.plainTextMessage, formattedCard.card);
 
         historyCalls.push({
           callId: pc.callId,
@@ -1280,21 +1361,34 @@ export function createLlmAgentRunner(options: {
       return { status: 'error', reason };
     } finally {
       stepping = false;
+      if (!running || timer === null) {
+        setPhase({ kind: 'idle' });
+      }
     }
   }
 
   const scheduleNext = () => {
     stopTimer();
-    if (!running) return;
+    if (!running) {
+      setPhase({ kind: 'idle' });
+      return;
+    }
+    const delayMs = Math.max(300, config.stepIntervalMs);
+    const now = Date.now();
+    setPhase({ kind: 'cooldown', startedAt: now, nextStepAt: now + delayMs });
     timer = setTimeout(async () => {
-      if (!running) return;
+      timer = null;
+      if (!running) {
+        setPhase({ kind: 'idle' });
+        return;
+      }
       const res = await stepOnce();
-      if (res.status === 'paused_for_human' || res.status === 'error') {
+      if (!running || res.status === 'paused_for_human' || res.status === 'error') {
         pause();
         return;
       }
       scheduleNext();
-    }, Math.max(300, config.stepIntervalMs));
+    }, delayMs);
   };
 
   return {
@@ -1308,10 +1402,19 @@ export function createLlmAgentRunner(options: {
     },
     pause,
     emergencyStop() {
+      if (activeAbortController) {
+        const ctrl = activeAbortController;
+        activeAbortController = null;
+        ctrl.abort();
+      }
+      stepping = false;
       pause();
+      setPhase({ kind: 'idle' });
       emitLog('guardrail', '已触发急停，交还人工控制');
     },
     isRunning: () => running,
+    getPhase: () => currentPhase,
+    abortCurrentStep,
     updateConfig(patch) {
       config = { ...config, ...patch };
     },
@@ -1329,6 +1432,10 @@ export function createLlmAgentRunner(options: {
       options.onNotesChange?.('');
     },
     getSkills: () => skills.snapshot(),
+    hydrateSkills(records: readonly AgentSkillRecord[]) {
+      const snap = skills.hydrateSkills(records);
+      options.onSkillsChange?.(snap);
+    },
     clearSkills() {
       skills.clear();
       options.onSkillsChange?.([]);

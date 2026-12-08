@@ -231,6 +231,40 @@ export interface WorldState {
   readonly events: Readonly<Record<string, { readonly experienced: boolean }>>;
 }
 
+export type ImprovisedPlausibility = 'brilliant' | 'reasonable' | 'stretch' | 'absurd';
+
+export interface ImprovisedModifier {
+  readonly label: string;
+  readonly bonusPct: number;
+}
+
+export interface ImprovisedCombatEffectIntent {
+  readonly damageRatio?: number;
+  readonly poisonTurns?: number;
+  readonly escapeCombat?: boolean;
+  readonly failCounterRatio?: number;
+}
+
+export interface ImprovisedEventEffectIntent {
+  readonly resolveEvent?: boolean;
+  readonly bonusVitals?: Partial<Pick<PlayerVitals, 'hp' | 'full' | 'moist' | 'ps' | 'san'>>;
+  readonly failPenaltyVitals?: Partial<Pick<PlayerVitals, 'hp' | 'san' | 'ps'>>;
+}
+
+export interface ImprovisedOutcomePayload {
+  readonly targetKind: 'combat' | 'event';
+  readonly eventId?: string;
+  readonly tactic: string;
+  readonly wageredItems: Readonly<Record<string, number>>;
+  readonly plausibility: ImprovisedPlausibility;
+  readonly modifiers?: readonly ImprovisedModifier[];
+  readonly successChancePct: number;
+  readonly successNarrative: string;
+  readonly failureNarrative: string;
+  readonly combatIntent?: ImprovisedCombatEffectIntent;
+  readonly eventIntent?: ImprovisedEventEffectIntent;
+}
+
 export type DomainEvent =
   | { readonly type: 'TIME_ADVANCED'; readonly hours: number; readonly day: number; readonly hour: number; readonly isNight: boolean }
   | { readonly type: 'SEASON_CHANGED'; readonly from: Season; readonly to: Season }
@@ -284,6 +318,7 @@ export type DomainEvent =
   | { readonly type: 'DUNGEON_LOOT_FOUND'; readonly stair: number; readonly loot: Readonly<Record<string, number>> }
   | { readonly type: 'EVENT_BLOCKED_DIALOG'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[] }
   | { readonly type: 'EVENT_RESOLVED'; readonly eventId: string; readonly name: string; readonly dialog: readonly string[]; readonly unlockedPlaces?: readonly string[]; readonly giftItems?: Readonly<Record<string, number>>; readonly repeatable?: boolean; readonly triggerMonsterId?: string }
+  | { readonly type: 'IMPROVISED_TACTIC_RESOLVED'; readonly targetKind: 'combat' | 'event'; readonly targetName: string; readonly tactic: string; readonly plausibility: ImprovisedPlausibility; readonly modifiers: readonly ImprovisedModifier[]; readonly successChancePct: number; readonly roll: number; readonly succeeded: boolean; readonly narrative: string; readonly wageredItems: Readonly<Record<string, number>>; readonly damageDealt?: number; readonly poisonTurnsApplied?: number; readonly escaped?: boolean; readonly enemyDefeated?: boolean; readonly bossDamageCapped?: boolean; readonly counterDamageTaken?: number; readonly eventId?: string; readonly eventResolved?: boolean; readonly unlockedPlaces?: readonly string[]; readonly rewardedItems?: Readonly<Record<string, number>>; readonly vitalsDelta?: Partial<PlayerVitals> }
   | { readonly type: 'ACTION_REJECTED'; readonly commandType: string; readonly reasonCode: string };
 
 export interface CatalogPlaceDef {

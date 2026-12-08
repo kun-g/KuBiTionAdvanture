@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.46",
+      "release": "kubition-m64-improvised-tactics-and-gamified-agent-console.zip",
+      "syncedAt": "2026-12-08T12:10:56.076Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/52",
+      "notes": "M61: AgentConsole Collapse/Modal Inspector + 170-Step Trajectory Tool & Domain Fixes；M62: Save-Bound Agent Scratchpad & Voyager Skill Library Persistence, Boot Gate & Fork Inheritance；M63 — Live Heartbeat Stopwatch, Gamified Action/Query Cards & Direct LLM Default Guardrails；M64 — BG3-Style Improvised Tactics Bench (🎲 临机破局台), AI DM Verdict Card & Authoritative Clamped Settlement"
+    },
+    {
       "version": "v0.1.45",
       "release": "kubition-m61-console-inspector-and-trajectory-tool-fixes.zip",
       "syncedAt": "2026-12-08T11:10:46.700Z",

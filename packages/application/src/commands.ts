@@ -1,4 +1,4 @@
-import type { DomainEvent, EquipSlot } from '@kubition/domain';
+import type { DomainEvent, EquipSlot, ImprovisedOutcomePayload } from '@kubition/domain';
 
 export type GameCommand =
   | { readonly type: 'TRAVEL_TO'; readonly placeId: string }
@@ -43,6 +43,7 @@ export type GameCommand =
   | { readonly type: 'HUNT'; readonly placeId: string }
   | { readonly type: 'DUNGEON_STEP'; readonly action: 'enter' | 'next_room' | 'next_stair' | 'leave' | 'boss' }
   | { readonly type: 'RESOLVE_EVENT'; readonly eventId: string }
+  | { readonly type: 'APPLY_IMPROVISED_OUTCOME'; readonly payload: ImprovisedOutcomePayload }
   | { readonly type: 'REINCARNATE'; readonly keepItemIds?: readonly string[]; readonly keepSkillIds?: readonly string[] };
 
 export interface CommandResult {

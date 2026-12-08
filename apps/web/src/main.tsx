@@ -5,15 +5,22 @@ import {
   createAutosaveController,
   createGameEngine,
   createPluginHost,
+  type ImprovisedTacticsPort,
 } from '@kubition/application';
 import { createClassicCatalog } from '@kubition/content-classic';
-import { AgentConsole } from './AgentConsole.js';
-import { createAiNarratorPlugin } from '@kubition/plugin-ai-narrator';
+import {
+  clearPersistedAgentMemory,
+  evaluateImprovisedTacticWithLlm,
+  isBenchmarkScenarioId,
+} from '@kubition/plugin-agent-autopilot';
+import { AgentConsole, STORAGE_KEY_LLM, type SavedLlmCfg } from './AgentConsole.js';
 import { createAudioPlugin } from '@kubition/plugin-audio';
 import { createRenderer2DPlugin } from '@kubition/plugin-renderer-2d';
 import { createTextRendererPlugin } from '@kubition/plugin-renderer-text';
 import { createIndexedDbStorage } from './adapters/indexeddb-storage.js';
 import { createClassicArtManifest, createClassicAudioManifest } from './assets/classic-manifest.js';
+
+export const STORAGE_KEY_IMPROVISED_DM = 'kubition_improvised_dm_enabled_v1';
 
 const catalog = createClassicCatalog();
 const engine = createGameEngine({ catalog, seed: 20261206 });
@@ -21,12 +28,56 @@ const host = createPluginHost(engine);
 const audioHandle = createAudioPlugin(createClassicAudioManifest());
 const storage = createIndexedDbStorage();
 
+export function readStoredImprovisedDmEnabled(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(STORAGE_KEY_IMPROVISED_DM) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function readStoredBenchmarkScenarioActive(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    const raw = localStorage.getItem(STORAGE_KEY_LLM);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<SavedLlmCfg>;
+    return isBenchmarkScenarioId(parsed.scenarioId);
+  } catch {
+    return false;
+  }
+}
+
+function readStoredLlmEndpointConfig(): { baseUrl: string; model: string; apiKey: string } {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(STORAGE_KEY_LLM);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<SavedLlmCfg>;
+        return {
+          baseUrl: String(parsed.baseUrl ?? 'http://127.0.0.1:11434/v1'),
+          model: String(parsed.model ?? 'qwen2.5:7b'),
+          apiKey: String(parsed.apiKey ?? ''),
+        };
+      }
+    }
+  } catch {
+    // ignore storage read failure
+  }
+  return {
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'qwen2.5:7b',
+    apiKey: '',
+  };
+}
+
 function formatTime(ts: number): string {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
 }
 
-function App(): React.ReactElement {
+export function App(): React.ReactElement {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [rendererMode, setRendererMode] = useState<'2d' | 'text'>('2d');
   const [muted, setMuted] = useState(false);
@@ -34,25 +85,57 @@ function App(): React.ReactElement {
   const [confirmReset, setConfirmReset] = useState(false);
   const [agentConsoleOpen, setAgentConsoleOpen] = useState(false);
   const [agentActive, setAgentActive] = useState(false);
-  const [narratorEnabled, setNarratorEnabled] = useState(false);
+  const [improvisedDmEnabled, setImprovisedDmEnabled] = useState<boolean>(() => readStoredImprovisedDmEnabled());
+  const [benchmarkScenarioActive, setBenchmarkScenarioActive] = useState<boolean>(() => readStoredBenchmarkScenarioActive());
   const [toast, setToast] = useState<string | null>(null);
   const [lastAutosavedAt, setLastAutosavedAt] = useState<number | null>(null);
-  const [latestNarration, setLatestNarration] = useState('');
   const [saveCode, setSaveCode] = useState('');
   const [customSeedInput, setCustomSeedInput] = useState('');
   const [currentSeed, setCurrentSeed] = useState(() => engine.getState().seed);
+  const [saveReady, setSaveReady] = useState(false);
+  const [resetEpoch, setResetEpoch] = useState(0);
+
+  const improvisedEnabledRef = useRef(improvisedDmEnabled);
+  improvisedEnabledRef.current = improvisedDmEnabled;
+  const benchmarkActiveRef = useRef(benchmarkScenarioActive);
+  benchmarkActiveRef.current = benchmarkScenarioActive;
+  const improvisedListenersRef = useRef(new Set<() => void>());
+
+  const improvisedPortRef = useRef<ImprovisedTacticsPort>({
+    isEnabled: () => improvisedEnabledRef.current && !benchmarkActiveRef.current,
+    subscribe: (listener) => {
+      improvisedListenersRef.current.add(listener);
+      return () => {
+        improvisedListenersRef.current.delete(listener);
+      };
+    },
+    evaluateTactic: async (vm, request) => {
+      const llmConfig = readStoredLlmEndpointConfig();
+      return evaluateImprovisedTacticWithLlm({
+        vm,
+        request,
+        llmConfig,
+      });
+    },
+  });
+
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY_IMPROVISED_DM, improvisedDmEnabled ? 'true' : 'false');
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+    for (const fn of [...improvisedListenersRef.current]) {
+      fn();
+    }
+  }, [improvisedDmEnabled, benchmarkScenarioActive]);
 
   const showToast = (msg: string): void => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
   };
-
-
-  const narratorRef = useRef(
-    createAiNarratorPlugin({
-      onEntry: (line) => setLatestNarration(line),
-    })
-  );
 
   // Startup auto-restore + 300ms debounced autosave + visibilitychange/pagehide flush
   useEffect(() => {
@@ -64,14 +147,20 @@ function App(): React.ReactElement {
       onSaved: (ts) => setLastAutosavedAt(ts),
     });
 
-    void autosave.restore().then((res) => {
-      if (res.status === 'restored') {
-        setCurrentSeed(engine.getState().seed);
-        showToast('已自动恢复上次游戏进度');
-      } else if (res.status === 'corrupted') {
-        showToast('自动存档已损坏，已安全开启新档');
-      }
-    });
+    void autosave
+      .restore()
+      .then((res) => {
+        if (res.status === 'restored') {
+          setCurrentSeed(engine.getState().seed);
+          showToast('已自动恢复上次游戏进度');
+        } else if (res.status === 'corrupted') {
+          clearPersistedAgentMemory();
+          showToast('自动存档已损坏，已安全开启新档');
+        }
+      })
+      .finally(() => {
+        setSaveReady(true);
+      });
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') void autosave.flushNow();
@@ -100,27 +189,24 @@ function App(): React.ReactElement {
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
-    const plugin = rendererMode === '2d' ? createRenderer2DPlugin({ manifest: createClassicArtManifest() }) : createTextRendererPlugin();
+    const plugin =
+      rendererMode === '2d'
+        ? createRenderer2DPlugin({
+            manifest: createClassicArtManifest(),
+            improvisedTactics: improvisedPortRef.current,
+          })
+        : createTextRendererPlugin();
     void host.switchRenderer(plugin, el);
     return () => {
       void host.unmount(plugin.id);
     };
   }, [rendererMode]);
 
-
-
-  useEffect(() => {
-    if (narratorEnabled) void host.mount(narratorRef.current.plugin);
-    else void host.unmount('ai-narrator');
-  }, [narratorEnabled]);
-
   function toggleMute(): void {
     const next = !muted;
     setMuted(next);
     audioHandle.setMuted(next);
   }
-
-
 
   async function handleSave(slot = 'slot-1'): Promise<void> {
     await storage.save(slot, engine.getState());
@@ -132,6 +218,7 @@ function App(): React.ReactElement {
     if (saveCode.trim()) {
       try {
         engine.loadState(storage.importJson(saveCode));
+        setCurrentSeed(engine.getState().seed);
         await storage.save(AUTOSAVE_SLOT_ID, engine.getState());
         showToast('已从 JSON 存档码恢复进度');
         setMenuOpen(false);
@@ -143,6 +230,7 @@ function App(): React.ReactElement {
     const loaded = await storage.load(slot);
     if (loaded) {
       engine.loadState(loaded);
+      setCurrentSeed(loaded.seed);
       await storage.save(AUTOSAVE_SLOT_ID, loaded);
       showToast(`已从 ${slot} 恢复进度`);
       setMenuOpen(false);
@@ -167,8 +255,10 @@ function App(): React.ReactElement {
     const nextSeed = parseCustomSeed(customSeedInput);
     const freshEngine = createGameEngine({ catalog, seed: nextSeed });
     const freshState = freshEngine.getState();
+    clearPersistedAgentMemory();
     engine.loadState(freshState);
     setCurrentSeed(freshState.seed);
+    setResetEpoch((n) => n + 1);
     await storage.save(AUTOSAVE_SLOT_ID, freshState);
     setLastAutosavedAt(Date.now());
     setConfirmReset(false);
@@ -189,6 +279,21 @@ function App(): React.ReactElement {
           <span style={{ fontSize: 11.5, color: '#A69C8E' }}>经典生存复刻</span>
           <a href={`${baseUrl}sync-log.html`} target="_blank" rel="noreferrer" title="查看同步与版本更新日志" style={{ fontSize: 11, color: '#A69C8E', textDecoration: 'none', background: '#1E1C19', border: '1px solid #36312B', padding: '2px 8px', borderRadius: 999, fontFamily: 'monospace' }}>{versionBadge} · 日志 ↗</a>
           <a href={`${baseUrl}legacy/`} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#FDE68A', textDecoration: 'none', background: '#272420', border: '1px solid #36312B', padding: '3px 8px', borderRadius: 6 }}>原版 v0.32 ↗</a>
+          {improvisedDmEnabled && !benchmarkScenarioActive && (
+            <span
+              style={{
+                fontSize: 10.5,
+                color: '#FDE68A',
+                background: 'rgba(217, 119, 6, 0.16)',
+                border: '1px solid rgba(245, 158, 11, 0.38)',
+                borderRadius: 999,
+                padding: '1px 7px',
+                fontWeight: 600,
+              }}
+            >
+              🎲 临机破局已启用
+            </span>
+          )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {toast && (
@@ -231,14 +336,17 @@ function App(): React.ReactElement {
         </div>
       </header>
 
-      {narratorEnabled && latestNarration && (
-        <div style={{ fontSize: 12.5, color: '#FDE68A', background: '#1E1C19', borderLeft: '3px solid #D95D24', padding: '7px 12px', marginBottom: 8, borderRadius: 4 }}>
-          {latestNarration}
-        </div>
-      )}
-
       <div ref={mountRef} />
-      <AgentConsole open={agentConsoleOpen} onClose={() => setAgentConsoleOpen(false)} engine={engine} onToast={showToast} onActiveStateChange={setAgentActive} />
+      <AgentConsole
+        open={agentConsoleOpen}
+        onClose={() => setAgentConsoleOpen(false)}
+        engine={engine}
+        onToast={showToast}
+        onActiveStateChange={setAgentActive}
+        onBenchmarkScenarioChange={setBenchmarkScenarioActive}
+        saveReady={saveReady}
+        resetEpoch={resetEpoch}
+      />
 
       {menuOpen && (
         <div
@@ -390,16 +498,49 @@ function App(): React.ReactElement {
               </div>
 
               <div style={{ borderTop: '1px solid #36312B', paddingTop: 12 }}>
-                <div style={{ fontSize: 12.5, color: '#A69C8E', marginBottom: 8 }}>实验性扩展插件</div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-
-                  <button
-                    type="button"
-                    onClick={() => setNarratorEnabled(!narratorEnabled)}
-                    style={{ padding: '6px 10px', background: narratorEnabled ? '#0D9488' : '#272420', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
-                  >
-                    {narratorEnabled ? '📖 叙事开' : '📖 叙事关'}
-                  </button>
+                <div style={{ fontSize: 12.5, color: '#A69C8E', marginBottom: 8 }}>可选玩法扩展</div>
+                <div
+                  style={{
+                    background: '#141210',
+                    border: `1px solid ${improvisedDmEnabled ? '#D97706' : '#2C2824'}`,
+                    borderRadius: 8,
+                    padding: '10px 11px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                    <strong style={{ fontSize: 12.5, color: improvisedDmEnabled ? '#FDE68A' : '#E7E0D4' }}>
+                      🎲 临机破局（AI DM 战术裁决）
+                    </strong>
+                    <button
+                      type="button"
+                      aria-pressed={improvisedDmEnabled}
+                      onClick={() => setImprovisedDmEnabled((v) => !v)}
+                      style={{
+                        padding: '5px 11px',
+                        background: improvisedDmEnabled ? '#D95D24' : '#272420',
+                        color: '#F2EDE4',
+                        border: improvisedDmEnabled ? '1px solid #F97316' : '1px solid #36312B',
+                        borderRadius: 6,
+                        cursor: 'pointer',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {improvisedDmEnabled ? '已开启' : '已关闭'}
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#A69C8E', lineHeight: 1.5 }}>
+                    开启后复用 Agent 控制台配置的 LLM 接口，在战斗与未解决奇遇弹窗底部解锁「押注背包真实道具 + 一句话战术」自由破局；关闭时及运行 Playground 基准考题时保持 100% 纯原版确定性。
+                  </div>
+                  {improvisedDmEnabled && benchmarkScenarioActive && (
+                    <div style={{ fontSize: 11, color: '#FBBF24' }}>
+                      当前正处于 Playground 基准考题模式，临机破局台已自动隐藏以确保评测确定性。
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

@@ -1,5 +1,6 @@
 import {
   advanceTime,
+  applyImprovisedOutcome,
   buildOrUpgrade,
   collectResource,
   scavengeAtPlace,
@@ -444,6 +445,13 @@ export function createGameEngine(options: {
         case 'RESOLVE_EVENT': {
           const res = resolveWorldEvent(state, command.eventId, catalog, rng);
           if (!res.ok) return reject(command, res.errorCode ?? 'EVENT_FAILED', res.events);
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'APPLY_IMPROVISED_OUTCOME': {
+          const res = applyImprovisedOutcome(state, command.payload, catalog, rng);
+          if (!res.ok) return reject(command, res.errorCode ?? 'IMPROVISED_FAILED', res.events);
           nextState = res.nextState;
           events = res.events;
           break;
