@@ -3,6 +3,8 @@ import { getSeasonLabel, t, type BagItemView, type DomainEvent, type GameCommand
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
 import { formatEventLog, type LogEntry } from './log-formatter.js';
+import { DropConfirmModal, type PendingDropItem } from './DropConfirmModal.js';
+import { getWinterFacilityBanner, resolveFacilityActionButton } from './facility-status.js';
 import { shouldShowBuildingCost, shouldShowRecipeCost, sortBuildList, sortScienceRecipes, sortUpgradeChains } from './list-sorting.js';
 import { FacilityPanelShell } from './FacilityPanelShell.js';
 
@@ -64,6 +66,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [highlightedBuildId, setHighlightedBuildId] = useState<string | null>(null);
   const [marketOpen, setMarketOpen] = useState(false);
   const [characterOpen, setCharacterOpen] = useState(false);
+  const [pendingDrop, setPendingDrop] = useState<PendingDropItem | null>(null);
   const [selectedMerchant, setSelectedMerchant] = useState<string | null>(null);
   const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
   const [barterQty, setBarterQty] = useState<number>(1);
@@ -1550,7 +1553,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             style={{ padding: '5px 14px', fontSize: 12 }}
                             onClick={() => dispatchWithFeedback({ type: 'SLEEP', hours: sleepHoursInput }, `休息睡眠 (${sleepHoursInput}h)`)}
                           >
-                            睡觉
+                            {canSleepNow ? '睡觉' : (vm.sleepSummary.isWinter && !vm.sleepSummary.hasHeatedBed ? '需火炕' : '燃料不足')}
                           </button>
                         </div>
                         {vm.sleepSummary.isWinter && !vm.sleepSummary.hasHeatedBed && (
@@ -1685,6 +1688,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
                   {role === 'farm' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
+                      {getWinterFacilityBanner('farm', vm.clock.season) && (
+                        <div style={{ marginBottom: 6, padding: '7px 10px', borderRadius: 7, background: 'rgba(14, 116, 144, 0.22)', border: '1px solid rgba(56, 189, 248, 0.45)', color: '#BAE6FD', fontSize: 12, fontWeight: 600 }}>
+                          {getWinterFacilityBanner('farm', vm.clock.season)}
+                        </div>
+                      )}
                       <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 4 }}>
                         农田槽位：{vm.facilities.farm.slots.length} / {vm.facilities.farm.slotCap}
                       </div>
@@ -1715,7 +1723,20 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                               ))}
                             </div>
                           </div>
-                          <button type="button" className={`kr2d-btn ${c.canPlant ? 'primary' : ''}`} disabled={!c.canPlant} onClick={() => dispatchWithFeedback({ type: 'PLANT_CROP', cropId: c.cropId }, `播种 ${c.name}`)}>播种</button>
+                          {(() => {
+                            const btn = resolveFacilityActionButton({
+                              facility: 'farm',
+                              season: vm.clock.season,
+                              slotsUsed: vm.facilities.farm.slots.length,
+                              slotCap: vm.facilities.farm.slotCap,
+                              canExecute: c.canPlant,
+                            });
+                            return (
+                              <button type="button" className={`kr2d-btn ${btn.enabled ? 'primary' : ''}`} disabled={!btn.enabled} onClick={() => dispatchWithFeedback({ type: 'PLANT_CROP', cropId: c.cropId }, `播种 ${c.name}`)}>
+                                {btn.label}
+                              </button>
+                            );
+                          })()}
                         </div>
                       ))}
                     </div>
@@ -1782,7 +1803,20 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                               ))}
                             </div>
                           </div>
-                          <button type="button" className={`kr2d-btn ${t.canSet ? 'primary' : ''}`} disabled={!t.canSet} onClick={() => dispatchWithFeedback({ type: 'SET_TRAP', trapId: t.trapId }, `布设 ${t.name}`)}>布设</button>
+                          {(() => {
+                            const btn = resolveFacilityActionButton({
+                              facility: 'trap',
+                              season: vm.clock.season,
+                              slotsUsed: vm.facilities.traps.slots.length,
+                              slotCap: vm.facilities.traps.slotCap,
+                              canExecute: t.canSet,
+                            });
+                            return (
+                              <button type="button" className={`kr2d-btn ${btn.enabled ? 'primary' : ''}`} disabled={!btn.enabled} onClick={() => dispatchWithFeedback({ type: 'SET_TRAP', trapId: t.trapId }, `布设 ${t.name}`)}>
+                                {btn.label}
+                              </button>
+                            );
+                          })()}
                         </div>
                       ))}
                     </div>
@@ -1790,6 +1824,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 
                   {role === 'alco' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
+                      {getWinterFacilityBanner('alco', vm.clock.season) && (
+                        <div style={{ marginBottom: 6, padding: '7px 10px', borderRadius: 7, background: 'rgba(14, 116, 144, 0.22)', border: '1px solid rgba(56, 189, 248, 0.45)', color: '#BAE6FD', fontSize: 12, fontWeight: 600 }}>
+                          {getWinterFacilityBanner('alco', vm.clock.season)}
+                        </div>
+                      )}
                       <div style={{ fontSize: 12, color: '#A69C8E', marginBottom: 4 }}>
                         酿酒槽位：{vm.facilities.alco.slots.length} / {vm.facilities.alco.slotCap}
                       </div>
@@ -1820,7 +1859,20 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                               ))}
                             </div>
                           </div>
-                          <button type="button" className={`kr2d-btn ${r.canStart ? 'primary' : ''}`} disabled={!r.canStart} onClick={() => dispatchWithFeedback({ type: 'START_BREWING', recipeId: r.recipeId }, `酿造 ${r.name}`)}>酿造</button>
+                          {(() => {
+                            const btn = resolveFacilityActionButton({
+                              facility: 'alco',
+                              season: vm.clock.season,
+                              slotsUsed: vm.facilities.alco.slots.length,
+                              slotCap: vm.facilities.alco.slotCap,
+                              canExecute: r.canStart,
+                            });
+                            return (
+                              <button type="button" className={`kr2d-btn ${btn.enabled ? 'primary' : ''}`} disabled={!btn.enabled} onClick={() => dispatchWithFeedback({ type: 'START_BREWING', recipeId: r.recipeId }, `酿造 ${r.name}`)}>
+                                {btn.label}
+                              </button>
+                            );
+                          })()}
                         </div>
                       ))}
                     </div>
@@ -2789,6 +2841,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   <div className="kr2d-empty">尚未建造农田，请先在「基础建造」中修建农田。</div>
                 ) : (
                   <>
+                    {getWinterFacilityBanner('farm', vm.clock.season) && (
+                        <div style={{ marginBottom: 6, padding: '7px 10px', borderRadius: 7, background: 'rgba(14, 116, 144, 0.22)', border: '1px solid rgba(56, 189, 248, 0.45)', color: '#BAE6FD', fontSize: 12, fontWeight: 600 }}>
+                          {getWinterFacilityBanner('farm', vm.clock.season)}
+                        </div>
+                      )}
                     {vm.facilities.farm.slots.map((s) => (
                       <div className="kr2d-row" key={s.id}>
                         <div>
@@ -2819,14 +2876,25 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             ))}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          className={`kr2d-btn ${c.canPlant ? 'primary' : ''}`}
-                          disabled={!c.canPlant}
-                          onClick={() => dispatchWithFeedback({ type: 'PLANT_CROP', cropId: c.cropId }, `播种 ${c.name}`)}
-                        >
-                          播种
-                        </button>
+                        {(() => {
+                          const btn = resolveFacilityActionButton({
+                            facility: 'farm',
+                            season: vm.clock.season,
+                            slotsUsed: vm.facilities.farm.slots.length,
+                            slotCap: vm.facilities.farm.slotCap,
+                            canExecute: c.canPlant,
+                          });
+                          return (
+                            <button
+                              type="button"
+                              className={`kr2d-btn ${btn.enabled ? 'primary' : ''}`}
+                              disabled={!btn.enabled}
+                              onClick={() => dispatchWithFeedback({ type: 'PLANT_CROP', cropId: c.cropId }, `播种 ${c.name}`)}
+                            >
+                              {btn.label}
+                            </button>
+                          );
+                        })()}
                       </div>
                     ))}
                   </>
@@ -2911,6 +2979,11 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                   <div className="kr2d-empty">尚未建造酿酒桶，请先修建炊具后再建造酿酒桶。</div>
                 ) : (
                   <>
+                    {getWinterFacilityBanner('alco', vm.clock.season) && (
+                        <div style={{ marginBottom: 6, padding: '7px 10px', borderRadius: 7, background: 'rgba(14, 116, 144, 0.22)', border: '1px solid rgba(56, 189, 248, 0.45)', color: '#BAE6FD', fontSize: 12, fontWeight: 600 }}>
+                          {getWinterFacilityBanner('alco', vm.clock.season)}
+                        </div>
+                      )}
                     {vm.facilities.alco.slots.map((s) => (
                       <div className="kr2d-row" key={s.id}>
                         <div>
@@ -2941,14 +3014,25 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             ))}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          className={`kr2d-btn ${r.canStart ? 'primary' : ''}`}
-                          disabled={!r.canStart}
-                          onClick={() => dispatchWithFeedback({ type: 'START_BREWING', recipeId: r.recipeId }, `酿造 ${r.name}`)}
-                        >
-                          酿造
-                        </button>
+                        {(() => {
+                          const btn = resolveFacilityActionButton({
+                            facility: 'alco',
+                            season: vm.clock.season,
+                            slotsUsed: vm.facilities.alco.slots.length,
+                            slotCap: vm.facilities.alco.slotCap,
+                            canExecute: r.canStart,
+                          });
+                          return (
+                            <button
+                              type="button"
+                              className={`kr2d-btn ${btn.enabled ? 'primary' : ''}`}
+                              disabled={!btn.enabled}
+                              onClick={() => dispatchWithFeedback({ type: 'START_BREWING', recipeId: r.recipeId }, `酿造 ${r.name}`)}
+                            >
+                              {btn.label}
+                            </button>
+                          );
+                        })()}
                       </div>
                     ))}
                   </>
@@ -3206,12 +3290,23 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
                             className="kr2d-btn"
                             style={{ padding: '4px 8px', fontSize: 11, color: '#FCA5A5' }}
                             title="丢弃物品以腾出背包格（Shift 丢弃1个）"
-                            onClick={(e) =>
-                              dispatchWithFeedback(
-                                { type: 'DROP_BAG_ITEM', itemId: selectedBagItem.itemId, count: e.shiftKey ? 1 : 'all' },
-                                `丢弃 ${selectedBagItem.name}`
-                              )
-                            }
+                            onClick={(e) => {
+                              const countArg: number | 'all' = e.shiftKey ? 1 : 'all';
+                              const dropCount = countArg === 1 ? 1 : selectedBagItem.count;
+                              const isGear =
+                                selectedBagItem.canEquip ||
+                                selectedBagItem.type === 'weapon' ||
+                                selectedBagItem.type === 'equip' ||
+                                Boolean(selectedBagItem.equipSlot);
+                              setPendingDrop({
+                                itemId: selectedBagItem.itemId,
+                                name: selectedBagItem.name,
+                                dropCount,
+                                countArg,
+                                equipped: selectedBagItem.equipped,
+                                isGear,
+                              });
+                            }}
                           >
                             丢弃
                           </button>
@@ -3791,6 +3886,17 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
         <button type="button" className={`kr2d-mbtn ${sideTab === 'studio' ? 'active' : ''}`} onClick={() => setSideTab('studio')}>⚒️ 工坊</button>
         <button type="button" className={`kr2d-mbtn ${sideTab === 'events' || sideTab === 'bag' ? 'active' : ''}`} onClick={() => setSideTab(sideTab === 'events' ? 'bag' : 'events')}>📜 奇遇/包</button>
       </nav>
+      <DropConfirmModal
+        item={pendingDrop}
+        onCancel={() => setPendingDrop(null)}
+        onConfirm={(item) => {
+          setPendingDrop(null);
+          dispatchWithFeedback(
+            { type: 'DROP_BAG_ITEM', itemId: item.itemId, count: item.countArg },
+            `丢弃 ${item.name} ×${item.dropCount}`
+          );
+        }}
+      />
     </div>
   );
 }

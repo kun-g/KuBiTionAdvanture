@@ -43,6 +43,26 @@ function resolveDeathCause(cause: string, nameLookup?: Readonly<Record<string, s
   return DEATH_CAUSE_LABELS[cause] ?? cause;
 }
 
+function formatVitalDelta(delta: Readonly<Partial<Record<'hp' | 'full' | 'moist' | 'ps' | 'san' | 'temp', number>>>): string {
+  const fields: ReadonlyArray<readonly ['hp' | 'full' | 'moist' | 'ps' | 'san' | 'temp', string]> = [
+    ['hp', t('vital.hp')],
+    ['full', t('vital.full')],
+    ['moist', t('vital.moist')],
+    ['ps', t('vital.ps')],
+    ['san', t('vital.san')],
+    ['temp', t('vital.temp')],
+  ];
+  const parts: string[] = [];
+  for (const [k, label] of fields) {
+    const raw = delta[k];
+    if (typeof raw !== 'number' || Math.abs(raw) < 0.05) continue;
+    const rounded = Math.round(raw * 10) / 10;
+    if (rounded === 0) continue;
+    parts.push(`${label} ${rounded > 0 ? '+' : ''}${rounded}`);
+  }
+  return parts.join('、');
+}
+
 export function formatEventLog(
   ev: DomainEvent,
   nameLookup?: Readonly<Record<string, string>>
@@ -204,7 +224,43 @@ export function formatEventLog(
       return { text: `离开地点，未拾取的临时物资已留在原地。`, tone: 'warn' };
     case 'ITEM_DROPPED':
       return { text: `已丢弃 ${resolveName(ev.itemId, nameLookup)} ×${ev.count}。`, tone: 'warn' };
-    case 'VITALS_CHANGED':
+    case 'VITALS_CHANGED': {
+      if (ev.reason === 'time_decay') return null;
+      const deltaText = formatVitalDelta(ev.delta);
+      if (ev.reason === 'sleep') {
+        const hours = ev.meta?.hours;
+        const bed = ev.meta?.label
+          ? (ev.meta.heated ? `火炕·${ev.meta.label}` : ev.meta.label)
+          : '';
+        const prefix = bed ? `在${bed}睡了` : '睡了';
+        const hourStr = hours !== undefined ? ` ${hours} 小时` : '一觉';
+        return {
+          text: `🛏️ ${prefix}${hourStr}（${deltaText || '体征已满'}）`,
+          tone: 'gain',
+        };
+      }
+      if (ev.reason.startsWith('use:')) {
+        const itemId = ev.reason.slice(4);
+        const itemName = resolveName(itemId, nameLookup);
+        return {
+          text: `🍽️ 使用 ${itemName}${deltaText ? `（${deltaText}）` : ''}`,
+          tone: 'gain',
+        };
+      }
+      if (ev.reason === 'shower') {
+        return {
+          text: `🚿 淋浴舒缓${deltaText ? `（${deltaText}）` : ''}`,
+          tone: 'gain',
+        };
+      }
+      if (ev.reason === 'tramp_charity' && deltaText) {
+        return {
+          text: `💛 施舍流浪汉心生慰藉（${deltaText}）`,
+          tone: 'gain',
+        };
+      }
+      return null;
+    }
     case 'SCENE_CHANGED':
     case 'DURABILITY_CHANGED':
       return null;

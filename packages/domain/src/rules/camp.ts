@@ -381,6 +381,11 @@ export function sleepAtCamp(
           ...(tempGain > 0 ? { temp: nextVitals.temp - prev.temp } : {}),
         },
         reason: 'sleep',
+        meta: {
+          hours: h,
+          label: preview.tierLabel,
+          heated: preview.isWinter && preview.hasHeatedBed,
+        },
       },
     ],
   };

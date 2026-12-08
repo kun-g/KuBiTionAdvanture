@@ -239,7 +239,7 @@ export type DomainEvent =
   | { readonly type: 'QUICK_WEAPONS_UPDATED'; readonly weaponIds: readonly string[] }
   | { readonly type: 'THEFT_RESOLVED'; readonly success: boolean; readonly loot?: Readonly<Record<string, number>>; readonly penaltyHp?: number; readonly guardMonsterId?: string }
   | { readonly type: 'SECURITY_BOX_UPDATED'; readonly protectedItems: readonly string[]; readonly capacity: number }
-  | { readonly type: 'VITALS_CHANGED'; readonly delta: Partial<PlayerVitals>; readonly reason: string }
+  | { readonly type: 'VITALS_CHANGED'; readonly delta: Partial<PlayerVitals>; readonly reason: string; readonly meta?: { readonly hours?: number; readonly label?: string; readonly heated?: boolean } }
   | { readonly type: 'ITEM_GAINED'; readonly boxId: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'ITEM_CONSUMED'; readonly boxId: string; readonly itemId: string; readonly count: number }
   | { readonly type: 'ITEM_DROPPED'; readonly boxId: string; readonly itemId: string; readonly count: number }

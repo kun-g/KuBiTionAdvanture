@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.39",
+      "release": "kubition-m52-autopilot-loop-and-rich-logs.zip",
+      "syncedAt": "2026-12-08T04:07:25.307Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/44",
+      "notes": "M50: Drop Item Two-Step Confirmation Modal；M51: Winter Facility Banners & Explicit Disabled Button Reasons；M52: Anti-Infinite-Sleep Autopilot, Rich Console Logs & Rich Main Survival Logs"
+    },
+    {
       "version": "v0.1.38",
       "release": "kubition-m49-science-build-completed-cleanup-and-sorting.zip",
       "syncedAt": "2026-12-08T01:20:01.016Z",
