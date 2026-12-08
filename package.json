@@ -1,6 +1,6 @@
 {
   "name": "kubition-remake",
-  "version": "0.1.41",
+  "version": "0.1.42",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -21,6 +21,7 @@
     "build:bridge": "tsc -p apps/agent-bridge/tsconfig.json",
     "agent-bridge": "tsc -p apps/agent-bridge/tsconfig.json && node apps/agent-bridge/dist/apps/agent-bridge/src/cli.js",
     "agent-bench": "tsc -p apps/agent-bridge/tsconfig.json && node apps/agent-bridge/dist/apps/agent-bridge/src/bench-cli.js",
+    "agent-gym": "tsc -p apps/agent-bridge/tsconfig.json && node apps/agent-bridge/dist/apps/agent-bridge/src/gym-cli.js",
     "build:pages": "node scripts/build-pages.mjs"
   },
   "devDependencies": {

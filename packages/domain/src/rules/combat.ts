@@ -1,7 +1,7 @@
 import type { RandomPort } from '../prng.js';
 import type { CombatPreview, CombatWeaponPreview, DomainCatalogView, DomainEvent, ReincarnationRecord, WorldState } from '../state/world-state.js';
 import { createInitialWorldState } from '../state/world-state.js';
-import { addItemsToBox, consumeItemDurability, consumeRequiredItems, getTotalItemCount, useConsumableItem } from './inventory.js';
+import { addItemsToBagWithOverflow, addItemsToBox, consumeItemDurability, consumeRequiredItems, getTotalItemCount, useConsumableItem } from './inventory.js';
 import { advanceTime, clampVital, getMaxState } from './time.js';
 
 export function startCombat(
@@ -111,12 +111,9 @@ function finalizeVictory(
   let postLootState = cur;
   let lootEvents: DomainEvent[] = [];
   if (ret.current === 'place' && Object.keys(loot).length > 0) {
-    const nextGroundLoot: Record<string, number> = { ...(cur.groundLoot ?? {}) };
-    for (const [k, v] of Object.entries(loot)) {
-      if (v > 0) nextGroundLoot[k] = (nextGroundLoot[k] ?? 0) + v;
-    }
-    postLootState = { ...cur, groundLoot: nextGroundLoot };
-    lootEvents = [{ type: 'GROUND_LOOT_ADDED', items: loot }];
+    const looted = addItemsToBagWithOverflow(cur, loot, catalog);
+    postLootState = looted.nextState;
+    lootEvents = looted.events;
   } else {
     const added = addItemsToBox(cur, 'bag', loot);
     postLootState = added.nextState;

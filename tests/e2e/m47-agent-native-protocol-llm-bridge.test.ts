@@ -197,6 +197,7 @@ describe('M47: Agent-Native Protocol Base + Direct LLM + Local MCP/WS Bridge', (
         goal: '探索并保持健康',
         stepIntervalMs: 500,
         maxWindowTurns: 6,
+        toolProfile: 'granular',
       },
       guardrails: { ...DEFAULT_SAFETY_GUARDRAILS, pauseOnEvent: false },
       fetchFn: mockFetch,
@@ -222,7 +223,7 @@ describe('M47: Agent-Native Protocol Base + Direct LLM + Local MCP/WS Bridge', (
     const { ctx } = createCtx(4705);
     let humanPaused = false;
 
-    const bridge = createAgentBridgeServer({ host: '127.0.0.1', port: 0, token: 'secret-47' });
+    const bridge = createAgentBridgeServer({ host: '127.0.0.1', port: 0, token: 'secret-47', toolProfile: 'granular' });
     const info = await bridge.start();
 
     try {

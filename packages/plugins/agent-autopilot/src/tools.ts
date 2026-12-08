@@ -6,13 +6,15 @@ import {
   queryColdStorage,
   queryColdTechAndSkills,
   type HotObservation,
+  type ObservationConfig,
 } from './observation.js';
+import { COMPACT_TOOL_SPECS, resolveCompactToolCall, type ToolProfile } from './compact-tools.js';
 
 export interface AgentToolJsonSchema {
   readonly type: 'object';
   readonly properties: Readonly<Record<string, {
     readonly type: string;
-    readonly description: string;
+    readonly description?: string;
     readonly enum?: readonly string[];
     readonly items?: { readonly type: string };
     readonly additionalProperties?: { readonly type: string };
@@ -35,6 +37,7 @@ export interface AgentToolInvokeOptions {
   readonly getRecentLogs?: () => readonly string[];
   readonly lastLogIndex?: number;
   readonly onUpdateNotes?: (notes: string) => void;
+  readonly obsConfig?: ObservationConfig;
 }
 
 export interface AgentToolResult {
@@ -370,8 +373,37 @@ export const SKILL_TOOL_SPECS: readonly AgentToolSpec[] = [
   ),
 ];
 
-/** Converts our tool registry directly into OpenAI Chat Completions `tools` format, optionally including script/skill tools. */
+const UPDATE_NOTES_SPEC = AGENT_TOOLS.find((t) => t.name === 'update_notes')!;
+
+/** Returns static tool list for a given toolProfile ('compact' | 'granular' | 'codeact') + optional script/skill flags. */
+export function listToolsForProfile(options?: {
+  readonly toolProfile?: ToolProfile;
+  readonly enableScripts?: boolean;
+  readonly enableSkills?: boolean;
+}): readonly AgentToolSpec[] {
+  const profile: ToolProfile = options?.toolProfile ?? 'compact';
+  const specs: AgentToolSpec[] = [];
+
+  if (profile === 'codeact') {
+    specs.push(...SCRIPT_TOOL_SPECS, UPDATE_NOTES_SPEC);
+    if (options?.enableSkills) specs.push(...SKILL_TOOL_SPECS);
+    return specs;
+  }
+
+  if (profile === 'granular') {
+    specs.push(...AGENT_TOOLS);
+  } else {
+    specs.push(...COMPACT_TOOL_SPECS, UPDATE_NOTES_SPEC);
+  }
+
+  if (options?.enableScripts) specs.push(...SCRIPT_TOOL_SPECS);
+  if (options?.enableSkills) specs.push(...SKILL_TOOL_SPECS);
+  return specs;
+}
+
+/** Converts our tool registry directly into OpenAI Chat Completions `tools` format (defaults to `compact`). */
 export function listOpenAiTools(options?: {
+  readonly toolProfile?: ToolProfile;
   readonly enableScripts?: boolean;
   readonly enableSkills?: boolean;
 }): ReadonlyArray<{
@@ -382,10 +414,7 @@ export function listOpenAiTools(options?: {
     readonly parameters: AgentToolJsonSchema;
   };
 }> {
-  const specs: AgentToolSpec[] = [...AGENT_TOOLS];
-  if (options?.enableScripts) specs.push(...SCRIPT_TOOL_SPECS);
-  if (options?.enableSkills) specs.push(...SKILL_TOOL_SPECS);
-  return specs.map((t) => ({
+  return listToolsForProfile(options).map((t) => ({
     type: 'function',
     function: {
       name: t.name,
@@ -393,6 +422,29 @@ export function listOpenAiTools(options?: {
       parameters: t.inputSchema,
     },
   }));
+}
+
+export interface ToolProfileStats {
+  readonly toolProfile: ToolProfile;
+  readonly toolCount: number;
+  readonly schemaChars: number;
+  readonly estimatedTokens: number;
+}
+
+export function estimateToolProfileStats(options?: {
+  readonly toolProfile?: ToolProfile;
+  readonly enableScripts?: boolean;
+  readonly enableSkills?: boolean;
+}): ToolProfileStats {
+  const profile: ToolProfile = options?.toolProfile ?? 'compact';
+  const tools = listOpenAiTools(options);
+  const schemaChars = JSON.stringify(tools).length;
+  return {
+    toolProfile: profile,
+    toolCount: tools.length,
+    schemaChars,
+    estimatedTokens: Math.ceil(schemaChars / 4),
+  };
 }
 
 function buildCommandFromTool(toolName: string, args: Record<string, unknown>): GameCommand | null {
@@ -558,7 +610,21 @@ export function invokeAgentTool(
   const logs = options?.getRecentLogs ? options.getRecentLogs() : [];
   const lastIdx = options?.lastLogIndex ?? 0;
 
-  const snapHot = (vm: GameViewModel): HotObservation => buildHotObservation(vm, logs, lastIdx);
+  const snapHot = (vm: GameViewModel): HotObservation => buildHotObservation(vm, logs, lastIdx, options?.obsConfig);
+
+  // -1. Transparently route any of the 9 compact semantic tools to its underlying granular tool
+  const compactRoute = resolveCompactToolCall(toolName, args);
+  if (compactRoute) {
+    if (!compactRoute.ok || !compactRoute.targetTool) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_TOOL_ACTION',
+        errorReason: compactRoute.errorReason ?? '工具参数无效',
+        hotObservation: snapHot(ctx.getViewModel()),
+      };
+    }
+    return invokeAgentTool(ctx, compactRoute.targetTool, compactRoute.targetArgs ?? {}, options);
+  }
 
   // 0. Handle self-managed scratchpad notes (zero game time, no world mutation)
   if (toolName === 'update_notes') {
@@ -623,7 +689,7 @@ export function invokeAgentTool(
 
   const res = ctx.dispatch(cmd);
   const freshLogs = options?.getRecentLogs ? options.getRecentLogs() : logs;
-  const freshHot = buildHotObservation(ctx.getViewModel(), freshLogs, lastIdx);
+  const freshHot = buildHotObservation(ctx.getViewModel(), freshLogs, lastIdx, options?.obsConfig);
   if (!res.ok) {
     return {
       ok: false,

@@ -6,7 +6,7 @@ import {
   type WorldState,
 } from '../state/world-state.js';
 import { startCombat } from './combat.js';
-import { addItemsToBox, computePassiveBonuses, consumeItemDurability, consumeRequiredItems, getTotalItemCount } from './inventory.js';
+import { addItemsToBagWithOverflow, addItemsToBox, computePassiveBonuses, consumeItemDurability, consumeRequiredItems, getTotalItemCount } from './inventory.js';
 import { advanceTime, clampVital, getMaxState } from './time.js';
 
 export function collectResource(
@@ -78,21 +78,18 @@ export function collectResource(
     },
   };
 
-  const nextGroundLoot: Record<string, number> = { ...(cur.groundLoot ?? {}) };
-  for (const [itemId, amt] of Object.entries(gained)) {
-    nextGroundLoot[itemId] = (nextGroundLoot[itemId] ?? 0) + amt;
-  }
-  cur = { ...cur, groundLoot: nextGroundLoot };
   const toolEvents: DomainEvent[] = [];
   for (const toolId of requiredTools) {
     const worn = consumeItemDurability(cur, toolId, count, catalog);
     cur = worn.nextState;
     toolEvents.push(...worn.events);
   }
+  const looted = addItemsToBagWithOverflow(cur, gained, catalog);
+  cur = looted.nextState;
   const timeSpent = Math.max(0.1, Math.round(resDef.timeNeed * count * passives.collectCostMul * 100) / 100);
   const timed = advanceTime(cur, timeSpent, catalog);
   let nextState = timed.nextState;
-  const events: DomainEvent[] = [{ type: 'GROUND_LOOT_ADDED', items: gained }, ...toolEvents, ...timed.events];
+  const events: DomainEvent[] = [...looted.events, ...toolEvents, ...timed.events];
 
   // Organic wild encounter roll based on place's monster pool
   if (rng && !nextState.dead && !nextState.battle.active && placeDef.mst) {
@@ -430,26 +427,21 @@ export function scavengeAtPlace(
     gained[chosenId] = (gained[chosenId] ?? 0) + qty;
   }
 
-  const nextGroundLoot: Record<string, number> = { ...(state.groundLoot ?? {}) };
-  for (const [itemId, amt] of Object.entries(gained)) {
-    nextGroundLoot[itemId] = (nextGroundLoot[itemId] ?? 0) + amt;
-  }
-
-  const cur: WorldState = {
+  const preLoot: WorldState = {
     ...state,
     rngState: rng.getState(),
-    groundLoot: nextGroundLoot,
     player: {
       ...state.player,
       vitals: { ...state.player.vitals, ps: clampVital(state.player.vitals.ps - psCost, getMaxState(state, 'ps', catalog)) },
     },
   };
+  const looted = addItemsToBagWithOverflow(preLoot, gained, catalog);
   const timeSpent = Math.max(0.5, Math.round(1.5 * passives.collectCostMul * 100) / 100);
-  const timed = advanceTime(cur, timeSpent, catalog);
+  const timed = advanceTime(looted.nextState, timeSpent, catalog);
   let nextState = timed.nextState;
   const events: DomainEvent[] = [
     { type: 'SCAVENGE_COMPLETED', placeId, items: gained },
-    { type: 'GROUND_LOOT_ADDED', items: gained },
+    ...looted.events,
     ...timed.events,
   ];
 

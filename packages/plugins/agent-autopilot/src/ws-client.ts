@@ -1,4 +1,4 @@
-import type { PluginContext } from '@kubition/application';
+import { formatEventsForAgentLogs, type PluginContext } from '@kubition/application';
 import { invokeAgentTool } from './tools.js';
 
 export type BridgeConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
@@ -25,6 +25,23 @@ export function createBrowserBridgeClient(options: BrowserBridgeClientOptions): 
   let currentUrl = options.url;
   let currentToken = options.token ?? '';
   let lastLogIndex = 0;
+
+  const internalLogs: string[] = [];
+  if (!options.getRecentLogs) {
+    options.ctx.subscribe((vm, events) => {
+      const formatted = formatEventsForAgentLogs(events, vm.nameLookup);
+      if (formatted.length > 0) {
+        internalLogs.push(...formatted);
+        if (internalLogs.length > 120) {
+          const trimCount = internalLogs.length - 120;
+          internalLogs.splice(0, trimCount);
+          lastLogIndex = Math.max(0, lastLogIndex - trimCount);
+        }
+      }
+    });
+  }
+  const readRecentLogs = (): readonly string[] =>
+    options.getRecentLogs ? options.getRecentLogs() : internalLogs;
 
   const setStatus = (next: BridgeConnectionStatus, detail?: string) => {
     status = next;
@@ -76,7 +93,7 @@ export function createBrowserBridgeClient(options: BrowserBridgeClientOptions): 
           if (msg.type === 'invoke_tool' && msg.requestId && msg.toolName) {
             const result = invokeAgentTool(options.ctx, msg.toolName, msg.args ?? {}, {
               isHumanPaused: options.isHumanPaused,
-              getRecentLogs: options.getRecentLogs,
+              getRecentLogs: readRecentLogs,
               lastLogIndex,
             });
             lastLogIndex = result.hotObservation.nextLogIndex;

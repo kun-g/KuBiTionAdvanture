@@ -57,6 +57,7 @@ export type EngineListener = (vm: GameViewModel, events: readonly DomainEvent[])
 
 export interface GameEngine {
   getState(): Readonly<WorldState>;
+  getCatalog(): ContentCatalogPort;
   getViewModel(): GameViewModel;
   dispatch(command: GameCommand): CommandResult;
   loadState(state: WorldState): void;
@@ -87,6 +88,7 @@ export function createGameEngine(options: {
 
   return {
     getState: () => state,
+    getCatalog: () => catalog,
     getViewModel: () => projectViewModel(state, catalog),
 
     loadState(nextState: WorldState): void {
@@ -107,6 +109,7 @@ export function createGameEngine(options: {
       }
 
       const rng = createSeededRng(state.rngState);
+      const initialRngCursor = rng.getState();
       let nextState = state;
       let events: DomainEvent[] = [];
 
@@ -447,6 +450,9 @@ export function createGameEngine(options: {
         }
       }
 
+      if (command.type !== 'REINCARNATE' && rng.getState() !== initialRngCursor && nextState.rngState === initialRngCursor) {
+        nextState = { ...nextState, rngState: rng.getState() };
+      }
       state = nextState;
       emit(events);
       return { ok: true, events };

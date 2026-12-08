@@ -105,8 +105,8 @@ describe('M45: Academy 16 Skills Real Effects, Dynamic getMaxState & Fast Staged
     const colBase = collectResource(atForestBase, 'forest', 'fruitCluster', 1, catalog);
     const colGreedy = collectResource(atForestGreedy, 'forest', 'fruitCluster', 1, catalog);
     expect(colBase.ok && colGreedy.ok).toBe(true);
-    const fruitBase = colBase.nextState.groundLoot?.fruit ?? 0;
-    const fruitGreedy = colGreedy.nextState.groundLoot?.fruit ?? 0;
+    const fruitBase = colBase.nextState.containers.bag?.items.fruit ?? 0;
+    const fruitGreedy = colGreedy.nextState.containers.bag?.items.fruit ?? 0;
     expect(fruitBase).toBe(3);
     expect(fruitGreedy).toBe(6);
 

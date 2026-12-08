@@ -137,12 +137,12 @@ describe('M53: Agent Lab (Self-Managed Notes, Experiment Params, Trajectory JSON
 
     const jsonl = runner.exportTrajectoryJsonl();
     const lines = jsonl.trim().split('\n');
-    expect(lines.length).toBe(2);
+    expect(lines.length).toBe(3); // 2 trajectory steps + 1 run_metadata
     const parsed0 = JSON.parse(lines[0]!) as { step: number; toolName: string; tokenUsage: { totalTokens: number } };
     expect(parsed0.step).toBe(1);
     expect(parsed0.toolName).toBe('update_notes');
     expect(parsed0.tokenUsage.totalTokens).toBe(150);
-    expect(exportTrajectoryJsonl(runner.getTrajectory())).toBe(jsonl);
+    expect(exportTrajectoryJsonl(runner.getTrajectory(), undefined, { toolProfile: summary.toolProfile, toolCount: summary.toolCount })).toBe(jsonl);
   });
 
   it('runs CLI headless benchmark deterministically with fixed string/number seed and writes valid JSONL file', async () => {
@@ -202,7 +202,7 @@ describe('M53: Agent Lab (Self-Managed Notes, Experiment Params, Trajectory JSON
 
       expect(fs.existsSync(tmpFile)).toBe(true);
       const writtenLines = fs.readFileSync(tmpFile, 'utf-8').trim().split('\n');
-      expect(writtenLines.length).toBe(3);
+      expect(writtenLines.length).toBe(4); // 3 trajectory steps + 1 run_metadata
     } finally {
       if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
     }

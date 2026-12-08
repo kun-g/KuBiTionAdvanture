@@ -1,22 +1,36 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { GameEngine } from '@kubition/application';
+import { formatEventsForAgentLogs, type GameEngine, type WorldState } from '@kubition/application';
 import {
+  BENCHMARK_SCENARIOS,
+  buildScenarioWorldState,
+  cloneWorldState,
   createAgentAutopilotPlugin,
   createBrowserBridgeClient,
   createLlmAgentRunner,
   DEFAULT_SAFETY_GUARDRAILS,
+  estimateToolProfileStats,
+  evaluateScenario,
   formatAutopilotOutcome,
+  getBenchmarkScenario,
+  isBenchmarkScenarioId,
+  parseTrajectoryJsonl,
+  summarizeTrajectory,
   type AgentLogEntry,
   type AgentSkillRecord,
   type AutopilotGoal,
+  type BenchmarkScenarioId,
   type BridgeConnectionStatus,
   type BrowserBridgeClient,
   type LlmAgentRunner,
+  type ObservationMode,
+  type ParsedTrajectoryBundle,
   type SafetyGuardrails,
+  type ToolProfile,
+  type TrajectoryEntry,
   type TrajectorySummary,
 } from '@kubition/plugin-agent-autopilot';
 
-type AgentMode = 'rule' | 'llm' | 'mcp';
+type AgentMode = 'rule' | 'llm' | 'replay' | 'mcp';
 
 const STORAGE_KEY_LLM = 'kubition_agent_llm_cfg_v1';
 const STORAGE_KEY_MCP = 'kubition_agent_mcp_cfg_v1';
@@ -31,6 +45,11 @@ interface SavedLlmCfg {
   temperature: number;
   maxWindowTurns: number;
   maxSteps: number;
+  toolProfile: ToolProfile;
+  scenarioId: string;
+  observationMode: ObservationMode;
+  hideExactEnemyHp: boolean;
+  hideResourceRemaining: boolean;
   enableScripts: boolean;
   enableSkills: boolean;
 }
@@ -75,6 +94,11 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
       temperature: 0.2,
       maxWindowTurns: 6,
       maxSteps: 0,
+      toolProfile: 'compact',
+      scenarioId: '',
+      observationMode: 'numeric',
+      hideExactEnemyHp: false,
+      hideResourceRemaining: false,
       enableScripts: false,
       enableSkills: false,
     })
@@ -83,6 +107,15 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   const [agentNotes, setAgentNotes] = useState('');
   const [agentSkills, setAgentSkills] = useState<readonly AgentSkillRecord[]>([]);
   const [trajSummary, setTrajSummary] = useState<TrajectorySummary | null>(null);
+
+  // Trajectory Replay Player state
+  const [replayBundle, setReplayBundle] = useState<ParsedTrajectoryBundle | null>(null);
+  const [replaySourceLabel, setReplaySourceLabel] = useState('');
+  const [replayStepIdx, setReplayStepIdx] = useState(0); // 0 = initialSnapshot (if present) or step 1
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<1 | 2 | 4>(1);
+  const preReplayBackupRef = useRef<WorldState | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [mcpCfg, setMcpCfg] = useState<SavedMcpCfg>(() =>
     loadJson<SavedMcpCfg>(STORAGE_KEY_MCP, {
@@ -108,9 +141,12 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     setLogs((prev) => [...prev.slice(-49), { ts: Date.now(), level, message }]);
   };
 
-  // Build lightweight PluginContext adapter bound directly to engine
+  // Full PluginContext adapter bound directly to engine (including getState / loadState / getCatalog)
   const ctxRef = useRef({
     getViewModel: () => engine.getViewModel(),
+    getState: () => engine.getState(),
+    loadState: (s: WorldState) => engine.loadState(s),
+    getCatalog: () => engine.getCatalog(),
     dispatch: (cmd: Parameters<GameEngine['dispatch']>[0]) => engine.dispatch(cmd),
     subscribe: (listener: Parameters<GameEngine['subscribe']>[0]) => engine.subscribe(listener),
   });
@@ -125,28 +161,27 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     })
   );
 
-  // Mount rule handle context + capture incremental domain event summaries
   useEffect(() => {
     ruleHandleRef.current.plugin.mount(ctxRef.current);
-    const unsub = engine.subscribe((_vm, events) => {
-      for (const ev of events) {
-        if (ev.type === 'TIME_ADVANCED') continue;
-        recentGameLogsRef.current.push(ev.type);
-        if (recentGameLogsRef.current.length > 80) {
-          recentGameLogsRef.current.splice(0, recentGameLogsRef.current.length - 80);
+    const unsub = engine.subscribe((vm, events) => {
+      const formatted = formatEventsForAgentLogs(events, vm.nameLookup);
+      if (formatted.length > 0) {
+        recentGameLogsRef.current.push(...formatted);
+        if (recentGameLogsRef.current.length > 120) {
+          recentGameLogsRef.current.splice(0, recentGameLogsRef.current.length - 120);
         }
       }
     });
     return () => {
       unsub();
       stopRuleLoop();
+      setReplayPlaying(false);
       llmRunnerRef.current?.emergencyStop();
       bridgeClientRef.current?.disconnect();
       ruleHandleRef.current.plugin.unmount();
     };
   }, [engine]);
 
-  // Persist LLM & MCP config in localStorage
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY_LLM, JSON.stringify(llmCfg));
@@ -163,7 +198,6 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     }
   }, [mcpCfg]);
 
-  // Sync guardrails into rule & llm runners
   useEffect(() => {
     ruleHandleRef.current.setPolicy({
       goal: ruleGoal,
@@ -176,8 +210,28 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   }, [guardrails, ruleGoal]);
 
   useEffect(() => {
-    onActiveStateChange?.(ruleRunning || llmRunning || mcpStatus === 'connected');
-  }, [ruleRunning, llmRunning, mcpStatus, onActiveStateChange]);
+    onActiveStateChange?.(ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected');
+  }, [ruleRunning, llmRunning, replayPlaying, mcpStatus, onActiveStateChange]);
+
+  // Auto-play timer for Trajectory Replay Player
+  useEffect(() => {
+    if (!replayPlaying || !replayBundle || replayBundle.entries.length === 0) return;
+    const hasZero = Boolean(replayBundle.initialSnapshot);
+    const maxFrame = hasZero ? replayBundle.entries.length : replayBundle.entries.length - 1;
+    const intervalMs = Math.round(1100 / replaySpeed);
+    const timer = setInterval(() => {
+      setReplayStepIdx((prev) => {
+        if (prev >= maxFrame) {
+          setReplayPlaying(false);
+          return prev;
+        }
+        const next = prev + 1;
+        applyReplayFrame(replayBundle, next);
+        return next;
+      });
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [replayPlaying, replaySpeed, replayBundle]);
 
   function stopRuleLoop(): void {
     if (ruleTimerRef.current !== null) {
@@ -206,12 +260,23 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     ruleTimerRef.current = setInterval(runRuleStep, Math.max(300, stepIntervalMs));
   }
 
-  function ensureLlmRunner(): LlmAgentRunner {
-    const normalizedCfg = {
+  function buildNormalizedLlmConfig() {
+    return {
       ...llmCfg,
       systemPrompt: llmCfg.systemPrompt.trim() || undefined,
       maxSteps: llmCfg.maxSteps > 0 ? llmCfg.maxSteps : undefined,
+      toolProfile: llmCfg.toolProfile ?? 'compact',
+      scenarioId: isBenchmarkScenarioId(llmCfg.scenarioId) ? llmCfg.scenarioId : null,
+      observationMode: llmCfg.observationMode ?? 'numeric',
+      perturbation: {
+        hideExactEnemyHp: Boolean(llmCfg.hideExactEnemyHp),
+        hideResourceRemaining: Boolean(llmCfg.hideResourceRemaining),
+      },
     };
+  }
+
+  function ensureLlmRunner(): LlmAgentRunner {
+    const normalizedCfg = buildNormalizedLlmConfig();
     if (!llmRunnerRef.current) {
       llmRunnerRef.current = createLlmAgentRunner({
         ctx: ctxRef.current,
@@ -232,7 +297,43 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     return llmRunnerRef.current;
   }
 
+  function handleLoadScenario(): void {
+    if (!isBenchmarkScenarioId(llmCfg.scenarioId)) {
+      onToast('请先选择一个内置基准考题');
+      return;
+    }
+    stopRuleLoop();
+    setReplayPlaying(false);
+    llmRunnerRef.current?.pause();
+
+    const spec = getBenchmarkScenario(llmCfg.scenarioId)!;
+    const scenarioState = buildScenarioWorldState(spec.id, engine.getCatalog());
+    engine.loadState(scenarioState);
+    recentGameLogsRef.current = [];
+
+    setLlmCfg((prev) => ({
+      ...prev,
+      goal: spec.goal,
+      maxSteps: spec.defaultMaxSteps,
+    }));
+
+    const runner = ensureLlmRunner();
+    runner.updateConfig({
+      scenarioId: spec.id,
+      goal: spec.goal,
+      maxSteps: spec.defaultMaxSteps,
+    });
+    runner.clearNotes();
+    runner.clearTrajectory();
+    runner.resetInitialSnapshot(scenarioState);
+    setAgentNotes('');
+    setTrajSummary(runner.summarizeTrajectory());
+    pushLog('info', `已加载基准考题 [${spec.name}]（Seed: ${spec.seed}，预算 ${spec.defaultMaxSteps} 步）`);
+    onToast(`已加载考题：${spec.name}`);
+  }
+
   function toggleLlmAuto(): void {
+    setReplayPlaying(false);
     const runner = ensureLlmRunner();
     if (llmRunning) {
       runner.pause();
@@ -243,12 +344,14 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   }
 
   async function runLlmStepOnce(): Promise<void> {
+    setReplayPlaying(false);
     const runner = ensureLlmRunner();
     await runner.stepOnce();
   }
 
   function handleEmergencyStop(): void {
     stopRuleLoop();
+    setReplayPlaying(false);
     llmRunnerRef.current?.emergencyStop();
     setHumanPaused(true);
     onToast('已急停所有 Agent 并切换为人工接管');
@@ -278,6 +381,112 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
     onToast('已导出轨迹 JSONL 文件');
   }
 
+  // Trajectory Replay Player helpers
+  function applyReplayFrame(bundle: ParsedTrajectoryBundle, frameIdx: number): void {
+    const hasZero = Boolean(bundle.initialSnapshot);
+    if (hasZero && frameIdx === 0 && bundle.initialSnapshot) {
+      engine.loadState(cloneWorldState(bundle.initialSnapshot));
+      return;
+    }
+    const entryIdx = hasZero ? frameIdx - 1 : frameIdx;
+    const entry: TrajectoryEntry | undefined = bundle.entries[entryIdx];
+    if (entry?.snapshot) {
+      engine.loadState(cloneWorldState(entry.snapshot));
+    }
+  }
+
+  function loadBundleIntoReplay(bundle: ParsedTrajectoryBundle, label: string): void {
+    if (bundle.entries.length === 0) {
+      onToast('轨迹文件中没有可回放的步骤记录');
+      return;
+    }
+    stopRuleLoop();
+    llmRunnerRef.current?.pause();
+    setReplayPlaying(false);
+    if (!preReplayBackupRef.current) {
+      preReplayBackupRef.current = cloneWorldState(engine.getState());
+    }
+    setReplayBundle(bundle);
+    setReplaySourceLabel(label);
+    setReplayStepIdx(0);
+    applyReplayFrame(bundle, 0);
+    setMode('replay');
+    pushLog('info', `已载入轨迹回放：${label}（共 ${bundle.entries.length} 步）`);
+  }
+
+  function handleLoadCurrentSessionReplay(): void {
+    const jsonl = llmRunnerRef.current?.exportTrajectoryJsonl() ?? '';
+    if (!jsonl.trim()) {
+      onToast('当前会话尚无已执行轨迹，请先运行几步或导入 .jsonl 文件');
+      return;
+    }
+    const bundle = parseTrajectoryJsonl(jsonl);
+    loadBundleIntoReplay(bundle, `当前会话 (${bundle.entries.length} 步)`);
+  }
+
+  function handleImportJsonlFile(e: React.ChangeEvent<HTMLInputElement>): void {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result ?? '');
+        const bundle = parseTrajectoryJsonl(text);
+        loadBundleIntoReplay(bundle, file.name);
+        onToast(`已载入轨迹文件：${file.name}`);
+      } catch (err) {
+        onToast(`解析 JSONL 失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  function handleForkFromCurrentReplayFrame(): void {
+    if (!replayBundle) return;
+    setReplayPlaying(false);
+    const hasZero = Boolean(replayBundle.initialSnapshot);
+    const currentEntry = hasZero
+      ? (replayStepIdx === 0 ? undefined : replayBundle.entries[replayStepIdx - 1])
+      : replayBundle.entries[replayStepIdx];
+    const targetSnap = hasZero && replayStepIdx === 0
+      ? replayBundle.initialSnapshot
+      : currentEntry?.snapshot;
+
+    if (!targetSnap) {
+      onToast('该轨迹帧未包含完整引擎快照，无法直接分叉状态');
+      return;
+    }
+
+    engine.loadState(cloneWorldState(targetSnap));
+    preReplayBackupRef.current = null;
+    const stepNum = currentEntry?.step ?? 0;
+
+    // Sync runner to forked state & notes so user can immediately continue with LLM or play manually
+    const runner = ensureLlmRunner();
+    if (replaySourceLabel.startsWith('当前会话') && runner.forkFromStep(stepNum)) {
+      pushLog('info', `已从当前会话第 ${stepNum} 步回滚分叉，可人工接管或换参数继续跑`);
+    } else {
+      runner.clearTrajectory();
+      runner.resetInitialSnapshot(targetSnap);
+      const restoredNotes = currentEntry?.notes ?? '';
+      runner.setNotes(restoredNotes);
+      setAgentNotes(restoredNotes);
+      pushLog('info', `已从回放第 ${stepNum} 步分叉接管（Seed: ${targetSnap.seed}，第 ${targetSnap.time.day} 日）`);
+    }
+    setMode('llm');
+    onToast(`已从第 ${stepNum} 步分叉接管！可直接游玩或切换模型继续运行`);
+  }
+
+  function handleRestorePreReplayState(): void {
+    setReplayPlaying(false);
+    if (preReplayBackupRef.current) {
+      engine.loadState(cloneWorldState(preReplayBackupRef.current));
+      preReplayBackupRef.current = null;
+      onToast('已恢复回放前的游戏进度');
+    }
+  }
+
   function handleToggleBridge(): void {
     if (mcpStatus === 'connected' || mcpStatus === 'connecting') {
       bridgeClientRef.current?.disconnect();
@@ -302,6 +511,36 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   }
 
   if (!open) return null;
+
+  const toolStats = estimateToolProfileStats({
+    toolProfile: llmCfg.toolProfile ?? 'compact',
+    enableScripts: llmCfg.enableScripts,
+    enableSkills: llmCfg.enableSkills,
+  });
+
+  const activeScenarioEval = isBenchmarkScenarioId(llmCfg.scenarioId)
+    ? evaluateScenario(llmCfg.scenarioId, engine.getViewModel())
+    : null;
+
+  // Replay frame projection
+  const hasReplayZero = Boolean(replayBundle?.initialSnapshot);
+  const maxReplayFrame = replayBundle
+    ? (hasReplayZero ? replayBundle.entries.length : Math.max(0, replayBundle.entries.length - 1))
+    : 0;
+  const activeReplayEntry: TrajectoryEntry | undefined = replayBundle
+    ? (hasReplayZero
+        ? (replayStepIdx === 0 ? undefined : replayBundle.entries[replayStepIdx - 1])
+        : replayBundle.entries[replayStepIdx])
+    : undefined;
+  const replaySummary: TrajectorySummary | null = replayBundle
+    ? summarizeTrajectory(
+        replayBundle.entries,
+        engine.getViewModel(),
+        replayBundle.entries[replayBundle.entries.length - 1]?.notes ?? '',
+        replayBundle.skills.length,
+        replayBundle.runMetadata
+      )
+    : null;
 
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -339,8 +578,8 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderBottom: '1px solid #36312B', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <strong style={{ fontSize: 13.5 }}>🤖 Agent 控制台</strong>
-          <span style={{ fontSize: 10.5, padding: '2px 6px', borderRadius: 999, background: (ruleRunning || llmRunning || mcpStatus === 'connected') ? '#14532D' : '#272420', color: (ruleRunning || llmRunning || mcpStatus === 'connected') ? '#86EFAC' : '#A69C8E' }}>
-            {ruleRunning || llmRunning ? '运行中' : mcpStatus === 'connected' ? (humanPaused ? 'MCP 已暂停' : 'MCP 已连') : '待命'}
+          <span style={{ fontSize: 10.5, padding: '2px 6px', borderRadius: 999, background: (ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') ? '#14532D' : '#272420', color: (ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') ? '#86EFAC' : '#A69C8E' }}>
+            {replayPlaying ? '回放中' : ruleRunning || llmRunning ? '运行中' : mcpStatus === 'connected' ? (humanPaused ? 'MCP 已暂停' : 'MCP 已连') : '待命'}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -362,10 +601,11 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
       </div>
 
       {/* Mode Switcher */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4, padding: '8px 12px', borderBottom: '1px solid #2E2924', flexShrink: 0 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, padding: '8px 12px', borderBottom: '1px solid #2E2924', flexShrink: 0 }}>
         {([
           ['rule', '本地规则'],
           ['llm', '直连 LLM'],
+          ['replay', '轨迹回放'],
           ['mcp', '外部 MCP'],
         ] as const).map(([m, label]) => (
           <button
@@ -373,8 +613,8 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
             type="button"
             onClick={() => setMode(m)}
             style={{
-              padding: '5px 4px',
-              fontSize: 11.5,
+              padding: '5px 3px',
+              fontSize: 11,
               fontWeight: 600,
               borderRadius: 6,
               cursor: 'pointer',
@@ -417,6 +657,49 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
 
         {mode === 'llm' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            {/* Benchmark Scenario Suite Selector */}
+            <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px' }}>
+              <div style={{ fontSize: 10.5, color: '#FDE68A', fontWeight: 600, marginBottom: 4 }}>🎯 Playground 基准考题包</div>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <select
+                  aria-label="基准考题选择"
+                  value={llmCfg.scenarioId}
+                  onChange={(e) => setLlmCfg((p) => ({ ...p, scenarioId: e.target.value }))}
+                  style={{ ...inputStyle, flex: 1 }}
+                >
+                  <option value="">自由沙盒（当前存档进度）</option>
+                  {BENCHMARK_SCENARIOS.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.name} ({sc.defaultMaxSteps}步)
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!isBenchmarkScenarioId(llmCfg.scenarioId)}
+                  onClick={handleLoadScenario}
+                  style={{
+                    padding: '4px 8px',
+                    background: isBenchmarkScenarioId(llmCfg.scenarioId) ? '#1E3A8A' : '#221E1A',
+                    color: isBenchmarkScenarioId(llmCfg.scenarioId) ? '#BFDBFE' : '#6E665C',
+                    border: '1px solid #3B82F6',
+                    borderRadius: 6,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: isBenchmarkScenarioId(llmCfg.scenarioId) ? 'pointer' : 'not-allowed',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  加载开局
+                </button>
+              </div>
+              {activeScenarioEval && (
+                <div style={{ fontSize: 10, marginTop: 4, color: activeScenarioEval.passed ? '#4ADE80' : '#C4BCB0' }}>
+                  判定：{activeScenarioEval.progressSummary}
+                </div>
+              )}
+            </div>
+
             <label style={{ fontSize: 11, color: '#A69C8E' }}>
               Base URL（兼容 OpenAI / DeepSeek / Ollama / oMLX）
               <input value={llmCfg.baseUrl} onChange={(e) => setLlmCfg((p) => ({ ...p, baseUrl: e.target.value }))} placeholder="https://api.openai.com/v1" style={{ ...inputStyle, marginTop: 3 }} />
@@ -446,9 +729,53 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
             </label>
             <details style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '5px 8px' }}>
               <summary style={{ cursor: 'pointer', fontSize: 11, fontWeight: 600, color: '#D6CEC2', userSelect: 'none' }}>
-                实验参数（System Prompt / 温度 / 窗口 / 步数上限）
+                实验参数（工具面 / 观察粒度 / 扰动 / 脚本）
               </summary>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                  工具面模式（Tool Profile）
+                  <select
+                    value={llmCfg.toolProfile ?? 'compact'}
+                    onChange={(e) => setLlmCfg((p) => ({ ...p, toolProfile: e.target.value as ToolProfile }))}
+                    style={{ ...inputStyle, marginTop: 3 }}
+                  >
+                    <option value="compact">精简聚合 (9 工具，推荐)</option>
+                    <option value="granular">全量细粒度 (48 工具)</option>
+                    <option value="codeact">极简 CodeAct (仅脚本)</option>
+                  </select>
+                </label>
+                <div style={{ fontSize: 10, color: '#2DD4BF', background: '#100E0C', border: '1px solid #26221E', borderRadius: 5, padding: '3px 6px' }}>
+                  当前工具数 <strong>{toolStats.toolCount}</strong> · 约 <strong>{toolStats.schemaChars}</strong> 字符 / ~<strong>{toolStats.estimatedTokens}</strong> tokens
+                </div>
+                <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
+                  观察粒度（Observation Mode）
+                  <select
+                    value={llmCfg.observationMode ?? 'numeric'}
+                    onChange={(e) => setLlmCfg((p) => ({ ...p, observationMode: e.target.value as ObservationMode }))}
+                    style={{ ...inputStyle, marginTop: 3 }}
+                  >
+                    <option value="numeric">精确数值 (numeric · 默认原版纯净)</option>
+                    <option value="narrative">自然语言模糊感知 (narrative)</option>
+                  </select>
+                </label>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 10.5, color: '#D6CEC2' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(llmCfg.hideExactEnemyHp)}
+                      onChange={(e) => setLlmCfg((p) => ({ ...p, hideExactEnemyHp: e.target.checked }))}
+                    />
+                    隐藏敌人精确血量
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(llmCfg.hideResourceRemaining)}
+                      onChange={(e) => setLlmCfg((p) => ({ ...p, hideResourceRemaining: e.target.checked }))}
+                    />
+                    隐藏资源精确余量
+                  </label>
+                </div>
                 <label style={{ fontSize: 10.5, color: '#A69C8E' }}>
                   自定义 System Prompt（留空使用默认）
                   <textarea
@@ -474,9 +801,14 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
                   </label>
                 </div>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11, color: '#E7E0D4', paddingTop: 2 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={llmCfg.enableScripts} onChange={(e) => setLlmCfg((p) => ({ ...p, enableScripts: e.target.checked }))} />
-                    启用脚本编排 (run_script)
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: llmCfg.toolProfile === 'codeact' ? 'not-allowed' : 'pointer', opacity: llmCfg.toolProfile === 'codeact' ? 0.75 : 1 }}>
+                    <input
+                      type="checkbox"
+                      checked={llmCfg.toolProfile === 'codeact' ? true : llmCfg.enableScripts}
+                      disabled={llmCfg.toolProfile === 'codeact'}
+                      onChange={(e) => setLlmCfg((p) => ({ ...p, enableScripts: e.target.checked }))}
+                    />
+                    启用脚本编排 (run_script{llmCfg.toolProfile === 'codeact' ? ' · 自动' : ''})
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
                     <input type="checkbox" checked={llmCfg.enableSkills} onChange={(e) => setLlmCfg((p) => ({ ...p, enableSkills: e.target.checked }))} />
@@ -495,19 +827,40 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
               </button>
             </div>
 
-            {/* Live Lab Metrics + Export JSONL */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '5px 8px', fontSize: 10.5 }}>
-              <span style={{ color: '#A69C8E' }}>
-                步数 <strong style={{ color: '#FDE68A' }}>{trajSummary?.totalSteps ?? 0}</strong> · Token{' '}
-                <strong style={{ color: '#2DD4BF' }}>{trajSummary?.totalTokens ?? 0}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={handleExportTrajectory}
-                style={{ padding: '3px 8px', background: '#26201B', color: '#FDE68A', border: '1px solid #574636', borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
-              >
-                导出轨迹 JSONL
-              </button>
+            {/* Live Lab Metrics + Replay / Export JSONL */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px', fontSize: 10.5 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <span style={{ color: '#A69C8E' }}>
+                  步数 <strong style={{ color: '#FDE68A' }}>{trajSummary?.totalSteps ?? 0}</strong> · Token{' '}
+                  <strong style={{ color: '#2DD4BF' }}>{trajSummary?.totalTokens ?? 0}</strong> · 推进分{' '}
+                  <strong style={{ color: '#C4B5FD' }}>{trajSummary?.progressionScore ?? 0}</strong>
+                </span>
+              </div>
+              {trajSummary && trajSummary.totalSteps > 0 && (
+                <div style={{ fontSize: 10, color: '#9CA3AF', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <span>有效率 <strong style={{ color: '#4ADE80' }}>{Math.round(trajSummary.validActionRate * 100)}%</strong></span>
+                  <span>空转率 <strong style={{ color: trajSummary.loopRatio > 0.3 ? '#FCA5A5' : '#D6CEC2' }}>{Math.round(trajSummary.loopRatio * 100)}%</strong></span>
+                  {trajSummary.failureTags.length > 0 && (
+                    <span style={{ color: '#FCA5A5' }}>归因: {trajSummary.failureTags.join(', ')}</span>
+                  )}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 5, marginTop: 2 }}>
+                <button
+                  type="button"
+                  onClick={handleLoadCurrentSessionReplay}
+                  style={{ flex: 1, padding: '3px 6px', background: '#1E293B', color: '#93C5FD', border: '1px solid #334155', borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  🎬 回放/分叉当前轨迹
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportTrajectory}
+                  style={{ flex: 1, padding: '3px 6px', background: '#26201B', color: '#FDE68A', border: '1px solid #574636', borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  导出轨迹 JSONL
+                </button>
+              </div>
             </div>
 
             {/* Model Self-Managed Scratchpad Notes */}
@@ -569,6 +922,206 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
                   </div>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {mode === 'replay' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".jsonl,.ndjson,.txt,application/json"
+              onChange={handleImportJsonlFile}
+              style={{ display: 'none' }}
+            />
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                style={{ flex: 1, padding: '6px 8px', background: '#1E3A8A', color: '#DBEAFE', border: '1px solid #3B82F6', borderRadius: 6, fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
+              >
+                📂 导入 .jsonl 轨迹
+              </button>
+              <button
+                type="button"
+                onClick={handleLoadCurrentSessionReplay}
+                style={{ flex: 1, padding: '6px 8px', background: '#2A2520', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 6, fontSize: 11.5, cursor: 'pointer' }}
+              >
+                载入当前会话
+              </button>
+            </div>
+
+            {!replayBundle ? (
+              <div style={{ fontSize: 11, color: '#A69C8E', background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '10px 8px', lineHeight: 1.5 }}>
+                导入任意 <code style={{ color: '#FDE68A' }}>agent-bench</code> 或网页导出的 <code style={{ color: '#2DD4BF' }}>.jsonl</code> 轨迹文件，无需调用 LLM 即可在 2D 画面上逐帧回放思考、动作与场景变化，并支持在任意历史步一键分叉接管。
+              </div>
+            ) : (
+              <>
+                <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '7px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+                    <strong style={{ color: '#FDE68A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210 }}>
+                      🎞️ {replaySourceLabel}
+                    </strong>
+                    <span style={{ color: '#2DD4BF', fontWeight: 700 }}>
+                      帧 {replayStepIdx} / {maxReplayFrame}
+                    </span>
+                  </div>
+
+                  <input
+                    aria-label="回放进度条"
+                    type="range"
+                    min={0}
+                    max={maxReplayFrame}
+                    value={replayStepIdx}
+                    onChange={(e) => {
+                      setReplayPlaying(false);
+                      const next = Number(e.target.value);
+                      setReplayStepIdx(next);
+                      applyReplayFrame(replayBundle, next);
+                    }}
+                    style={{ width: '100%', cursor: 'pointer' }}
+                  />
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        disabled={replayStepIdx <= 0}
+                        onClick={() => {
+                          setReplayPlaying(false);
+                          const next = Math.max(0, replayStepIdx - 1);
+                          setReplayStepIdx(next);
+                          applyReplayFrame(replayBundle, next);
+                        }}
+                        style={{ padding: '4px 8px', background: '#26211C', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 5, fontSize: 11, cursor: replayStepIdx <= 0 ? 'not-allowed' : 'pointer' }}
+                      >
+                        ⏮ 上一步
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReplayPlaying((p) => !p)}
+                        style={{ padding: '4px 10px', background: replayPlaying ? '#B45309' : '#15803D', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        {replayPlaying ? '⏸ 暂停' : '▶ 播放'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={replayStepIdx >= maxReplayFrame}
+                        onClick={() => {
+                          setReplayPlaying(false);
+                          const next = Math.min(maxReplayFrame, replayStepIdx + 1);
+                          setReplayStepIdx(next);
+                          applyReplayFrame(replayBundle, next);
+                        }}
+                        style={{ padding: '4px 8px', background: '#26211C', color: '#F2EDE4', border: '1px solid #443C33', borderRadius: 5, fontSize: 11, cursor: replayStepIdx >= maxReplayFrame ? 'not-allowed' : 'pointer' }}
+                      >
+                        下一步 ⏭
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 3 }}>
+                      {([1, 2, 4] as const).map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => setReplaySpeed(spd)}
+                          style={{
+                            padding: '3px 6px',
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            borderRadius: 4,
+                            cursor: 'pointer',
+                            background: replaySpeed === spd ? '#D95D24' : '#1D1916',
+                            color: replaySpeed === spd ? '#fff' : '#A69C8E',
+                            border: '1px solid #36312B',
+                          }}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 5, marginTop: 2 }}>
+                    <button
+                      type="button"
+                      onClick={handleForkFromCurrentReplayFrame}
+                      style={{ flex: 1, padding: '5px 8px', background: '#4C1D95', color: '#EDE9FE', border: '1px solid #7C3AED', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      🔀 从此步分叉接管
+                    </button>
+                    {preReplayBackupRef.current && (
+                      <button
+                        type="button"
+                        onClick={handleRestorePreReplayState}
+                        style={{ padding: '5px 8px', background: '#26211C', color: '#A69C8E', border: '1px solid #3E372F', borderRadius: 6, fontSize: 10.5, cursor: 'pointer' }}
+                      >
+                        还原原档
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Active Frame Inspector */}
+                <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '7px 8px', fontSize: 10.5, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {!activeReplayEntry ? (
+                    <div style={{ color: '#93C5FD' }}>
+                      <strong>初始状态（Step 0）</strong> — 尚未执行动作，点击「下一步」或「播放」观察模型决策轨迹。
+                    </div>
+                  ) : (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', color: '#FDE68A', fontWeight: 600 }}>
+                        <span>
+                          Step {activeReplayEntry.step} · 第 {activeReplayEntry.gameDay} 日 {activeReplayEntry.hour}:00 ({activeReplayEntry.season})
+                        </span>
+                        <span style={{ color: activeReplayEntry.ok ? '#4ADE80' : '#F87171' }}>
+                          {activeReplayEntry.ok ? '✓ 成功' : `✗ ${activeReplayEntry.errorReason ?? '失败'}`}
+                        </span>
+                      </div>
+                      <div style={{ color: '#93C5FD', lineHeight: 1.4 }}>
+                        💭 思考：{activeReplayEntry.thought}
+                      </div>
+                      <div style={{ fontFamily: 'monospace', fontSize: 10, background: '#0E0C0A', padding: '4px 6px', borderRadius: 4, color: '#86EFAC', wordBreak: 'break-all' }}>
+                        🔧 {activeReplayEntry.toolName ?? 'none'}({JSON.stringify(activeReplayEntry.toolArgs)})
+                      </div>
+                      {activeReplayEntry.toolResultData !== undefined && (
+                        <div style={{ fontFamily: 'monospace', fontSize: 9.5, background: '#100E0C', padding: '4px 6px', borderRadius: 4, color: '#FDE68A', maxHeight: 72, overflowY: 'auto', wordBreak: 'break-all' }}>
+                          📦 返回数据：{JSON.stringify(activeReplayEntry.toolResultData)}
+                        </div>
+                      )}
+                      {activeReplayEntry.notes && (
+                        <div style={{ color: '#C4B5FD', fontSize: 10, whiteSpace: 'pre-wrap', maxHeight: 56, overflowY: 'auto' }}>
+                          📝 笔记：{activeReplayEntry.notes}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Trajectory Multi-Dimensional Evaluation Summary */}
+                {replaySummary && (
+                  <div style={{ background: '#141210', border: '1px solid #2C2824', borderRadius: 6, padding: '6px 8px', fontSize: 10, color: '#C4BCB0', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div style={{ fontWeight: 700, color: '#D6CEC2' }}>📊 轨迹客观评测摘要</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      <span>推进分 <strong style={{ color: '#FDE68A' }}>{replaySummary.progressionScore}</strong></span>
+                      <span>有效率 <strong style={{ color: '#4ADE80' }}>{Math.round(replaySummary.validActionRate * 100)}%</strong></span>
+                      <span>空转率 <strong style={{ color: '#93C5FD' }}>{Math.round(replaySummary.loopRatio * 100)}%</strong></span>
+                      <span>日均Tok <strong style={{ color: '#2DD4BF' }}>{replaySummary.tokensPerSurvivedDay}</strong></span>
+                    </div>
+                    {replaySummary.scenarioProgress && (
+                      <div style={{ color: replaySummary.scenarioPassed ? '#4ADE80' : '#FBBF24' }}>
+                        考题：{replaySummary.scenarioProgress}
+                      </div>
+                    )}
+                    {replaySummary.failureTags.length > 0 && (
+                      <div style={{ color: '#FCA5A5' }}>
+                        失败归因：{replaySummary.failureTags.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
