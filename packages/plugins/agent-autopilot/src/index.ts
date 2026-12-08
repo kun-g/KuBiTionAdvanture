@@ -1,4 +1,71 @@
 import type { GameCommand, GamePluginPort, GameViewModel, PluginContext } from '@kubition/application';
+import {
+  buildHotObservation,
+  queryColdPlaces,
+  queryColdRecipes,
+  queryColdStorage,
+  queryColdTechAndSkills,
+  type HotObservation,
+} from './observation.js';
+import {
+  describeErrorCode,
+  invokeAgentTool,
+  listAgentTools,
+  listOpenAiTools,
+  READ_ONLY_TOOL_NAMES,
+  type AgentToolInvokeOptions,
+  type AgentToolJsonSchema,
+  type AgentToolResult,
+  type AgentToolSpec,
+} from './tools.js';
+import {
+  checkSafetyGuardrails,
+  createLlmAgentRunner,
+  DEFAULT_SAFETY_GUARDRAILS,
+  type AgentLogEntry,
+  type FetchLike,
+  type LlmAgentRunner,
+  type LlmClientConfig,
+  type LlmStepResult,
+  type SafetyGuardrails,
+} from './llm-client.js';
+import {
+  createBrowserBridgeClient,
+  type BridgeConnectionStatus,
+  type BrowserBridgeClient,
+  type BrowserBridgeClientOptions,
+} from './ws-client.js';
+
+export {
+  buildHotObservation,
+  queryColdPlaces,
+  queryColdRecipes,
+  queryColdStorage,
+  queryColdTechAndSkills,
+  describeErrorCode,
+  invokeAgentTool,
+  listAgentTools,
+  listOpenAiTools,
+  READ_ONLY_TOOL_NAMES,
+  checkSafetyGuardrails,
+  createLlmAgentRunner,
+  DEFAULT_SAFETY_GUARDRAILS,
+  createBrowserBridgeClient,
+  type HotObservation,
+  type AgentToolInvokeOptions,
+  type AgentToolJsonSchema,
+  type AgentToolResult,
+  type AgentToolSpec,
+  type AgentLogEntry,
+  type FetchLike,
+  type LlmAgentRunner,
+  type LlmClientConfig,
+  type LlmStepResult,
+  type SafetyGuardrails,
+  type BridgeConnectionStatus,
+  type BrowserBridgeClient,
+  type BrowserBridgeClientOptions,
+};
 
 export type AutopilotGoal = 'survive' | 'gather_wood' | 'dungeon_push';
 
@@ -9,6 +76,7 @@ export interface AutopilotPolicy {
   readonly minStaminaSleep: number;
   readonly pauseOnCombat: boolean;
   readonly pauseOnDeath: boolean;
+  readonly pauseOnEvent?: boolean;
   readonly goal: AutopilotGoal;
 }
 
@@ -19,6 +87,7 @@ export const DEFAULT_AUTOPILOT_POLICY: AutopilotPolicy = {
   minStaminaSleep: 25,
   pauseOnCombat: true,
   pauseOnDeath: true,
+  pauseOnEvent: false,
   goal: 'survive',
 };
 
@@ -33,6 +102,7 @@ export interface AutopilotHandle {
   stepOnce(): AutopilotStepOutcome;
   setPolicy(patch: Partial<AutopilotPolicy>): void;
   getPolicy(): AutopilotPolicy;
+  getContext(): PluginContext | null;
 }
 
 export function decideNextCommand(vm: GameViewModel, policy: AutopilotPolicy): AutopilotStepOutcome {
@@ -42,7 +112,11 @@ export function decideNextCommand(vm: GameViewModel, policy: AutopilotPolicy): A
   if (vm.battle && policy.pauseOnCombat) {
     return { status: 'paused_for_human', reason: 'COMBAT_INTERRUPT' };
   }
-  if (vm.player.vitals.hp < policy.minHpInterrupt) {
+  if (policy.pauseOnEvent && vm.events.some((e) => e.canResolve && !e.experienced)) {
+    return { status: 'paused_for_human', reason: 'EVENT_INTERRUPT' };
+  }
+  const hpPct = (vm.player.vitals.hp / Math.max(1, vm.player.maxVitals.hp)) * 100;
+  if (hpPct < policy.minHpInterrupt) {
     return { status: 'paused_for_human', reason: 'LOW_HP_INTERRUPT' };
   }
 
@@ -82,58 +156,6 @@ export function decideNextCommand(vm: GameViewModel, policy: AutopilotPolicy): A
   return { status: 'idle', reason: 'no_available_actions' };
 }
 
-/** MCP / External LLM Tool-Calling Schema Adapter */
-export interface AgentToolSpec {
-  readonly name: string;
-  readonly description: string;
-  readonly parameters: Record<string, string>;
-}
-
-export function listAgentTools(): readonly AgentToolSpec[] {
-  return [
-    { name: 'sleep', description: 'Rest at camp to recover stamina, hp, and sanity', parameters: { hours: 'number (1-12)' } },
-    { name: 'travel', description: 'Travel to a named overworld place', parameters: { placeId: 'string' } },
-    { name: 'collect', description: 'Collect resource at a place', parameters: { placeId: 'string', resourceId: 'string', times: 'number' } },
-    { name: 'build', description: 'Build or upgrade a camp building', parameters: { buildingId: 'string' } },
-    { name: 'dungeon_step', description: 'Enter, explore, descend, or leave the 16-floor dungeon', parameters: { action: 'enter|next_room|next_stair|leave' } },
-    { name: 'combat_action', description: 'Attack or flee during active combat', parameters: { action: 'attack|flee' } },
-  ];
-}
-
-export function invokeAgentTool(
-  ctx: PluginContext,
-  toolName: string,
-  args: Record<string, unknown>
-): { readonly ok: boolean; readonly errorCode?: string } {
-  switch (toolName) {
-    case 'sleep':
-      return ctx.dispatch({ type: 'SLEEP', hours: Number(args.hours ?? 6) });
-    case 'travel':
-      return ctx.dispatch({ type: 'TRAVEL_TO', placeId: String(args.placeId ?? '') });
-    case 'collect':
-      return ctx.dispatch({
-        type: 'COLLECT_RESOURCE',
-        placeId: String(args.placeId ?? ''),
-        resourceId: String(args.resourceId ?? ''),
-        times: Number(args.times ?? 1),
-      });
-    case 'build':
-      return ctx.dispatch({ type: 'BUILD_OR_UPGRADE', buildingId: String(args.buildingId ?? '') });
-    case 'dungeon_step':
-      return ctx.dispatch({
-        type: 'DUNGEON_STEP',
-        action: String(args.action ?? 'enter') as 'enter' | 'next_room' | 'next_stair' | 'leave',
-      });
-    case 'combat_action':
-      return ctx.dispatch({
-        type: 'COMBAT_ACTION',
-        action: String(args.action ?? 'attack') as 'attack' | 'flee',
-      });
-    default:
-      return { ok: false, errorCode: `UNKNOWN_AGENT_TOOL:${toolName}` };
-  }
-}
-
 export function createAgentAutopilotPlugin(options?: {
   readonly policy?: Partial<AutopilotPolicy>;
   readonly onInterrupt?: (reason: string, vm: GameViewModel) => void;
@@ -148,9 +170,12 @@ export function createAgentAutopilotPlugin(options?: {
     mount(ctx: PluginContext): void {
       ctxRef = ctx;
       unsub = ctx.subscribe((vm) => {
+        const hpPct = (vm.player.vitals.hp / Math.max(1, vm.player.maxVitals.hp)) * 100;
         if (vm.dead && policy.pauseOnDeath) options?.onInterrupt?.('DEATH_INTERRUPT', vm);
         else if (vm.battle && policy.pauseOnCombat) options?.onInterrupt?.('COMBAT_INTERRUPT', vm);
-        else if (vm.player.vitals.hp < policy.minHpInterrupt) options?.onInterrupt?.('LOW_HP_INTERRUPT', vm);
+        else if (policy.pauseOnEvent && vm.events.some((e) => e.canResolve && !e.experienced)) {
+          options?.onInterrupt?.('EVENT_INTERRUPT', vm);
+        } else if (hpPct < policy.minHpInterrupt) options?.onInterrupt?.('LOW_HP_INTERRUPT', vm);
       });
     },
     unmount(): void {
@@ -168,6 +193,7 @@ export function createAgentAutopilotPlugin(options?: {
       policy = { ...policy, ...patch };
     },
     getPolicy: () => policy,
+    getContext: () => ctxRef,
     stepOnce(): AutopilotStepOutcome {
       if (!ctxRef) return { status: 'idle', reason: 'plugin_not_mounted' };
       const vm = ctxRef.getViewModel();

@@ -576,47 +576,24 @@ export function createPixiStage(
         }
 
         const anchorY = isCooker ? 0.54 : 0.5;
-        // Hover-only 2px warm amber-gold outline (no pale sticker border at rest)
-        const hoverOutlineTex = resolvedSpriteUrl
-          ? getProceduralOutlineTexture(resolvedSpriteUrl, bTex, '#F6C86E', 2.0)
-          : null;
-
-        let hoverOutlineSp: import('pixi.js').Sprite | null = null;
-        if (hoverOutlineTex) {
-          hoverOutlineSp = new pixi!.Sprite(hoverOutlineTex);
-          hoverOutlineSp.anchor.set(0.5, anchorY);
-          hoverOutlineSp.width = spriteSize * 1.03;
-          hoverOutlineSp.height = spriteSize * 1.03;
-          hoverOutlineSp.alpha = 0.92;
-          hoverOutlineSp.visible = false;
-          node.addChild(hoverOutlineSp);
-        }
-
         const sp = new pixi!.Sprite(bTex);
         sp.anchor.set(0.5, anchorY);
         sp.width = spriteSize;
         sp.height = spriteSize;
         node.addChild(sp);
 
-        node.on('pointerover', () => {
-          if (hoverOutlineSp) hoverOutlineSp.visible = true;
-          sp.tint = 0xfffbeb;
-          node.scale.set(1.03);
-        });
-        node.on('pointerout', () => {
-          if (hoverOutlineSp) hoverOutlineSp.visible = false;
-          sp.tint = 0xffffff;
-          node.scale.set(1);
-        });
-
         const labelText = b.displayLabel || b.name;
         const labelW = Math.max(66, labelText.length * 11 + 22);
         const labelY = isCooker ? spriteSize * 0.48 : spriteSize * 0.44;
         const tagBg = new pixi!.Graphics();
-        tagBg
-          .roundRect(-labelW / 2, labelY - 10, labelW, 20, 10)
-          .fill({ color: 0x100e0c, alpha: 0.84 })
-          .stroke({ color: 0x2dd4bf, width: 1 });
+        const drawNameplate = (hovered: boolean) => {
+          tagBg.clear();
+          tagBg
+            .roundRect(-labelW / 2, labelY - 10, labelW, 20, 10)
+            .fill({ color: hovered ? 0x1c1711 : 0x100e0c, alpha: hovered ? 0.94 : 0.84 })
+            .stroke({ color: hovered ? 0xf6c86e : 0x2dd4bf, width: hovered ? 1.4 : 1 });
+        };
+        drawNameplate(false);
         node.addChild(tagBg);
 
         const txt = new pixi!.Text({
@@ -632,6 +609,20 @@ export function createPixiStage(
         txt.anchor.set(0.5);
         txt.y = labelY;
         node.addChild(txt);
+
+        // Clean, restrained hover feedback: subtle brighten + 1.02x scale + warm-gold nameplate highlight (zero jagged outline)
+        node.on('pointerover', () => {
+          sp.tint = 0xfff8e7;
+          node.scale.set(1.02);
+          drawNameplate(true);
+          txt.style.fill = 0xfde68a;
+        });
+        node.on('pointerout', () => {
+          sp.tint = 0xffffff;
+          node.scale.set(1);
+          drawNameplate(false);
+          txt.style.fill = 0x5eead4;
+        });
       } else if (b.owned) {
         const g = new pixi!.Graphics();
         if (vis.shape === 'tent') {

@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.38",
+      "release": "kubition-m49-science-build-completed-cleanup-and-sorting.zip",
+      "syncedAt": "2026-12-08T01:20:01.016Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/43",
+      "notes": "M34: Clean 21:9 Camp Backdrop, Bonfire/Cooker 4-Tier Evolution, Self-Healing Textures & Procedural Outline；M40: FacilityPanelShell Scroll Unification, Hover-Only Warm Amber Outline & Solid Cooker Lv.0；M43: Academy Dedicated Skill Panel (upgradePlace), Special Skill Books/Essences & 12 Icons (211 Total)；M47: Agent-Native Protocol Base + Direct LLM + Local MCP/WS Bridge；M48: Equipment agileInc Range Bonus, Clean Building Hover & ninjaHat Icon；M49: Science & Build/Upgrade Completed Cleanup & Priority Sorting"
+    },
+    {
       "version": "v0.1.37",
       "release": "kubition-m46-cooker-tiered-vfx-particles.zip",
       "syncedAt": "2026-12-07T15:59:43.178Z",

@@ -61,7 +61,7 @@ describe('M34: Clean 21:9 Camp Backdrop, Bonfire/Cooker 4-Tier Evolution, Self-H
     expect(stageSrc).toContain('getCachedTexture');
     expect(stageSrc).toContain('inflightTextureLoads');
     expect(stageSrc).toContain('getProceduralOutlineTexture');
-    expect(stageSrc).toContain('#F6C86E');
+    expect(stageSrc).toContain('0xf6c86e');
     expect(stageSrc).toContain('manifest.scenes.campBonfire');
   });
 });

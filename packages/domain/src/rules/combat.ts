@@ -330,7 +330,7 @@ export function resolveCombatAction(
     const weaponDef = (weaponId ? catalog.getItem(weaponId) : undefined) ?? unarmedDef;
     const wType = weaponDef?.weaponType ?? 'melee';
     const baseRange = weaponDef?.range ?? unarmedDef?.range ?? catalog.balance.DEFAULT_UNARMED_RANGE ?? 0;
-    const effectiveRange = baseRange + (cur.player.skills.agile ?? 0);
+    const effectiveRange = Math.max(0, baseRange + computeRangeBonus(cur, catalog));
 
     // Ammo check & consumption for ranged weapons
     if (weaponDef?.bullet) {
@@ -515,6 +515,19 @@ export function reincarnateWorld(
   };
 }
 
+export function computeRangeBonus(state: WorldState, catalog: DomainCatalogView): number {
+  const agileBuff = catalog.getSkill?.('agile')?.buff ?? 1;
+  let bonus = (state.player.skills.agile ?? 0) * agileBuff;
+  for (const eqId of Object.values(state.player.equip)) {
+    if (!eqId) continue;
+    const eqDef = catalog.getItem(eqId);
+    if (typeof eqDef?.agileInc === 'number' && eqDef.agileInc !== 0) {
+      bonus += eqDef.agileInc;
+    }
+  }
+  return bonus;
+}
+
 export function computeSingleWeaponDamage(
   state: WorldState,
   weaponId: string | null,
@@ -526,7 +539,7 @@ export function computeSingleWeaponDamage(
   const weaponDef = (weaponId ? catalog.getItem(weaponId) : undefined) ?? unarmedDef;
   const wType = weaponDef?.weaponType ?? 'melee';
   const baseRange = weaponDef?.range ?? unarmedDef?.range ?? catalog.balance.DEFAULT_UNARMED_RANGE ?? 0;
-  const effectiveRange = baseRange + (state.player.skills.agile ?? 0);
+  const effectiveRange = Math.max(0, baseRange + computeRangeBonus(state, catalog));
   if (weaponDef?.bullet && getTotalItemCount(state, weaponDef.bullet) < 1) {
     return { damage: 0, range: effectiveRange, canAttack: false, disabledReason: '弹药不足' };
   }

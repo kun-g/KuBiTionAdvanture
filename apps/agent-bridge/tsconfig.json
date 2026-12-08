@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": "../.."
+  },
+  "include": [
+    "src/**/*",
+    "../../packages/plugins/agent-autopilot/src/**/*",
+    "../../packages/application/src/**/*",
+    "../../packages/domain/src/**/*"
+  ]
+}
