@@ -2,7 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { getSeasonLabel, t, type BagItemView, type DomainEvent, type GameCommand, type GameViewModel, type PluginContext } from '@kubition/application';
 import { createFallbackAssetManifest, type AssetManifestPort } from '../assets/manifest.js';
 import { createPixiStage, type PixiStageController, type VisualTab } from '../canvas/pixi-stage.js';
-import { formatEventLog, type LogEntry } from './log-formatter.js';
+import {
+  aggregateCommandLogs,
+  createClientAlertLogEntry,
+  prependAggregatedLogs,
+  type AggregatedLogEntry,
+  type LogEntry,
+} from './log-formatter.js';
 import { DropConfirmModal, type PendingDropItem } from './DropConfirmModal.js';
 import { getWinterFacilityBanner, resolveFacilityActionButton } from './facility-status.js';
 import { shouldShowBuildingCost, shouldShowRecipeCost, sortBuildList, sortScienceRecipes, sortUpgradeChains } from './list-sorting.js';
@@ -14,6 +20,7 @@ interface Props {
 }
 
 type SideTab = 'actions' | 'studio' | 'camp' | 'events' | 'bag' | 'log';
+type LogFilterTab = 'all' | 'production' | 'combat' | 'alert';
 type StudioSubTab = 'make' | 'alchemy' | 'science' | 'magic' | 'cook';
 type CampSubTab = 'build' | 'upgrade' | 'farm' | 'trap' | 'alco' | 'utility';
 
@@ -57,7 +64,9 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   const [showLockedBuildings, setShowLockedBuildings] = useState(false);
   const [selectedBagItemId, setSelectedBagItemId] = useState<string | null>(null);
   const [filterText, setFilterText] = useState('');
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [logs, setLogs] = useState<AggregatedLogEntry[]>([]);
+  const [logFilter, setLogFilter] = useState<LogFilterTab>('all');
+  const [unreadAlertCount, setUnreadAlertCount] = useState<number>(0);
   const [animLabel, setAnimLabel] = useState<string | null>(null);
   const [activeEventModal, setActiveEventModal] = useState<{ eventId: string; resolvedDialog?: readonly string[]; unlockedPlaces?: readonly string[]; giftItems?: Readonly<Record<string, number>>; triggerMonsterId?: string } | null>(null);
   const [trampModalOpen, setTrampModalOpen] = useState(false);
@@ -90,6 +99,10 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   };
   const outboundMapRef = useRef(outboundMap);
   outboundMapRef.current = outboundMap;
+  const sideTabRef = useRef(sideTab);
+  sideTabRef.current = sideTab;
+  const logFilterRef = useRef(logFilter);
+  logFilterRef.current = logFilter;
 
   const formatHoursLabel = (hours: number): string => `${Number(hours.toFixed(2))}h`;
 
@@ -267,7 +280,8 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       if (animTimerRef.current) clearTimeout(animTimerRef.current);
       setAnimLabel(`⚠ ${msg}`);
       animTimerRef.current = setTimeout(() => setAnimLabel(null), 1600);
-      setLogs((prev) => [{ text: `无法执行：${msg}`, tone: 'danger' as const }, ...prev.slice(0, 39)]);
+      const errEntry = createClientAlertLogEntry(`无法执行：${msg}`, curVm, 'danger');
+      setLogs((prev) => prependAggregatedLogs(prev, [errEntry], 200));
       return;
     }
     const hours = estimateCommandHours(cmd);
@@ -362,7 +376,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
       });
     }
 
-    const unsub = ctx.subscribe((nextVm: GameViewModel, events: readonly DomainEvent[]) => {
+    const unsub = ctx.subscribe((nextVm: GameViewModel, events: readonly DomainEvent[], command?: GameCommand) => {
       setVm(nextVm);
       if (nextVm.scene.current !== 'home') {
         setActiveFacilityId(null);
@@ -396,9 +410,18 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             );
           }
         }
-        const formatted = events.map((ev) => formatEventLog(ev, nextVm.nameLookup)).filter((x): x is LogEntry => x !== null);
-        if (formatted.length > 0) {
-          setLogs((prev) => [...formatted, ...prev].slice(0, 50));
+      }
+      if (command || events.length > 0) {
+        const batch = aggregateCommandLogs(command, events, nextVm);
+        if (batch.length > 0) {
+          setLogs((prev) => prependAggregatedLogs(prev, batch, 200));
+          const alertAdds = batch.filter((b) => b.category === 'alert').length;
+          if (
+            alertAdds > 0 &&
+            !(sideTabRef.current === 'log' && (logFilterRef.current === 'all' || logFilterRef.current === 'alert'))
+          ) {
+            setUnreadAlertCount((n) => n + alertAdds);
+          }
         }
       }
     });
@@ -414,6 +437,12 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
   useEffect(() => {
     stageRef.current?.update(vm, deriveVisualTab(vm, outboundMap));
   }, [outboundMap, vm]);
+
+  useEffect(() => {
+    if (sideTab === 'log' && (logFilter === 'all' || logFilter === 'alert')) {
+      setUnreadAlertCount(0);
+    }
+  }, [sideTab, logFilter]);
 
   const v = vm.player.vitals;
   const allStationItems = vm.studio[studioTab];
@@ -2323,8 +2352,29 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
             ['bag', vm.bigBox.accessible ? '背包/箱' : '背包'],
             ['log', '日志'],
           ] as const).map(([id, label]) => (
-            <button key={id} type="button" className={`kr2d-tab ${sideTab === id ? 'active' : ''}`} onClick={() => setSideTab(id)}>
-              {label}
+            <button
+              key={id}
+              type="button"
+              className={`kr2d-tab ${sideTab === id ? 'active' : ''}`}
+              onClick={() => setSideTab(id)}
+              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+            >
+              <span>{label}</span>
+              {id === 'log' && unreadAlertCount > 0 && (
+                <span
+                  style={{
+                    fontSize: 10,
+                    lineHeight: 1,
+                    padding: '2px 5px',
+                    borderRadius: 999,
+                    background: '#DC2626',
+                    color: '#FFFBEB',
+                    fontWeight: 700,
+                  }}
+                >
+                  {unreadAlertCount > 99 ? '99+' : unreadAlertCount}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -3427,13 +3477,81 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               </div>
             
               <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid #36312B' }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: '#A69C8E', marginBottom: 4 }}>近期日志</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#A69C8E' }}>近期日志</span>
+                  {logs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSideTab('log')}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        fontSize: 11,
+                        color: '#D97706',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      全部 ({logs.length}) →
+                    </button>
+                  )}
+                </div>
                 {logs.length === 0 ? (
                   <div style={{ fontSize: 11, color: '#78716C' }}>暂无记录</div>
                 ) : (
-                  logs.slice(0, 6).map((entry, idx) => (
-                    <div key={`mini-log-${idx}`} style={{ fontSize: 11.5, lineHeight: 1.45, color: LOG_COLORS[entry.tone], padding: '2px 0' }}>
-                      {entry.text}
+                  logs.slice(0, 6).map((entry) => (
+                    <div
+                      key={`mini-${entry.id}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'baseline',
+                        gap: 6,
+                        fontSize: 11.5,
+                        lineHeight: 1.45,
+                        color: LOG_COLORS[entry.tone],
+                        padding: entry.category === 'alert' ? '3px 6px' : '2px 0',
+                        margin: entry.category === 'alert' ? '2px 0' : 0,
+                        borderRadius: entry.category === 'alert' ? 5 : 0,
+                        background:
+                          entry.category === 'alert'
+                            ? entry.tone === 'danger'
+                              ? 'rgba(239, 68, 68, 0.12)'
+                              : 'rgba(245, 158, 11, 0.10)'
+                            : 'transparent',
+                        borderLeft:
+                          entry.category === 'alert'
+                            ? `2px solid ${entry.tone === 'danger' ? '#EF4444' : '#F59E0B'}`
+                            : 'none',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          color: '#8A8073',
+                          fontVariantNumeric: 'tabular-nums',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {entry.time.clockLabel}
+                      </span>
+                      <span style={{ flex: 1, minWidth: 0 }}>{entry.text}</span>
+                      {entry.repeatCount > 1 && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            lineHeight: 1.2,
+                            padding: '1px 5px',
+                            borderRadius: 999,
+                            background: 'rgba(217, 119, 6, 0.18)',
+                            border: '1px solid rgba(245, 158, 11, 0.38)',
+                            color: '#FDE68A',
+                            fontWeight: 700,
+                            flexShrink: 0,
+                          }}
+                        >
+                          ×{entry.repeatCount} 次
+                        </span>
+                      )}
                     </div>
                   ))
                 )}
@@ -3441,26 +3559,171 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
 </>
           )}
 
-          {sideTab === 'log' && (
-            <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
-              {logs.length === 0 ? (
-                <div className="kr2d-empty">冒险尚未开始，出门探索或建造营地以记录生存日志。</div>
-              ) : (
-                logs.map((entry, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      padding: '5px 0',
-                      borderBottom: '1px dashed #36312B',
-                      color: LOG_COLORS[entry.tone],
-                    }}
-                  >
-                    {entry.text}
-                  </div>
-                ))
-              )}
-            </div>
-          )}
+          {sideTab === 'log' && (() => {
+            const alertTotal = logs.filter((e) => e.category === 'alert').length;
+            const filteredLogs = logs.filter((entry) => {
+              if (logFilter === 'all') return true;
+              if (logFilter === 'production') return entry.category === 'production' || entry.category === 'explore';
+              if (logFilter === 'combat') return entry.category === 'combat';
+              return entry.category === 'alert';
+            });
+            const filterTabs: ReadonlyArray<readonly [LogFilterTab, string, number?]> = [
+              ['all', '全部', logs.length],
+              ['production', '生产/收获'],
+              ['combat', '战斗'],
+              ['alert', '告警/事件', alertTotal > 0 ? alertTotal : undefined],
+            ];
+
+            return (
+              <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 5,
+                    marginBottom: 8,
+                    paddingBottom: 7,
+                    borderBottom: '1px solid #36312B',
+                  }}
+                >
+                  {filterTabs.map(([fid, flabel, badgeCount]) => {
+                    const active = logFilter === fid;
+                    const isAlertTab = fid === 'alert';
+                    return (
+                      <button
+                        key={fid}
+                        type="button"
+                        onClick={() => setLogFilter(fid)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '3px 9px',
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: active ? 700 : 500,
+                          cursor: 'pointer',
+                          border: active
+                            ? `1px solid ${isAlertTab ? '#F87171' : '#D97706'}`
+                            : '1px solid #3E3730',
+                          background: active
+                            ? isAlertTab
+                              ? 'rgba(239, 68, 68, 0.20)'
+                              : 'rgba(217, 119, 6, 0.22)'
+                            : '#1F1C18',
+                          color: active ? (isAlertTab ? '#FECACA' : '#FDE68A') : '#C4B9A8',
+                        }}
+                      >
+                        <span>{flabel}</span>
+                        {badgeCount !== undefined && badgeCount > 0 && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              padding: '0 4px',
+                              borderRadius: 999,
+                              background: isAlertTab ? 'rgba(239, 68, 68, 0.32)' : 'rgba(255,255,255,0.08)',
+                              color: isAlertTab ? '#FCA5A5' : '#D6CFC2',
+                            }}
+                          >
+                            {badgeCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {logs.length === 0 ? (
+                  <div className="kr2d-empty">冒险尚未开始，出门探索或建造营地以记录生存日志。</div>
+                ) : filteredLogs.length === 0 ? (
+                  <div className="kr2d-empty">当前筛选分类暂无日志记录。</div>
+                ) : (
+                  filteredLogs.map((entry, i) => {
+                    const prevEntry = i > 0 ? filteredLogs[i - 1] : undefined;
+                    const showDayHeader = !prevEntry || prevEntry.time.day !== entry.time.day;
+                    const isAlert = entry.category === 'alert';
+                    return (
+                      <React.Fragment key={entry.id}>
+                        {showDayHeader && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              margin: i === 0 ? '2px 0 6px' : '10px 0 6px',
+                              padding: '2px 8px',
+                              borderRadius: 6,
+                              background: '#231F1B',
+                              border: '1px solid #3A332C',
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: '#E7D5B8',
+                              letterSpacing: '0.02em',
+                            }}
+                          >
+                            <span>
+                              {getSeasonLabel(entry.time.season)} · 第 {entry.time.day} 日
+                            </span>
+                          </div>
+                        )}
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'baseline',
+                            gap: 7,
+                            padding: isAlert ? '6px 8px' : '5px 2px',
+                            margin: isAlert ? '3px 0' : 0,
+                            borderRadius: isAlert ? 6 : 0,
+                            borderBottom: isAlert ? 'none' : '1px dashed #36312B',
+                            borderLeft: isAlert
+                              ? `3px solid ${entry.tone === 'danger' ? '#EF4444' : entry.tone === 'gain' ? '#4ADE80' : '#F59E0B'}`
+                              : 'none',
+                            background: isAlert
+                              ? entry.tone === 'danger'
+                                ? 'rgba(239, 68, 68, 0.13)'
+                                : entry.tone === 'gain'
+                                  ? 'rgba(74, 222, 128, 0.10)'
+                                  : 'rgba(245, 158, 11, 0.10)'
+                              : 'transparent',
+                            color: LOG_COLORS[entry.tone],
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: '#8A8073',
+                              fontVariantNumeric: 'tabular-nums',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {entry.time.clockLabel}
+                          </span>
+                          <span style={{ flex: 1, minWidth: 0 }}>{entry.text}</span>
+                          {entry.repeatCount > 1 && (
+                            <span
+                              style={{
+                                fontSize: 10.5,
+                                lineHeight: 1.25,
+                                padding: '1px 6px',
+                                borderRadius: 999,
+                                background: 'rgba(217, 119, 6, 0.20)',
+                                border: '1px solid rgba(245, 158, 11, 0.42)',
+                                color: '#FDE68A',
+                                fontWeight: 700,
+                                flexShrink: 0,
+                              }}
+                            >
+                              ×{entry.repeatCount} 次
+                            </span>
+                          )}
+                        </div>
+                      </React.Fragment>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })()}
         </div>
       </aside>
 

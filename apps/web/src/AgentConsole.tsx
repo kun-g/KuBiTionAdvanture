@@ -163,8 +163,8 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
 
   useEffect(() => {
     ruleHandleRef.current.plugin.mount(ctxRef.current);
-    const unsub = engine.subscribe((vm, events) => {
-      const formatted = formatEventsForAgentLogs(events, vm.nameLookup);
+    const unsub = engine.subscribe((vm, events, command) => {
+      const formatted = formatEventsForAgentLogs(events, vm.nameLookup, vm, command);
       if (formatted.length > 0) {
         recentGameLogsRef.current.push(...formatted);
         if (recentGameLogsRef.current.length > 120) {

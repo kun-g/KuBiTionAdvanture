@@ -137,8 +137,8 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
   const maxSteps = Math.max(1, options.maxSteps ?? scenarioSpec?.defaultMaxSteps ?? 30);
 
   const recentLogs: string[] = [];
-  const unsub = engine.subscribe((vm, events) => {
-    const formatted = formatEventsForAgentLogs(events, vm.nameLookup);
+  const unsub = engine.subscribe((vm, events, command) => {
+    const formatted = formatEventsForAgentLogs(events, vm.nameLookup, vm, command);
     if (formatted.length > 0) {
       recentLogs.push(...formatted);
       if (recentLogs.length > 120) recentLogs.splice(0, recentLogs.length - 120);

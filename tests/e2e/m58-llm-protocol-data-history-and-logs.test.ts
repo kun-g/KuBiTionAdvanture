@@ -297,7 +297,7 @@ describe('M58: Direct LLM Protocol Fixes (Cold Query Data Return, Native tool_ca
     const step2Logs = benchRun.trajectory[1]?.hotObservation.recentLogs ?? [];
     const step3Logs = benchRun.trajectory[2]?.hotObservation.recentLogs ?? [];
     expect(step2Logs.length).toBeGreaterThan(0);
-    expect(step2Logs.some((l) => l.includes('获得物资'))).toBe(true);
+    expect(step2Logs.some((l) => l.includes('获得') && l.includes('木头'))).toBe(true);
     expect(step3Logs.some((l) => l.includes('面包'))).toBe(true);
     for (const line of [...step2Logs, ...step3Logs]) {
       expect(bareEventCodeRegex.test(line)).toBe(false);
