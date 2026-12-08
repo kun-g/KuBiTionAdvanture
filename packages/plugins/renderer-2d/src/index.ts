@@ -37,3 +37,5 @@ export function createRenderer2DPlugin(options?: { readonly manifest?: AssetMani
 export { formatEventLog, type LogEntry } from './hud/log-formatter.js';
 export { COOKER_VFX_PROFILES, resolveCookerVfxProfile, computeCookerAnchorPoint, type CookerVfxMode, type CookerVfxProfile } from './canvas/cooker-vfx.js';
 export { sortScienceRecipes, shouldShowRecipeCost, sortBuildList, shouldShowBuildingCost, sortUpgradeChains, shouldShowUpgradeCost, type GroupedScienceRecipes } from './hud/list-sorting.js';
+export { DropConfirmModal, buildDropConfirmCopy, type PendingDropItem, type DropConfirmCopy } from './hud/DropConfirmModal.js';
+export { getWinterFacilityBanner, resolveFacilityActionButton, type FacilityActionButtonState } from './hud/facility-status.js';

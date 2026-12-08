@@ -5,6 +5,7 @@ import {
   createBrowserBridgeClient,
   createLlmAgentRunner,
   DEFAULT_SAFETY_GUARDRAILS,
+  formatAutopilotOutcome,
   type AgentLogEntry,
   type AutopilotGoal,
   type BridgeConnectionStatus,
@@ -170,8 +171,10 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
   }
 
   function runRuleStep(): void {
+    const vmBefore = engine.getViewModel();
     const out = ruleHandleRef.current.stepOnce();
-    pushLog(out.status === 'paused_for_human' ? 'guardrail' : 'action', `本地规则 -> ${out.status} (${out.reason})`);
+    const detail = formatAutopilotOutcome(out, vmBefore);
+    pushLog(out.status === 'paused_for_human' ? 'guardrail' : out.status === 'idle' ? 'info' : 'action', `本地规则 → ${detail}`);
     if (out.status === 'paused_for_human') stopRuleLoop();
   }
 
