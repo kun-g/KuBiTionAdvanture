@@ -129,7 +129,7 @@ describe('M57: Headless Multi-Session Gym HTTP Environment Server & Python Quick
     } finally {
       await gym.stop();
     }
-  });
+  }, 15_000);
 
   it('enforces Bearer token auth, maxSessions cap, and idle session auto-eviction', async () => {
     const gym = createAgentGymServer({

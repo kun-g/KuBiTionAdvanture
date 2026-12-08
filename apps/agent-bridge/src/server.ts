@@ -322,6 +322,7 @@ export function createAgentBridgeServer(options: AgentBridgeOptions = {}): Agent
           browserSocket = null;
         }
         httpServer.close(() => resolve());
+        httpServer.closeAllConnections?.();
       });
     },
     isBrowserConnected: () => Boolean(browserSocket && !browserSocket.destroyed),
