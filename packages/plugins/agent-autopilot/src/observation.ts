@@ -1,6 +1,44 @@
 import type { GameViewModel } from '@kubition/application';
 
+export type ObservationMode = 'numeric' | 'narrative';
+
+export interface ObservationPerturbation {
+  readonly hideExactEnemyHp?: boolean;
+  readonly hideResourceRemaining?: boolean;
+}
+
+export interface ObservationConfig {
+  readonly observationMode?: ObservationMode;
+  readonly perturbation?: ObservationPerturbation;
+}
+
+export type NumericVitals = {
+  readonly hp: readonly [number, number];
+  readonly full: readonly [number, number];
+  readonly moist: readonly [number, number];
+  readonly ps: readonly [number, number];
+  readonly san: readonly [number, number];
+  readonly temp: number;
+};
+
+export type NarrativeVitals = {
+  readonly hp: string;
+  readonly full: string;
+  readonly moist: string;
+  readonly ps: string;
+  readonly san: string;
+  readonly temp: string;
+};
+
+export interface HotBagItem {
+  readonly id: string;
+  readonly name: string;
+  readonly count?: number;
+  readonly quantity?: string;
+}
+
 export interface HotObservation {
+  readonly observationMode?: ObservationMode;
   readonly time: {
     readonly day: number;
     readonly hour: number;
@@ -8,7 +46,8 @@ export interface HotObservation {
     readonly timeOfDay: string;
     readonly weather: string;
     readonly tempStatus: string;
-    readonly bodyTemp: number;
+    readonly bodyTemp?: number;
+    readonly bodyTempDesc?: string;
     readonly scene: string;
     readonly placeId: string | null;
     readonly placeName: string;
@@ -16,23 +55,18 @@ export interface HotObservation {
   readonly player: {
     readonly dead: boolean;
     readonly deathCause: string | null;
-    readonly vitals: {
-      readonly hp: readonly [number, number];
-      readonly full: readonly [number, number];
-      readonly moist: readonly [number, number];
-      readonly ps: readonly [number, number];
-      readonly san: readonly [number, number];
-      readonly temp: number;
-    };
-    readonly gold: number;
+    readonly vitals: NumericVitals | NarrativeVitals;
+    readonly gold?: number;
+    readonly goldDesc?: string;
     readonly equip: Readonly<Record<string, string | null>>;
   };
   readonly bag: {
-    readonly used: number;
-    readonly capacity: number;
-    readonly items: ReadonlyArray<{ readonly id: string; readonly name: string; readonly count: number }>;
+    readonly used?: number;
+    readonly capacity?: number;
+    readonly loadDesc?: string;
+    readonly items: readonly HotBagItem[];
   };
-  readonly groundLoot?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly count: number }>;
+  readonly groundLoot?: readonly HotBagItem[];
   readonly focus: Record<string, unknown>;
   readonly recentLogs: readonly string[];
   readonly nextLogIndex: number;
@@ -42,15 +76,62 @@ function resolveCurrencyCount(vm: GameViewModel): number {
   return vm.skills[0]?.costHave ?? 0;
 }
 
+function describeRatioBand(cur: number, max: number, labels: readonly [string, string, string, string]): string {
+  const pct = (cur / Math.max(1, max)) * 100;
+  if (pct >= 75) return labels[0];
+  if (pct >= 45) return labels[1];
+  if (pct >= 20) return labels[2];
+  return labels[3];
+}
+
+function describeBodyTempFuzzy(temp: number): string {
+  if (temp <= -25) return '严寒刺骨（面临失温冻伤）';
+  if (temp <= -10) return '寒冷发抖（体力加速流失）';
+  if (temp < -2) return '体感微凉';
+  if (temp <= 10) return '温暖舒适';
+  if (temp <= 22) return '体感偏热';
+  return '酷热难耐（水分加速流失）';
+}
+
+function describeQuantityFuzzy(count: number): string {
+  if (count <= 1) return '单件/极少';
+  if (count <= 4) return '少量';
+  if (count <= 12) return '若干';
+  if (count <= 30) return '充足';
+  return '大量';
+}
+
+function describeEnemyHpCondition(hp: number, maxHp: number): string {
+  const pct = (hp / Math.max(1, maxHp)) * 100;
+  if (pct >= 85) return '完好无损';
+  if (pct >= 50) return '轻伤尚稳';
+  if (pct >= 22) return '半血重创';
+  return '重伤濒死';
+}
+
+function describeResourceAbundance(remaining: number, cap: number): string {
+  if (remaining <= 0) return '已采空';
+  const pct = (remaining / Math.max(1, cap)) * 100;
+  if (pct <= 25) return '稀少';
+  if (pct <= 65) return '尚可';
+  return '充沛';
+}
+
 /**
- * Builds a compact, scene-cropped Hot Observation (~300-600 tokens) for LLM / MCP Agents.
- * Excludes long item descriptions, full recipe catalogs, and static tables (served on demand via cold tools).
+ * Builds a compact, scene-cropped Hot Observation (~300-600 tokens) for LLM / MCP / Gym Agents.
+ * Default (`numeric` + perturbations off) returns 100% pure exact values.
  */
 export function buildHotObservation(
   vm: GameViewModel,
   allLogs: readonly string[] = [],
-  lastLogIndex = 0
+  lastLogIndex = 0,
+  obsConfig?: ObservationConfig
 ): HotObservation {
+  const mode: ObservationMode = obsConfig?.observationMode ?? 'numeric';
+  const isNarrative = mode === 'narrative';
+  const hideEnemyHp = Boolean(obsConfig?.perturbation?.hideExactEnemyHp) || isNarrative;
+  const hideResRem = Boolean(obsConfig?.perturbation?.hideResourceRemaining) || isNarrative;
+
   const safeStart = Math.max(0, Math.min(lastLogIndex, allLogs.length));
   const deltaLogs = allLogs.slice(safeStart);
   const recentLogs = deltaLogs.slice(-8);
@@ -62,22 +143,26 @@ export function buildHotObservation(
 
   let focus: Record<string, unknown>;
   if (vm.battle) {
+    const monsterObj: Record<string, unknown> = {
+      id: vm.battle.monsterId,
+      name: vm.battle.monsterName ?? vm.battle.monsterId,
+      ...(hideEnemyHp
+        ? { hpCondition: describeEnemyHpCondition(vm.battle.monsterHp, vm.battle.monsterMaxHp) }
+        : { hp: vm.battle.monsterHp, maxHp: vm.battle.monsterMaxHp }),
+      ...(isNarrative
+        ? { threatDesc: vm.battle.monsterDamage >= 25 ? '致命强敌' : vm.battle.monsterDamage >= 12 ? '颇具威胁' : '普通威胁' }
+        : { damage: vm.battle.monsterDamage }),
+      distance: vm.battle.distance ?? 0,
+      isBoss: Boolean(vm.battle.isBoss),
+      isElite: Boolean(vm.battle.isElite),
+    };
     focus = {
       mode: 'battle',
-      monster: {
-        id: vm.battle.monsterId,
-        name: vm.battle.monsterName ?? vm.battle.monsterId,
-        hp: vm.battle.monsterHp,
-        maxHp: vm.battle.monsterMaxHp,
-        damage: vm.battle.monsterDamage,
-        distance: vm.battle.distance ?? 0,
-        isBoss: Boolean(vm.battle.isBoss),
-        isElite: Boolean(vm.battle.isElite),
-      },
+      monster: monsterObj,
       weapons: vm.quickWeapons.map((w) => ({
         id: w.itemId,
         name: w.name,
-        dmg: w.damage,
+        ...(isNarrative ? {} : { dmg: w.damage }),
         range: w.range,
         hasAmmo: w.hasAmmo,
       })),
@@ -112,7 +197,9 @@ export function buildHotObservation(
           farmReady: vm.facilities.farm.slots.filter((s) => s.ready).map((s) => s.id),
           trapsReady: vm.facilities.traps.slots.filter((s) => s.triggered).map((s) => s.id),
           alcoReady: vm.facilities.alco.slots.filter((s) => s.ready).map((s) => s.id),
-          wellWater: vm.facilities.well.owned ? Math.floor(vm.facilities.well.water) : 0,
+          ...(isNarrative
+            ? { wellWaterDesc: vm.facilities.well.owned ? describeQuantityFuzzy(Math.floor(vm.facilities.well.water)) : '未建水井' }
+            : { wellWater: vm.facilities.well.owned ? Math.floor(vm.facilities.well.water) : 0 }),
           toiletExcreteReady: vm.facilities.toilet.owned && vm.facilities.toilet.excreteCooldown <= 0,
           toiletShowerReady: vm.facilities.toilet.owned && vm.facilities.toilet.hasShower && vm.facilities.toilet.showerCooldown <= 0,
         },
@@ -123,8 +210,7 @@ export function buildHotObservation(
               marketPreview: vm.market.trades.slice(0, 6).map((t) => ({
                 tradeId: t.tradeId,
                 item: t.giveItemName,
-                stock: t.stock,
-                val: t.giveItemValue,
+                ...(isNarrative ? { stockDesc: describeQuantityFuzzy(t.stock) } : { stock: t.stock, val: t.giveItemValue }),
               })),
             }
           : {}),
@@ -139,7 +225,7 @@ export function buildHotObservation(
         resources: vm.placeResources.map((r) => ({
           id: r.resourceId,
           name: r.name,
-          rem: r.remaining,
+          ...(hideResRem ? { abundance: describeResourceAbundance(r.remaining, r.cap) } : { rem: r.remaining }),
           canCollect: r.canCollect,
         })),
         canScavenge: vm.placeExploration.canScavenge,
@@ -158,8 +244,7 @@ export function buildHotObservation(
               trades: vm.market.trades.slice(0, 8).map((t) => ({
                 tradeId: t.tradeId,
                 item: t.giveItemName,
-                stock: t.stock,
-                val: t.giveItemValue,
+                ...(isNarrative ? { stockDesc: describeQuantityFuzzy(t.stock) } : { stock: t.stock, val: t.giveItemValue }),
               })),
             }
           : {}),
@@ -169,7 +254,31 @@ export function buildHotObservation(
     }
   }
 
+  const gold = resolveCurrencyCount(vm);
+  const vitals: NumericVitals | NarrativeVitals = isNarrative
+    ? {
+        hp: describeRatioBand(vm.player.vitals.hp, vm.player.maxVitals.hp, ['健康充沛', '轻度受伤', '伤势较重', '生命垂危']),
+        full: describeRatioBand(vm.player.vitals.full, vm.player.maxVitals.full, ['腹中饱足', '略有饥意', '饥肠辘辘', '饥荒濒死']),
+        moist: describeRatioBand(vm.player.vitals.moist, vm.player.maxVitals.moist, ['水分充盈', '略感口渴', '口干舌燥', '严重脱水']),
+        ps: describeRatioBand(vm.player.vitals.ps, vm.player.maxVitals.ps, ['精力充沛', '体力尚可', '疲惫乏力', '精疲力竭']),
+        san: describeRatioBand(vm.player.vitals.san, vm.player.maxVitals.san, ['神志清明', '精神紧绷', '焦虑恍惚', '濒临崩溃']),
+        temp: describeBodyTempFuzzy(vm.player.vitals.temp),
+      }
+    : {
+        hp: [Math.round(vm.player.vitals.hp), Math.round(vm.player.maxVitals.hp)],
+        full: [Math.round(vm.player.vitals.full), Math.round(vm.player.maxVitals.full)],
+        moist: [Math.round(vm.player.vitals.moist), Math.round(vm.player.maxVitals.moist)],
+        ps: [Math.round(vm.player.vitals.ps), Math.round(vm.player.maxVitals.ps)],
+        san: [Math.round(vm.player.vitals.san), Math.round(vm.player.maxVitals.san)],
+        temp: vm.player.vitals.temp,
+      };
+
+  const bagLoadRatio = vm.bag.used / Math.max(1, vm.bag.capacity);
+  const loadDesc =
+    bagLoadRatio >= 1 ? '背包已满' : bagLoadRatio >= 0.75 ? '接近满载' : bagLoadRatio >= 0.35 ? '半载尚有余位' : '空间宽裕';
+
   return {
+    ...(isNarrative ? { observationMode: 'narrative' as const } : {}),
     time: {
       day: vm.clock.day,
       hour: Math.floor(vm.clock.hour),
@@ -177,7 +286,7 @@ export function buildHotObservation(
       timeOfDay: vm.clock.timeOfDayLabel,
       weather: vm.clock.weather.label,
       tempStatus: vm.clock.tempStatus.label,
-      bodyTemp: vm.clock.bodyTemp,
+      ...(isNarrative ? { bodyTempDesc: describeBodyTempFuzzy(vm.clock.bodyTemp) } : { bodyTemp: vm.clock.bodyTemp }),
       scene: vm.scene.current,
       placeId: vm.scene.placeId,
       placeName: vm.scene.placeName,
@@ -185,24 +294,22 @@ export function buildHotObservation(
     player: {
       dead: vm.dead,
       deathCause: vm.deathCause,
-      vitals: {
-        hp: [Math.round(vm.player.vitals.hp), Math.round(vm.player.maxVitals.hp)],
-        full: [Math.round(vm.player.vitals.full), Math.round(vm.player.maxVitals.full)],
-        moist: [Math.round(vm.player.vitals.moist), Math.round(vm.player.maxVitals.moist)],
-        ps: [Math.round(vm.player.vitals.ps), Math.round(vm.player.maxVitals.ps)],
-        san: [Math.round(vm.player.vitals.san), Math.round(vm.player.maxVitals.san)],
-        temp: vm.player.vitals.temp,
-      },
-      gold: resolveCurrencyCount(vm),
+      vitals,
+      ...(isNarrative ? { goldDesc: gold <= 0 ? '身无分文' : describeQuantityFuzzy(gold) } : { gold }),
       equip: equipSummary,
     },
     bag: {
-      used: vm.bag.used,
-      capacity: vm.bag.capacity,
-      items: vm.bag.items.map((i) => ({ id: i.itemId, name: i.name, count: i.count })),
+      ...(isNarrative ? { loadDesc } : { used: vm.bag.used, capacity: vm.bag.capacity }),
+      items: vm.bag.items.map((i) =>
+        isNarrative ? { id: i.itemId, name: i.name, quantity: describeQuantityFuzzy(i.count) } : { id: i.itemId, name: i.name, count: i.count }
+      ),
     },
     ...(vm.groundLoot.length > 0
-      ? { groundLoot: vm.groundLoot.map((g) => ({ id: g.itemId, name: g.name, count: g.count })) }
+      ? {
+          groundLoot: vm.groundLoot.map((g) =>
+            isNarrative ? { id: g.itemId, name: g.name, quantity: describeQuantityFuzzy(g.count) } : { id: g.itemId, name: g.name, count: g.count }
+          ),
+        }
       : {}),
     focus,
     recentLogs,

@@ -5,6 +5,7 @@ import {
   computeRangeBonus,
   getMaxState,
   computePassiveBonuses,
+  countContainerUsedSlots,
   computeTradeMaxStock,
   TRAP_CYCLE_HOURS,
   ensureActiveMarketQueue,
@@ -701,13 +702,13 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   const equippedIds = new Set(Object.values(state.player.equip).filter((x): x is string => Boolean(x)));
   const bagBox = state.containers.bag ?? { items: {}, capacity: passives.bagCapacity };
   const bagItems = projectContainerItems(bagBox.items, state, equippedIds, catalog);
-  const used = bagItems.length;
+  const used = countContainerUsedSlots(bagBox.items, catalog);
 
   const bigBoxBldId = catalog.initialLoadout.bigBoxBuildingId;
   const bigBoxOwned = bigBoxBldId ? Boolean(state.buildings[bigBoxBldId]?.owned) : true;
   const bigBoxRaw = state.containers.bigBox ?? { items: {}, capacity: passives.bigBoxCapacity };
   const bigBoxItems = projectContainerItems(bigBoxRaw.items, state, equippedIds, catalog);
-  const bigBoxUsed = bigBoxItems.length;
+  const bigBoxUsed = countContainerUsedSlots(bigBoxRaw.items, catalog);
 
   const upgradeLevelByBase = new Map<string, number>();
   for (const chainId of catalog.listBuildingUpgradeChains?.() ?? []) {

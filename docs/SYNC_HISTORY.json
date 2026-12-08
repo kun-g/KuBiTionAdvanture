@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.42",
+      "release": "kubition-m58-llm-protocol-data-history-and-logs.zip",
+      "syncedAt": "2026-12-08T09:00:16.784Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/47",
+      "notes": "M1 Black-Box Behavioral Acceptance；M11 Wilderness Scenic Canvas, Scavenge/Hunt & Tramp Charity Acceptance；M45: Academy 16 Skills Real Effects, Dynamic getMaxState & Fast Staged Boot；M47: Agent-Native Protocol Base + Direct LLM + Local MCP/WS Bridge；M53: Agent Lab (Self-Managed Notes, Experiment Params, Trajectory JSONL & Headless CLI Bench)；M54: Anti-Cheat Isolated Script Sandbox & Voyager Skill Library；M55: Compact 9-Tool Semantic Aggregation + 3-Tier toolProfile (compact / granular / codeact)；M56: Wilderness Auto-Bag Overflow + Playground Benchmark Suite, Time-Travel Fork & Replay；M57: Headless Multi-Session Gym HTTP Environment Server & Python Quickstart；M58: Direct LLM Protocol Fixes (Cold Query Data Return, Native tool_calls History & Chinese recentLogs)"
+    },
+    {
       "version": "v0.1.41",
       "release": "kubition-m54-sandbox-anti-cheat-and-voyager-skills.zip",
       "syncedAt": "2026-12-08T06:07:42.648Z",

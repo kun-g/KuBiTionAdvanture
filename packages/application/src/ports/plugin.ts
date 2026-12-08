@@ -1,4 +1,5 @@
-import type { DomainEvent } from '@kubition/domain';
+import type { DomainEvent, WorldState } from '@kubition/domain';
+import type { ContentCatalogPort } from './content-catalog.js';
 import type { CommandResult, GameCommand } from '../commands.js';
 import type { GameEngine } from '../engine.js';
 import type { GameViewModel } from '../view-model.js';
@@ -7,6 +8,9 @@ export interface PluginContext {
   getViewModel(): GameViewModel;
   dispatch(command: GameCommand): CommandResult;
   subscribe(listener: (vm: GameViewModel, events: readonly DomainEvent[]) => void): () => void;
+  getState?(): Readonly<WorldState>;
+  loadState?(state: WorldState): void;
+  getCatalog?(): ContentCatalogPort;
 }
 
 export interface GamePluginPort {
@@ -31,6 +35,9 @@ export function createPluginHost(engine: GameEngine): PluginHost {
   function makeScopedContext(unsubscribers: Set<() => void>): PluginContext {
     return {
       getViewModel: () => engine.getViewModel(),
+      getState: () => engine.getState(),
+      loadState: (next) => engine.loadState(next),
+      getCatalog: () => engine.getCatalog(),
       dispatch: (cmd) => engine.dispatch(cmd),
       subscribe(listener) {
         const unsub = engine.subscribe(listener);

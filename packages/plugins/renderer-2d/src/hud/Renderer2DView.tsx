@@ -2393,7 +2393,7 @@ export function Renderer2DView({ ctx, manifest: injectedManifest }: Props): Reac
               {vm.scene.current === 'place' && vm.placeResources.length > 0 && (
                 <div style={{ marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid #36312B' }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: '#D6CFC2', marginBottom: 6 }}>
-                    当地资源点（采集后先进入临时拾取区）
+                    当地资源点（采集自动入包，满包暂存拾取区）
                   </div>
                   {vm.placeResources.map((r) => (
                     <div className="kr2d-row" key={r.resourceId}>

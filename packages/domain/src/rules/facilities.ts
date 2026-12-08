@@ -10,7 +10,7 @@ import {
   type TrapSlotState,
   type WorldState,
 } from '../state/world-state.js';
-import { addItemsToBox, computePassiveBonuses, consumeRequiredItems, hasRequiredItems, getTotalItemCount } from './inventory.js';
+import { addItemsToBagWithOverflow, addItemsToBox, computePassiveBonuses, consumeRequiredItems, hasRequiredItems, getTotalItemCount } from './inventory.js';
 import { advanceTime, clampVital, getMaxState, TRAP_CYCLE_HOURS } from './time.js';
 
 function getFacilities(state: WorldState) {
@@ -683,7 +683,7 @@ export function attemptTheft(
   if (roll < chance) {
     const pick = cfg.lootPool[Math.floor(rng.next() * cfg.lootPool.length)] ?? cfg.lootPool[0]!;
     const loot: Record<string, number> = { [pick.itemId]: pick.count };
-    const added = addItemsToBox({ ...baseWithCd, rngState: rng.getState() }, 'bag', loot);
+    const added = addItemsToBagWithOverflow({ ...baseWithCd, rngState: rng.getState() }, loot, catalog);
     const timed = advanceTime(added.nextState, 1, catalog);
     return {
       ok: true,

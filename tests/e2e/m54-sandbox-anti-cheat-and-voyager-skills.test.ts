@@ -272,8 +272,8 @@ describe('M54: Anti-Cheat Isolated Script Sandbox & Voyager Skill Library', () =
       expect(res.skills[0]?.successCount).toBe(1);
 
       const lines = fs.readFileSync(tmpOut, 'utf-8').trim().split('\n');
-      expect(lines.length).toBe(4); // 3 trajectory steps + 1 skill_library_snapshot
-      const lastLine = JSON.parse(lines[3]!) as { type: string; skills: Array<{ name: string }> };
+      expect(lines.length).toBe(5); // 3 trajectory steps + 1 run_metadata + 1 skill_library_snapshot
+      const lastLine = JSON.parse(lines[lines.length - 1]!) as { type: string; skills: Array<{ name: string }> };
       expect(lastLine.type).toBe('skill_library_snapshot');
       expect(lastLine.skills[0]?.name).toBe('quick_rest');
     } finally {

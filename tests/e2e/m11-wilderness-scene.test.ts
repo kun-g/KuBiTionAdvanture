@@ -19,9 +19,9 @@ describe('M11 Wilderness Scenic Canvas, Scavenge/Hunt & Tramp Charity Acceptance
     const res = engine.dispatch({ type: 'SCAVENGE', placeId: 'forest' });
     expect(res.ok).toBe(true);
     expect(res.events.some((e) => e.type === 'SCAVENGE_COMPLETED')).toBe(true);
-    expect(res.events.some((e) => e.type === 'GROUND_LOOT_ADDED')).toBe(true);
+    expect(res.events.some((e) => e.type === 'ITEM_GAINED')).toBe(true);
     expect(engine.getState().player.vitals.ps).toBeLessThan(psBefore);
-    expect(Object.keys(engine.getState().groundLoot ?? {}).length).toBeGreaterThan(0);
+    expect(Object.keys(engine.getState().groundLoot ?? {}).length).toBe(0);
 
     // Scenic backdrop resolves distinctly for forest, river, town, and fallback wilderness
     const manifest = createClassicArtManifest();

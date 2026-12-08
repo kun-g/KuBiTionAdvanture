@@ -1,28 +1,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createGameEngine, type PluginContext } from '@kubition/application';
+import { createGameEngine, formatEventsForAgentLogs, type PluginContext } from '@kubition/application';
 import { createClassicCatalog } from '@kubition/content-classic';
 import { createNodeWorkerSandbox } from './node-sandbox.js';
 import {
+  buildScenarioWorldState,
   createLlmAgentRunner,
+  createSkillLibrary,
+  getBenchmarkScenario,
+  isBenchmarkScenarioId,
+  parseTrajectoryJsonl,
   type AgentSkillRecord,
+  type BenchmarkScenarioId,
   type FetchLike,
+  type ObservationMode,
+  type ObservationPerturbation,
   type SafetyGuardrails,
+  type ToolProfile,
   type TrajectoryEntry,
   type TrajectorySummary,
 } from '@kubition/plugin-agent-autopilot';
 
 export interface HeadlessBenchmarkOptions {
   readonly seed?: string | number;
+  readonly scenarioId?: BenchmarkScenarioId;
   readonly savePath?: string;
+  readonly forkFromPath?: string;
+  readonly forkFromJsonl?: string;
+  readonly forkStep?: number;
   readonly baseUrl: string;
   readonly apiKey?: string;
   readonly model: string;
-  readonly maxSteps: number;
+  readonly maxSteps?: number;
   readonly goal?: string;
   readonly systemPrompt?: string;
   readonly temperature?: number;
   readonly maxWindowTurns?: number;
+  readonly toolProfile?: ToolProfile;
+  readonly observationMode?: ObservationMode;
+  readonly perturbation?: ObservationPerturbation;
   readonly enableScripts?: boolean;
   readonly enableSkills?: boolean;
   readonly scriptTimeoutMs?: number;
@@ -35,6 +51,8 @@ export interface HeadlessBenchmarkOptions {
 
 export interface HeadlessBenchmarkResult {
   readonly seed: number;
+  readonly scenarioId: BenchmarkScenarioId | null;
+  readonly forkedFromStep?: number;
   readonly stopReason: string;
   readonly summary: TrajectorySummary;
   readonly trajectory: readonly TrajectoryEntry[];
@@ -62,8 +80,23 @@ export function parseDeterministicSeed(raw?: string | number): number {
 
 export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): Promise<HeadlessBenchmarkResult> {
   const catalog = createClassicCatalog();
-  let seed = parseDeterministicSeed(options.seed);
+  const scenarioSpec = getBenchmarkScenario(options.scenarioId);
+  let activeScenarioId: BenchmarkScenarioId | null = scenarioSpec?.id ?? null;
+
+  let seed = scenarioSpec && options.seed === undefined
+    ? scenarioSpec.seed
+    : parseDeterministicSeed(options.seed);
   const engine = createGameEngine({ catalog, seed });
+
+  let initialNotes = '';
+  const skillLib = createSkillLibrary();
+  let forkedFromStep: number | undefined;
+
+  if (scenarioSpec) {
+    const scenarioState = buildScenarioWorldState(scenarioSpec.id, catalog);
+    engine.loadState(scenarioState);
+    seed = engine.getState().seed;
+  }
 
   if (options.savePath) {
     const rawSave = fs.readFileSync(options.savePath, 'utf-8');
@@ -72,22 +105,55 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
     seed = engine.getState().seed;
   }
 
+  // Time-Travel Fork from historical trajectory JSONL at exact step N
+  const rawForkJsonl = options.forkFromJsonl ?? (options.forkFromPath ? fs.readFileSync(options.forkFromPath, 'utf-8') : undefined);
+  if (rawForkJsonl !== undefined) {
+    const bundle = parseTrajectoryJsonl(rawForkJsonl);
+    const targetStep = options.forkStep ?? bundle.entries.length;
+    if (bundle.runMetadata?.scenarioId && !activeScenarioId && isBenchmarkScenarioId(bundle.runMetadata.scenarioId)) {
+      activeScenarioId = bundle.runMetadata.scenarioId;
+    }
+    if (targetStep <= 0) {
+      if (!bundle.initialSnapshot) {
+        throw new Error('FORK_SNAPSHOT_MISSING: trajectory JSONL has no initialSnapshot for step 0');
+      }
+      engine.loadState(bundle.initialSnapshot);
+      forkedFromStep = 0;
+    } else {
+      const targetEntry = bundle.entries.find((e) => e.step === targetStep);
+      if (!targetEntry || !targetEntry.snapshot) {
+        throw new Error(`FORK_SNAPSHOT_MISSING: step ${targetStep} not found or missing snapshot in trajectory`);
+      }
+      engine.loadState(targetEntry.snapshot);
+      initialNotes = targetEntry.notes ?? '';
+      forkedFromStep = targetStep;
+    }
+    for (const sk of bundle.skills) {
+      skillLib.saveSkill({ name: sk.name, description: sk.description, code: sk.code });
+    }
+    seed = engine.getState().seed;
+  }
+
+  const maxSteps = Math.max(1, options.maxSteps ?? scenarioSpec?.defaultMaxSteps ?? 30);
+
   const recentLogs: string[] = [];
-  const unsub = engine.subscribe((_vm, events) => {
-    for (const ev of events) {
-      if (ev.type === 'TIME_ADVANCED') continue;
-      recentLogs.push(ev.type);
-      if (recentLogs.length > 80) recentLogs.splice(0, recentLogs.length - 80);
+  const unsub = engine.subscribe((vm, events) => {
+    const formatted = formatEventsForAgentLogs(events, vm.nameLookup);
+    if (formatted.length > 0) {
+      recentLogs.push(...formatted);
+      if (recentLogs.length > 120) recentLogs.splice(0, recentLogs.length - 120);
     }
   });
 
   const ctx: PluginContext = {
     getViewModel: () => engine.getViewModel(),
+    getState: () => engine.getState(),
+    loadState: (s) => engine.loadState(s),
+    getCatalog: () => engine.getCatalog(),
     dispatch: (cmd) => engine.dispatch(cmd),
     subscribe: (listener) => engine.subscribe(listener),
   };
 
-  // In Agent Lab headless benchmark mode, let the model handle combat/events autonomously unless overridden
   const guardrails: Partial<SafetyGuardrails> = {
     pauseOnDeath: true,
     minHpPct: 0,
@@ -102,17 +168,23 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
       baseUrl: options.baseUrl,
       model: options.model,
       apiKey: options.apiKey,
-      goal: options.goal ?? '尽可能长久生存、发展营地科技与设施并推进冒险进度',
+      goal: options.goal ?? scenarioSpec?.goal ?? '尽可能长久生存、发展营地科技与设施并推进冒险进度',
       systemPrompt: options.systemPrompt,
       temperature: options.temperature ?? 0.2,
       maxWindowTurns: options.maxWindowTurns ?? 6,
-      maxSteps: Math.max(1, options.maxSteps),
+      maxSteps,
+      toolProfile: options.toolProfile ?? 'compact',
+      scenarioId: activeScenarioId,
+      observationMode: options.observationMode ?? 'numeric',
+      perturbation: options.perturbation,
       enableScripts: Boolean(options.enableScripts),
       enableSkills: Boolean(options.enableSkills),
       scriptTimeoutMs: options.scriptTimeoutMs,
       scriptMaxActions: options.scriptMaxActions,
       stepIntervalMs: 0,
     },
+    initialNotes,
+    skillLibrary: skillLib,
     sandbox: createNodeWorkerSandbox(),
     guardrails,
     getRecentLogs: () => recentLogs,
@@ -121,7 +193,7 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
 
   let stopReason = 'MAX_STEPS_REACHED';
   try {
-    for (let i = 0; i < options.maxSteps + 1; i++) {
+    for (let i = 0; i < maxSteps + 1; i++) {
       const stepRes = await runner.stepOnce();
       if (stepRes.entry) {
         options.onStep?.(stepRes.entry);
@@ -152,6 +224,8 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
 
   return {
     seed,
+    scenarioId: activeScenarioId,
+    ...(forkedFromStep !== undefined ? { forkedFromStep } : {}),
     stopReason,
     summary,
     trajectory,

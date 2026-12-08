@@ -2,14 +2,17 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type net from 'node:net';
 import readline from 'node:readline';
-import { listAgentTools } from '@kubition/plugin-agent-autopilot';
+import { listToolsForProfile } from '@kubition/plugin-agent-autopilot';
 import { computeWsAcceptKey, encodeWsFrame, tryDecodeWsFrame } from './ws-protocol.js';
+
+export type BridgeToolProfile = 'compact' | 'granular';
 
 export interface AgentBridgeOptions {
   readonly host?: string;
   readonly port?: number;
   readonly token?: string;
   readonly requestTimeoutMs?: number;
+  readonly toolProfile?: BridgeToolProfile;
 }
 
 export interface JsonRpcRequest {
@@ -39,6 +42,7 @@ export function createAgentBridgeServer(options: AgentBridgeOptions = {}): Agent
   const requestedPort = options.port ?? 4190;
   const requiredToken = (options.token ?? '').trim();
   const requestTimeoutMs = options.requestTimeoutMs ?? 12000;
+  const toolProfile: BridgeToolProfile = options.toolProfile === 'granular' ? 'granular' : 'compact';
 
   let browserSocket: net.Socket | null = null;
   const pendingCalls = new Map<
@@ -116,7 +120,7 @@ export function createAgentBridgeServer(options: AgentBridgeOptions = {}): Agent
     }
 
     if (req.method === 'tools/list') {
-      const tools = listAgentTools().map((t) => ({
+      const tools = listToolsForProfile({ toolProfile }).map((t) => ({
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema,
@@ -177,7 +181,8 @@ export function createAgentBridgeServer(options: AgentBridgeOptions = {}): Agent
         JSON.stringify({
           ok: true,
           browserConnected: Boolean(browserSocket && !browserSocket.destroyed),
-          toolsCount: listAgentTools().length,
+          toolProfile,
+          toolsCount: listToolsForProfile({ toolProfile }).length,
         })
       );
       return;

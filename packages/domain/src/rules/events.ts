@@ -1,6 +1,6 @@
 import type { RandomPort } from '../prng.js';
 import type { DomainCatalogView, DomainEvent, WorldState } from '../state/world-state.js';
-import { addItemsToBox, computePassiveBonuses, consumeRequiredItems } from './inventory.js';
+import { addItemsToBagWithOverflow, consumeRequiredItems } from './inventory.js';
 
 const DEDICATED_INTERACTION_TYPES = new Set(['tramp', 'boss', 'reincarnation', 'faction', 'thief', 'trainer']);
 
@@ -54,30 +54,9 @@ export function resolveWorldEvent(
   let postGiftState = consumed.nextState;
   const giftEvents: DomainEvent[] = [];
   if (Object.keys(combinedGifts).length > 0) {
-    const passives = computePassiveBonuses(postGiftState, catalog);
-    const bagCap = passives.bagCapacity;
-    const overflow: Record<string, number> = {};
-    for (const [itemId, amt] of Object.entries(combinedGifts)) {
-      if (amt <= 0) continue;
-      const curBagItems = postGiftState.containers.bag?.items ?? {};
-      const alreadyInBag = (curBagItems[itemId] ?? 0) > 0;
-      const usedSlots = Object.values(curBagItems).filter((c) => c > 0).length;
-      if (alreadyInBag || usedSlots < bagCap) {
-        const added = addItemsToBox(postGiftState, 'bag', { [itemId]: amt });
-        postGiftState = added.nextState;
-        giftEvents.push(...added.events);
-      } else {
-        overflow[itemId] = (overflow[itemId] ?? 0) + amt;
-      }
-    }
-    if (Object.keys(overflow).length > 0) {
-      const nextGroundLoot: Record<string, number> = { ...(postGiftState.groundLoot ?? {}) };
-      for (const [k, v] of Object.entries(overflow)) {
-        nextGroundLoot[k] = (nextGroundLoot[k] ?? 0) + v;
-      }
-      postGiftState = { ...postGiftState, groundLoot: nextGroundLoot };
-      giftEvents.push({ type: 'GROUND_LOOT_ADDED', items: overflow });
-    }
+    const looted = addItemsToBagWithOverflow(postGiftState, combinedGifts, catalog);
+    postGiftState = looted.nextState;
+    giftEvents.push(...looted.events);
   }
 
   const nextEventsMap = repeatable

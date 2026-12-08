@@ -115,6 +115,132 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
   };
 }
 
+export function isItemStackable(def: { readonly stackable?: boolean; readonly maxStack?: number } | undefined): boolean {
+  if (!def) return true;
+  if (def.stackable === false) return false;
+  if (typeof def.maxStack === 'number' && def.maxStack <= 1) return false;
+  return true;
+}
+
+export function countContainerUsedSlots(
+  items: Readonly<Record<string, number>>,
+  catalog?: DomainCatalogView
+): number {
+  let slots = 0;
+  for (const [id, count] of Object.entries(items)) {
+    if (count <= 0) continue;
+    const def = catalog?.getItem(id);
+    if (!isItemStackable(def)) {
+      slots += Math.floor(count);
+    } else {
+      slots += 1;
+    }
+  }
+  return slots;
+}
+
+/**
+ * Unified wilderness & reward item acquisition:
+ * 1) Merges stackable items into existing bag stacks first (even when bag slots are full).
+ * 2) Places new stackable items or unit-by-unit non-stackable items into remaining free bag slots.
+ * 3) Spills ONLY genuinely un-fittable items into `groundLoot` and emits `GROUND_LOOT_ADDED`.
+ */
+export function addItemsToBagWithOverflow(
+  state: WorldState,
+  items: Readonly<Record<string, number>>,
+  catalog: DomainCatalogView
+): {
+  readonly nextState: WorldState;
+  readonly events: DomainEvent[];
+  readonly addedToBag: Record<string, number>;
+  readonly overflowToGround: Record<string, number>;
+} {
+  const bag = state.containers.bag;
+  if (!bag) {
+    return { nextState: state, events: [], addedToBag: {}, overflowToGround: {} };
+  }
+  const passives = computePassiveBonuses(state, catalog);
+  const bagCap = passives.bagCapacity;
+  const nextBagItems: Record<string, number> = { ...bag.items };
+  const addedToBag: Record<string, number> = {};
+  const overflowToGround: Record<string, number> = {};
+  const events: DomainEvent[] = [];
+
+  let usedSlots = countContainerUsedSlots(nextBagItems, catalog);
+
+  // Pass 1: Merge stackable items that already have an existing stack in bag (0 extra slots needed)
+  for (const [itemId, rawAmt] of Object.entries(items)) {
+    const amt = Math.floor(rawAmt);
+    if (amt <= 0) continue;
+    const def = catalog.getItem(itemId);
+    if (isItemStackable(def) && (nextBagItems[itemId] ?? 0) > 0) {
+      nextBagItems[itemId] = (nextBagItems[itemId] ?? 0) + amt;
+      addedToBag[itemId] = (addedToBag[itemId] ?? 0) + amt;
+      events.push({ type: 'ITEM_GAINED', boxId: 'bag', itemId, count: amt });
+    }
+  }
+
+  // Pass 2: Allocate remaining items into free bag slots; overflow excess to groundLoot
+  for (const [itemId, rawAmt] of Object.entries(items)) {
+    const amt = Math.floor(rawAmt);
+    if (amt <= 0) continue;
+    const def = catalog.getItem(itemId);
+    const stackable = isItemStackable(def);
+    if (stackable && (addedToBag[itemId] ?? 0) > 0) {
+      continue; // Already merged in Pass 1
+    }
+
+    if (stackable) {
+      if (usedSlots < bagCap) {
+        nextBagItems[itemId] = (nextBagItems[itemId] ?? 0) + amt;
+        addedToBag[itemId] = (addedToBag[itemId] ?? 0) + amt;
+        usedSlots += 1;
+        events.push({ type: 'ITEM_GAINED', boxId: 'bag', itemId, count: amt });
+      } else {
+        overflowToGround[itemId] = (overflowToGround[itemId] ?? 0) + amt;
+      }
+    } else {
+      // Non-stackable equipment / independent-slot items: check slot-by-slot per unit
+      const freeSlots = Math.max(0, bagCap - usedSlots);
+      const fitCount = Math.min(amt, freeSlots);
+      const spillCount = amt - fitCount;
+      if (fitCount > 0) {
+        nextBagItems[itemId] = (nextBagItems[itemId] ?? 0) + fitCount;
+        addedToBag[itemId] = (addedToBag[itemId] ?? 0) + fitCount;
+        usedSlots += fitCount;
+        events.push({ type: 'ITEM_GAINED', boxId: 'bag', itemId, count: fitCount });
+      }
+      if (spillCount > 0) {
+        overflowToGround[itemId] = (overflowToGround[itemId] ?? 0) + spillCount;
+      }
+    }
+  }
+
+  let nextGroundLoot = state.groundLoot ?? {};
+  if (Object.keys(overflowToGround).length > 0) {
+    const mergedGround: Record<string, number> = { ...nextGroundLoot };
+    for (const [itemId, count] of Object.entries(overflowToGround)) {
+      mergedGround[itemId] = (mergedGround[itemId] ?? 0) + count;
+    }
+    nextGroundLoot = mergedGround;
+    events.push({ type: 'GROUND_LOOT_ADDED', items: overflowToGround });
+  }
+
+  return {
+    nextState: {
+      ...state,
+      groundLoot: nextGroundLoot,
+      containers: {
+        ...state.containers,
+        bag: { ...bag, items: nextBagItems },
+      },
+    },
+    events,
+    addedToBag,
+    overflowToGround,
+  };
+}
+
 export function addItemsToBox(
   state: WorldState,
   boxId: string,
@@ -174,9 +300,12 @@ export function transferItem(
   const moveCount = count === 'all' ? avail : Math.min(avail, Math.max(1, Math.floor(count)));
   const passives = computePassiveBonuses(state, catalog);
   const dstCapacity = toBox === 'bag' ? passives.bagCapacity : passives.bigBoxCapacity;
-  const dstSlotCount = Object.values(dst.items).filter((c) => c > 0).length;
-  const dstAlreadyHas = (dst.items[itemId] ?? 0) > 0;
-  if (!dstAlreadyHas && dstSlotCount >= dstCapacity) {
+  const itemDef = catalog.getItem(itemId);
+  const stackable = isItemStackable(itemDef);
+  const dstSlotCount = countContainerUsedSlots(dst.items, catalog);
+  const dstAlreadyHas = stackable && (dst.items[itemId] ?? 0) > 0;
+  const slotsNeeded = dstAlreadyHas ? 0 : stackable ? 1 : moveCount;
+  if (dstSlotCount + slotsNeeded > dstCapacity) {
     return { ok: false, errorCode: 'TARGET_CONTAINER_FULL', nextState: state, events: [] };
   }
 
@@ -512,14 +641,24 @@ export function takeGroundLoot(
   for (const id of targetIds) {
     const avail = nextLoot[id] ?? 0;
     if (avail <= 0) continue;
-    const isNewStack = (nextBagItems[id] ?? 0) <= 0;
-    if (isNewStack && Object.values(nextBagItems).filter((c) => c > 0).length >= passives.bagCapacity) {
-      if (itemId !== 'all') {
-        return { ok: false, errorCode: 'BAG_FULL', nextState: state, events: [] };
+    const def = catalog.getItem(id);
+    const stackable = isItemStackable(def);
+    const usedSlots = countContainerUsedSlots(nextBagItems, catalog);
+    const hasExistingStack = stackable && (nextBagItems[id] ?? 0) > 0;
+    const requested = count === 'all' ? avail : Math.min(avail, Math.max(1, Math.floor(count)));
+    let take = requested;
+    if (!hasExistingStack) {
+      const freeSlots = Math.max(0, passives.bagCapacity - usedSlots);
+      if (freeSlots <= 0) {
+        if (itemId !== 'all') {
+          return { ok: false, errorCode: 'BAG_FULL', nextState: state, events: [] };
+        }
+        continue;
       }
-      continue;
+      if (!stackable) {
+        take = Math.min(requested, freeSlots);
+      }
     }
-    const take = count === 'all' ? avail : Math.min(avail, Math.max(1, Math.floor(count)));
     nextBagItems[id] = (nextBagItems[id] ?? 0) + take;
     const rem = avail - take;
     if (rem <= 0) delete nextLoot[id];
