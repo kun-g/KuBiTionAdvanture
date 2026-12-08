@@ -745,6 +745,7 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           destroySession(id);
         }
         httpServer.close(() => resolve());
+        httpServer.closeAllConnections?.();
       });
     },
     getActiveSessionCount: () => sessions.size,

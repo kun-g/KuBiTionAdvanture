@@ -1083,7 +1083,9 @@ export function AgentConsole({ open, onClose, engine, onToast, onActiveStateChan
                         💭 思考：{activeReplayEntry.thought}
                       </div>
                       <div style={{ fontFamily: 'monospace', fontSize: 10, background: '#0E0C0A', padding: '4px 6px', borderRadius: 4, color: '#86EFAC', wordBreak: 'break-all' }}>
-                        🔧 {activeReplayEntry.toolName ?? 'none'}({JSON.stringify(activeReplayEntry.toolArgs)})
+                        {activeReplayEntry.toolCalls && activeReplayEntry.toolCalls.length > 1
+                          ? activeReplayEntry.toolCalls.map((tc) => `🔧 ${tc.name}(${JSON.stringify(tc.args)}) [${tc.ok ? '✓' : (tc.errorCode ?? '✗')}]`).join(' · ')
+                          : `🔧 ${activeReplayEntry.toolName ?? 'none'}(${JSON.stringify(activeReplayEntry.toolArgs)})`}
                       </div>
                       {activeReplayEntry.toolResultData !== undefined && (
                         <div style={{ fontFamily: 'monospace', fontSize: 9.5, background: '#100E0C', padding: '4px 6px', borderRadius: 4, color: '#FDE68A', maxHeight: 72, overflowY: 'auto', wordBreak: 'break-all' }}>

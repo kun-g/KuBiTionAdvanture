@@ -35,6 +35,23 @@ import {
 
 export const MAX_TOOL_RESULT_DATA_CHARS = 8000;
 
+export const EMPTY_SCRATCHPAD_PLACEHOLDER =
+  '(当前为空 — 可在同一轮顺带调用 update_notes 记录阶段计划、缺料清单与风险红线)';
+
+const ZERO_TIME_META_TOOL_NAMES = new Set<string>([
+  'update_notes',
+  'query',
+  'save_skill',
+  'get_skill',
+  'delete_skill',
+  ...READ_ONLY_TOOL_NAMES,
+]);
+
+/** Returns true for 0-game-time scratchpad, skill-metadata, and read-only query tools that can run concurrently alongside 1 state action. */
+export function isZeroTimeOrReadOnlyTool(toolName: string): boolean {
+  return ZERO_TIME_META_TOOL_NAMES.has(toolName);
+}
+
 export interface SafetyGuardrails {
   readonly pauseOnDeath: boolean;
   readonly minHpPct: number;
@@ -96,6 +113,16 @@ export interface TokenUsage {
   readonly totalTokens: number;
 }
 
+export interface TrajectoryToolCallRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly args: Record<string, unknown>;
+  readonly ok: boolean;
+  readonly errorCode?: string;
+  readonly errorReason?: string;
+  readonly data?: Record<string, unknown>;
+}
+
 export interface TrajectoryEntry {
   readonly step: number;
   readonly ts: number;
@@ -108,8 +135,10 @@ export interface TrajectoryEntry {
   readonly toolArgs: Record<string, unknown>;
   readonly ok: boolean;
   readonly errorReason?: string;
-  /** Read-only query payload or script/skill execution data returned by the tool. */
+  /** Read-only query payload or script/skill execution data returned by the primary tool. */
   readonly toolResultData?: Record<string, unknown>;
+  /** Present when multiple tool_calls (e.g. concurrent update_notes + action) were emitted in this turn. */
+  readonly toolCalls?: readonly TrajectoryToolCallRecord[];
   readonly latencyMs: number;
   readonly tokenUsage: TokenUsage;
   readonly notes: string;
@@ -443,12 +472,20 @@ export interface LlmStepResult {
   readonly reason: string;
 }
 
+export interface HistoryToolCallItem {
+  readonly callId: string;
+  readonly toolName: string;
+  readonly argsJson: string;
+  readonly toolResultJson: string;
+}
+
 export interface HistoryTurn {
   readonly callId: string;
   readonly thought: string;
   readonly toolName: string | null;
   readonly argsJson: string;
   readonly toolResultJson: string;
+  readonly calls?: readonly HistoryToolCallItem[];
   readonly action: string;
   readonly outcome: string;
 }
@@ -645,8 +682,7 @@ export function createLlmAgentRunner(options: {
     [
       'You are an autonomous survival-game agent playing KuBiTionAdvanture (超苦逼冒险者).',
       `Current player goal: ${config.goal || 'Survive, gather resources, keep vitals healthy, and progress steadily.'}`,
-      'Rules: Always emit a valid OpenAI `tool_calls` invocation every turn (never write tool calls as plain text in message content). Use cold query tools only when needed; every action tool updates the world and the latest state is provided.',
-      'You may call update_notes({ notes }) at any time (0 game time cost) to maintain your long-term plan, missing materials list, and risk rules across turns.',
+      'Rules: Always emit valid OpenAI `tool_calls` every turn (never hand-write tool calls as plain text in message content). You may call at most 1 state/time-advancing game action tool per turn, AND you can concurrently call `update_notes` (0 game time cost) or read-only query tools in the exact same turn to update your stage plan, missing-materials checklist, and risk redlines without wasting an extra turn.',
       ...(config.enableScripts
         ? ['You have run_script({ code, maxActions? }) to orchestrate multi-step tool calls cleanly inside an isolated sandbox using await game.getState()/query()/call()/runSkill().']
         : []),
@@ -667,9 +703,8 @@ export function createLlmAgentRunner(options: {
     const withSdk = profile === 'codeact'
       ? `${basePrompt}\n\n${CODEACT_GAME_SDK_CHEATSHEET}`
       : basePrompt;
-    const systemContent = notes.trim()
-      ? `${withSdk}\n\n[模型自管笔记 / Scratchpad]\n${notes.trim()}`
-      : withSdk;
+    const scratchpadBody = notes.trim() ? notes.trim() : EMPTY_SCRATCHPAD_PLACEHOLDER;
+    const systemContent = `${withSdk}\n\n[模型自管笔记 / Scratchpad]\n${scratchpadBody}`;
 
     const hotPayload: Record<string, unknown> = { ...hot };
     if (config.enableSkills) {
@@ -687,26 +722,32 @@ export function createLlmAgentRunner(options: {
         content: '请根据当前局势通过 tool_calls 调用工具推进生存与建设目标。',
       });
       for (const h of windowHistory) {
-        if (h.toolName) {
+        const turnCalls =
+          h.calls && h.calls.length > 0
+            ? h.calls
+            : h.toolName
+              ? [{ callId: h.callId, toolName: h.toolName, argsJson: h.argsJson, toolResultJson: h.toolResultJson }]
+              : [];
+        if (turnCalls.length > 0) {
           messages.push({
             role: 'assistant',
             content: h.thought,
-            tool_calls: [
-              {
-                id: h.callId,
-                type: 'function',
-                function: {
-                  name: h.toolName,
-                  arguments: h.argsJson,
-                },
+            tool_calls: turnCalls.map((c) => ({
+              id: c.callId,
+              type: 'function',
+              function: {
+                name: c.toolName,
+                arguments: c.argsJson,
               },
-            ],
+            })),
           });
-          messages.push({
-            role: 'tool',
-            tool_call_id: h.callId,
-            content: h.toolResultJson,
-          });
+          for (const c of turnCalls) {
+            messages.push({
+              role: 'tool',
+              tool_call_id: c.callId,
+              content: c.toolResultJson,
+            });
+          }
         } else {
           messages.push({
             role: 'assistant',
@@ -1019,12 +1060,13 @@ export function createLlmAgentRunner(options: {
       const thought = sanitizeModelThought(msg?.content);
       emitLog('thought', thought);
 
-      const rawCall = msg?.tool_calls?.[0];
-      const toolCall = rawCall?.function;
       const stepNum = trajectory.length + 1;
-      const callId = (rawCall?.id && rawCall.id.trim()) ? rawCall.id.trim() : `call_step_${stepNum}`;
+      const validRawCalls = Array.isArray(msg?.tool_calls)
+        ? msg!.tool_calls!.filter((tc) => Boolean(tc?.function?.name))
+        : [];
 
-      if (!toolCall?.name) {
+      if (validRawCalls.length === 0) {
+        const callId = `call_step_${stepNum}`;
         const snap = captureSnapshot();
         const entry: TrajectoryEntry = {
           step: stepNum,
@@ -1060,45 +1102,147 @@ export function createLlmAgentRunner(options: {
         return { status: 'idle', thought, entry, reason: 'NO_TOOL_CALL' };
       }
 
-      let parsedArgs: Record<string, unknown> = {};
-      if (toolCall.arguments) {
-        try {
-          parsedArgs = JSON.parse(toolCall.arguments) as Record<string, unknown>;
-        } catch {
-          parsedArgs = {};
+      // Normalize all tool_calls with stable unique IDs so every assistant.tool_calls[i].id gets an exact 1:1 role:'tool' pair
+      const usedCallIds = new Set<string>();
+      const preparedCalls = validRawCalls.map((rc, idx) => {
+        const rawId = rc.id && rc.id.trim() ? rc.id.trim() : `call_step_${stepNum}_${idx}`;
+        const uniqueId = usedCallIds.has(rawId) ? `${rawId}_${idx}` : rawId;
+        usedCallIds.add(uniqueId);
+
+        let parsedArgs: Record<string, unknown> = {};
+        if (rc.function?.arguments) {
+          try {
+            parsedArgs = JSON.parse(rc.function.arguments) as Record<string, unknown>;
+          } catch {
+            parsedArgs = {};
+          }
         }
+        return {
+          callId: uniqueId,
+          toolName: rc.function!.name!,
+          parsedArgs,
+          argsJson: JSON.stringify(parsedArgs),
+        };
+      });
+
+      const historyCalls: HistoryToolCallItem[] = [];
+      const trajCalls: TrajectoryToolCallRecord[] = [];
+      const executedResults: Array<{
+        readonly callId: string;
+        readonly toolName: string;
+        readonly parsedArgs: Record<string, unknown>;
+        readonly argsJson: string;
+        readonly toolResult: AgentToolResult;
+        readonly isStateAction: boolean;
+      }> = [];
+
+      let stateActionExecuted = false;
+      let midTurnGuardrail: string | null = null;
+      let lastSkillEvent: TrajectoryEntry['skillEvent'] | undefined;
+      let latestHot: HotObservation = hot;
+
+      for (const pc of preparedCalls) {
+        const isZeroTime = isZeroTimeOrReadOnlyTool(pc.toolName);
+        let toolResult: AgentToolResult;
+
+        if (midTurnGuardrail && !isZeroTime) {
+          // Guardrail triggered earlier in this turn: reject subsequent state actions cleanly while keeping 1:1 tool_call_id pairing
+          toolResult = {
+            ok: false,
+            errorCode: 'PAUSED_BY_GUARDRAIL',
+            errorReason: `已触发安全护栏暂停（${midTurnGuardrail}），后续动作未执行`,
+            hotObservation: latestHot,
+          };
+        } else if (midTurnGuardrail && pc.toolName !== 'update_notes') {
+          // Even non-note calls after a hard guardrail interrupt get paired with PAUSED_BY_GUARDRAIL
+          toolResult = {
+            ok: false,
+            errorCode: 'PAUSED_BY_GUARDRAIL',
+            errorReason: `已触发安全护栏暂停（${midTurnGuardrail}），后续调用未执行`,
+            hotObservation: latestHot,
+          };
+        } else if (!isZeroTime && stateActionExecuted) {
+          toolResult = {
+            ok: false,
+            errorCode: 'ONE_STATE_ACTION_PER_TURN',
+            errorReason: '每轮至多执行 1 个推进游戏状态的动作，请基于最新热状态在下一轮继续调用',
+            hotObservation: latestHot,
+          };
+        } else {
+          const execOut = await executeToolCall(pc.toolName, pc.parsedArgs);
+          toolResult = execOut.toolResult;
+          latestHot = toolResult.hotObservation;
+          if (execOut.skillEvent) {
+            lastSkillEvent = execOut.skillEvent;
+          }
+          if (!isZeroTime) {
+            stateActionExecuted = true;
+            const postGuard = checkSafetyGuardrails(options.ctx.getViewModel(), guardrails);
+            if (postGuard || toolResult.errorCode === 'guardrail') {
+              midTurnGuardrail = postGuard ?? 'GUARDRAIL_INTERRUPT';
+            }
+          }
+        }
+
+        const toolResultJson = serializeToolResultForLlm(toolResult);
+        const dataHint = toolResult.data !== undefined ? ` | data=${JSON.stringify(toolResult.data).slice(0, 140)}` : '';
+        const outcomeText = toolResult.ok
+          ? `成功 (${pc.toolName})${dataHint}`
+          : `失败：${toolResult.errorReason ?? toolResult.errorCode ?? '未知错误'}`;
+        emitLog('action', `${pc.toolName}(${pc.argsJson.slice(0, 120)}) -> ${outcomeText}`);
+
+        historyCalls.push({
+          callId: pc.callId,
+          toolName: pc.toolName,
+          argsJson: pc.argsJson,
+          toolResultJson,
+        });
+        trajCalls.push({
+          id: pc.callId,
+          name: pc.toolName,
+          args: pc.parsedArgs,
+          ok: toolResult.ok,
+          ...(toolResult.errorCode ? { errorCode: toolResult.errorCode } : {}),
+          ...(toolResult.errorReason ? { errorReason: toolResult.errorReason } : {}),
+          ...(toolResult.data !== undefined ? { data: toolResult.data } : {}),
+        });
+        executedResults.push({
+          callId: pc.callId,
+          toolName: pc.toolName,
+          parsedArgs: pc.parsedArgs,
+          argsJson: pc.argsJson,
+          toolResult,
+          isStateAction: !isZeroTime,
+        });
       }
-      const normalizedArgsJson = JSON.stringify(parsedArgs);
 
-      const { toolResult, skillEvent } = await executeToolCall(toolCall.name, parsedArgs);
-      const toolResultJson = serializeToolResultForLlm(toolResult);
+      // Pick primary representative call for single-field TrajectoryEntry / LlmStepResult compatibility:
+      // prefer the executed state-advancing action (if any), else first non-update_notes call, else first call
+      const primary =
+        executedResults.find((r) => r.isStateAction && r.toolResult.errorCode !== 'ONE_STATE_ACTION_PER_TURN' && r.toolResult.errorCode !== 'PAUSED_BY_GUARDRAIL') ??
+        executedResults.find((r) => r.toolName !== 'update_notes') ??
+        executedResults[0]!;
 
-      const dataHint = toolResult.data !== undefined ? ` | data=${JSON.stringify(toolResult.data).slice(0, 140)}` : '';
-      const outcomeText = toolResult.ok
-        ? `成功 (${toolCall.name})${dataHint}`
-        : `失败：${toolResult.errorReason ?? toolResult.errorCode ?? '未知错误'}`;
-      emitLog('action', `${toolCall.name}(${normalizedArgsJson.slice(0, 120)}) -> ${outcomeText}`);
-
-      const afterHot = toolResult.hotObservation;
       const snap = captureSnapshot();
       const entry: TrajectoryEntry = {
         step: stepNum,
         ts: Date.now(),
-        gameDay: afterHot.time.day,
-        hour: afterHot.time.hour,
-        season: afterHot.time.season,
-        placeId: afterHot.time.placeId,
+        gameDay: latestHot.time.day,
+        hour: latestHot.time.hour,
+        season: latestHot.time.season,
+        placeId: latestHot.time.placeId,
         thought,
-        toolName: toolCall.name,
-        toolArgs: parsedArgs,
-        ok: toolResult.ok,
-        ...(toolResult.errorReason ? { errorReason: toolResult.errorReason } : {}),
-        ...(toolResult.data !== undefined ? { toolResultData: toolResult.data } : {}),
+        toolName: primary.toolName,
+        toolArgs: primary.parsedArgs,
+        ok: primary.toolResult.ok,
+        ...(primary.toolResult.errorReason ? { errorReason: primary.toolResult.errorReason } : {}),
+        ...(primary.toolResult.data !== undefined ? { toolResultData: primary.toolResult.data } : {}),
+        ...(trajCalls.length > 1 ? { toolCalls: trajCalls } : {}),
         latencyMs,
         tokenUsage,
         notes,
-        ...(skillEvent ? { skillEvent } : {}),
-        hotObservation: afterHot,
+        ...(lastSkillEvent ? { skillEvent: lastSkillEvent } : {}),
+        hotObservation: latestHot,
         ...(snap ? { snapshot: snap } : {}),
       };
       trajectory.push(entry);
@@ -1106,14 +1250,16 @@ export function createLlmAgentRunner(options: {
         summarizeTrajectory(trajectory, options.ctx.getViewModel(), notes, skills.snapshot().length, getRunMeta())
       );
 
+      const primaryResultJson = serializeToolResultForLlm(primary.toolResult);
       history.push({
-        callId,
+        callId: primary.callId,
         thought,
-        toolName: toolCall.name,
-        argsJson: normalizedArgsJson,
-        toolResultJson,
-        action: `${toolCall.name}(${normalizedArgsJson.slice(0, 120)})`,
-        outcome: toolResultJson,
+        toolName: primary.toolName,
+        argsJson: primary.argsJson,
+        toolResultJson: primaryResultJson,
+        calls: historyCalls,
+        action: historyCalls.map((c) => `${c.toolName}(${c.argsJson.slice(0, 80)})`).join(' + '),
+        outcome: historyCalls.map((c) => c.toolResultJson).join(' | '),
       });
       const maxTurns = Math.max(1, config.maxWindowTurns ?? 6);
       if (history.length > maxTurns * 2) {
@@ -1123,10 +1269,10 @@ export function createLlmAgentRunner(options: {
       return {
         status: 'acted',
         thought,
-        toolName: toolCall.name,
-        toolResult,
+        toolName: primary.toolName,
+        toolResult: primary.toolResult,
         entry,
-        reason: toolResult.ok ? 'OK' : (toolResult.errorCode ?? 'ACTION_FAILED'),
+        reason: primary.toolResult.ok ? 'OK' : (primary.toolResult.errorCode ?? 'ACTION_FAILED'),
       };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
