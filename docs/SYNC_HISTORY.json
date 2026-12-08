@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.40",
+      "release": "kubition-m53-agent-lab-notes-trajectory-bench.zip",
+      "syncedAt": "2026-12-08T06:02:40.567Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/45",
+      "notes": "M53: Agent Lab (Self-Managed Notes, Experiment Params, Trajectory JSONL & Headless CLI Bench)"
+    },
+    {
       "version": "v0.1.39",
       "release": "kubition-m52-autopilot-loop-and-rich-logs.zip",
       "syncedAt": "2026-12-08T04:07:25.307Z",

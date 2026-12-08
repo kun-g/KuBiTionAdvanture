@@ -39,6 +39,8 @@ function App(): React.ReactElement {
   const [lastAutosavedAt, setLastAutosavedAt] = useState<number | null>(null);
   const [latestNarration, setLatestNarration] = useState('');
   const [saveCode, setSaveCode] = useState('');
+  const [customSeedInput, setCustomSeedInput] = useState('');
+  const [currentSeed, setCurrentSeed] = useState(() => engine.getState().seed);
 
   const showToast = (msg: string): void => {
     setToast(msg);
@@ -64,6 +66,7 @@ function App(): React.ReactElement {
 
     void autosave.restore().then((res) => {
       if (res.status === 'restored') {
+        setCurrentSeed(engine.getState().seed);
         showToast('已自动恢复上次游戏进度');
       } else if (res.status === 'corrupted') {
         showToast('自动存档已损坏，已安全开启新档');
@@ -148,15 +151,29 @@ function App(): React.ReactElement {
     }
   }
 
+  function parseCustomSeed(raw: string): number {
+    const trimmed = raw.trim();
+    if (!trimmed) return Date.now() & 0x7fffffff;
+    if (/^\d+$/.test(trimmed)) return (Number(trimmed) & 0x7fffffff) || 1;
+    let h = 2166136261;
+    for (let i = 0; i < trimmed.length; i++) {
+      h ^= trimmed.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h & 0x7fffffff) || 1;
+  }
+
   async function handleNewGame(): Promise<void> {
-    const freshEngine = createGameEngine({ catalog, seed: Date.now() & 0x7fffffff });
+    const nextSeed = parseCustomSeed(customSeedInput);
+    const freshEngine = createGameEngine({ catalog, seed: nextSeed });
     const freshState = freshEngine.getState();
     engine.loadState(freshState);
+    setCurrentSeed(freshState.seed);
     await storage.save(AUTOSAVE_SLOT_ID, freshState);
     setLastAutosavedAt(Date.now());
     setConfirmReset(false);
     setMenuOpen(false);
-    showToast('已重置并开启全新冒险');
+    showToast(`已重置并开启全新冒险（Seed: ${freshState.seed}）`);
   }
 
   const baseUrl = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
@@ -265,8 +282,9 @@ function App(): React.ReactElement {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ fontSize: 12, color: '#2DD4BF', background: '#141210', padding: '7px 10px', borderRadius: 6, border: '1px solid #2C2824' }}>
-                自动存档已启用 · {lastAutosavedAt ? `最近保存于 ${formatTime(lastAutosavedAt)}` : '待首次操作后自动保存'}
+              <div style={{ fontSize: 12, color: '#2DD4BF', background: '#141210', padding: '7px 10px', borderRadius: 6, border: '1px solid #2C2824', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span>自动存档已启用 · {lastAutosavedAt ? `最近保存于 ${formatTime(lastAutosavedAt)}` : '待首次操作后自动保存'}</span>
+                <span style={{ color: '#FDE68A', fontFamily: 'monospace', fontSize: 11 }}>Seed: {currentSeed}</span>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -333,6 +351,15 @@ function App(): React.ReactElement {
               </div>
 
               <div style={{ borderTop: '1px solid #36312B', paddingTop: 12 }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
+                  <input
+                    type="text"
+                    value={customSeedInput}
+                    onChange={(e) => setCustomSeedInput(e.target.value)}
+                    placeholder="可选：自定义新档 Seed（数字或文本，留空随机）"
+                    style={{ flex: 1, background: '#141210', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, padding: '5px 8px', fontSize: 11.5, fontFamily: 'monospace' }}
+                  />
+                </div>
                 {!confirmReset ? (
                   <button
                     type="button"

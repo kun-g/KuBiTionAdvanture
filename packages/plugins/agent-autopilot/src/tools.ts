@@ -34,6 +34,7 @@ export interface AgentToolInvokeOptions {
   readonly isHumanPaused?: () => boolean;
   readonly getRecentLogs?: () => readonly string[];
   readonly lastLogIndex?: number;
+  readonly onUpdateNotes?: (notes: string) => void;
 }
 
 export interface AgentToolResult {
@@ -109,6 +110,16 @@ function makeTool(
 }
 
 const AGENT_TOOLS: readonly AgentToolSpec[] = [
+  // Model self-managed scratchpad tool (zero game time cost)
+  makeTool(
+    'update_notes',
+    'Update your persistent self-managed scratchpad notes (long-term plan, missing materials, risk rules). Costs 0 game time and stays visible across turns.',
+    {
+      notes: { type: 'string', description: 'Updated concise notes content to persist across turns' },
+    },
+    ['notes']
+  ),
+
   // 5 Cold Read-Only Query Tools
   makeTool('get_state', 'Fetch the current compact hot observation (vitals, bag, scene focus, recent logs).', {}, [], true),
   makeTool('inspect_storage', 'Inspect all items currently stored inside the camp bigBox storage.', {}, [], true),
@@ -490,6 +501,17 @@ export function invokeAgentTool(
   const lastIdx = options?.lastLogIndex ?? 0;
 
   const snapHot = (vm: GameViewModel): HotObservation => buildHotObservation(vm, logs, lastIdx);
+
+  // 0. Handle self-managed scratchpad notes (zero game time, no world mutation)
+  if (toolName === 'update_notes') {
+    const notes = String(args.notes ?? '');
+    options?.onUpdateNotes?.(notes);
+    return {
+      ok: true,
+      data: { notes },
+      hotObservation: snapHot(ctx.getViewModel()),
+    };
+  }
 
   // 1. Handle 5 Cold Read-Only Tools (allowed even when human-paused)
   if (READ_ONLY_TOOL_NAMES.has(toolName)) {
