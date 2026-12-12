@@ -6,6 +6,7 @@ import {
   createGameEngine,
   createPluginHost,
   type ImprovisedTacticsPort,
+  type WorldMode,
 } from '@kubition/application';
 import { createClassicCatalog } from '@kubition/content-classic';
 import {
@@ -92,6 +93,8 @@ export function App(): React.ReactElement {
   const [saveCode, setSaveCode] = useState('');
   const [customSeedInput, setCustomSeedInput] = useState('');
   const [currentSeed, setCurrentSeed] = useState(() => engine.getState().seed);
+  const [currentWorldMode, setCurrentWorldMode] = useState<WorldMode>(() => engine.getState().worldMode ?? 'classic');
+  const [newGameWorldMode, setNewGameWorldMode] = useState<WorldMode>(() => engine.getState().worldMode ?? 'classic');
   const [saveReady, setSaveReady] = useState(false);
   const [resetEpoch, setResetEpoch] = useState(0);
 
@@ -132,6 +135,13 @@ export function App(): React.ReactElement {
     }
   }, [improvisedDmEnabled, benchmarkScenarioActive]);
 
+  useEffect(() => {
+    return engine.subscribe((nextVm) => {
+      setCurrentSeed(engine.getState().seed);
+      setCurrentWorldMode(nextVm.worldMode);
+    });
+  }, []);
+
   const showToast = (msg: string): void => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
@@ -151,7 +161,10 @@ export function App(): React.ReactElement {
       .restore()
       .then((res) => {
         if (res.status === 'restored') {
-          setCurrentSeed(engine.getState().seed);
+          const st = engine.getState();
+          setCurrentSeed(st.seed);
+          setCurrentWorldMode(st.worldMode ?? 'classic');
+          setNewGameWorldMode(st.worldMode ?? 'classic');
           showToast('已自动恢复上次游戏进度');
         } else if (res.status === 'corrupted') {
           clearPersistedAgentMemory();
@@ -218,8 +231,10 @@ export function App(): React.ReactElement {
     if (saveCode.trim()) {
       try {
         engine.loadState(storage.importJson(saveCode));
-        setCurrentSeed(engine.getState().seed);
-        await storage.save(AUTOSAVE_SLOT_ID, engine.getState());
+        const st = engine.getState();
+        setCurrentSeed(st.seed);
+        setCurrentWorldMode(st.worldMode ?? 'classic');
+        await storage.save(AUTOSAVE_SLOT_ID, st);
         showToast('已从 JSON 存档码恢复进度');
         setMenuOpen(false);
       } catch {
@@ -230,8 +245,10 @@ export function App(): React.ReactElement {
     const loaded = await storage.load(slot);
     if (loaded) {
       engine.loadState(loaded);
-      setCurrentSeed(loaded.seed);
-      await storage.save(AUTOSAVE_SLOT_ID, loaded);
+      const st = engine.getState();
+      setCurrentSeed(st.seed);
+      setCurrentWorldMode(st.worldMode ?? 'classic');
+      await storage.save(AUTOSAVE_SLOT_ID, st);
       showToast(`已从 ${slot} 恢复进度`);
       setMenuOpen(false);
     } else {
@@ -253,17 +270,20 @@ export function App(): React.ReactElement {
 
   async function handleNewGame(): Promise<void> {
     const nextSeed = parseCustomSeed(customSeedInput);
-    const freshEngine = createGameEngine({ catalog, seed: nextSeed });
+    const freshEngine = createGameEngine({ catalog, seed: nextSeed, worldMode: newGameWorldMode });
     const freshState = freshEngine.getState();
     clearPersistedAgentMemory();
     engine.loadState(freshState);
     setCurrentSeed(freshState.seed);
+    setCurrentWorldMode(freshState.worldMode ?? 'classic');
     setResetEpoch((n) => n + 1);
     await storage.save(AUTOSAVE_SLOT_ID, freshState);
     setLastAutosavedAt(Date.now());
     setConfirmReset(false);
     setMenuOpen(false);
-    showToast(`已重置并开启全新冒险（Seed: ${freshState.seed}）`);
+    showToast(
+      `已重置并开启${freshState.worldMode === 'remix' ? '异变挑战 (Remix)' : '经典原版 (Classic)'}冒险（Seed: ${freshState.seed}）`
+    );
   }
 
   const baseUrl = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
@@ -274,11 +294,27 @@ export function App(): React.ReactElement {
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: '10px 14px', position: 'relative' }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
           <strong style={{ fontSize: 16, letterSpacing: '0.02em', color: '#F2EDE4' }}>超苦逼冒险者</strong>
           <span style={{ fontSize: 11.5, color: '#A69C8E' }}>经典生存复刻</span>
           <a href={`${baseUrl}sync-log.html`} target="_blank" rel="noreferrer" title="查看同步与版本更新日志" style={{ fontSize: 11, color: '#A69C8E', textDecoration: 'none', background: '#1E1C19', border: '1px solid #36312B', padding: '2px 8px', borderRadius: 999, fontFamily: 'monospace' }}>{versionBadge} · 日志 ↗</a>
           <a href={`${baseUrl}legacy/`} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#FDE68A', textDecoration: 'none', background: '#272420', border: '1px solid #36312B', padding: '3px 8px', borderRadius: 6 }}>原版 v0.32 ↗</a>
+          {currentWorldMode === 'remix' && (
+            <span
+              data-world-mode="remix"
+              style={{
+                fontSize: 10.5,
+                color: '#E9D5FF',
+                background: 'rgba(126, 34, 206, 0.24)',
+                border: '1px solid rgba(192, 132, 252, 0.45)',
+                borderRadius: 999,
+                padding: '1px 8px',
+                fontWeight: 700,
+              }}
+            >
+              ⚡ 异变挑战 (Remix)
+            </span>
+          )}
           {improvisedDmEnabled && !benchmarkScenarioActive && (
             <span
               style={{
@@ -319,7 +355,11 @@ export function App(): React.ReactElement {
           </button>
           <button
             type="button"
-            onClick={() => { setMenuOpen(true); setConfirmReset(false); }}
+            onClick={() => {
+              setNewGameWorldMode(currentWorldMode);
+              setMenuOpen(true);
+              setConfirmReset(false);
+            }}
             style={{
               padding: '6px 12px',
               background: '#24201C',
@@ -376,6 +416,8 @@ export function App(): React.ReactElement {
               borderRadius: 12,
               padding: 18,
               boxShadow: '0 20px 50px rgba(0,0,0,0.6)',
+              maxHeight: '90vh',
+              overflowY: 'auto',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, borderBottom: '1px solid #36312B', paddingBottom: 10 }}>
@@ -392,7 +434,9 @@ export function App(): React.ReactElement {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ fontSize: 12, color: '#2DD4BF', background: '#141210', padding: '7px 10px', borderRadius: 6, border: '1px solid #2C2824', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span>自动存档已启用 · {lastAutosavedAt ? `最近保存于 ${formatTime(lastAutosavedAt)}` : '待首次操作后自动保存'}</span>
-                <span style={{ color: '#FDE68A', fontFamily: 'monospace', fontSize: 11 }}>Seed: {currentSeed}</span>
+                <span style={{ color: '#FDE68A', fontFamily: 'monospace', fontSize: 11 }}>
+                  {currentWorldMode === 'remix' ? 'Remix' : 'Classic'} · Seed: {currentSeed}
+                </span>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -459,6 +503,50 @@ export function App(): React.ReactElement {
               </div>
 
               <div style={{ borderTop: '1px solid #36312B', paddingTop: 12 }}>
+                <div style={{ fontSize: 12.5, color: '#A69C8E', marginBottom: 6 }}>新建存档模式与世界种子</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 7 }}>
+                  <button
+                    type="button"
+                    data-newgame-mode="classic"
+                    aria-pressed={newGameWorldMode === 'classic'}
+                    onClick={() => setNewGameWorldMode('classic')}
+                    style={{
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: newGameWorldMode === 'classic' ? '#2DD4BF' : '#141210',
+                      color: newGameWorldMode === 'classic' ? '#0D1412' : '#D6CFC2',
+                      border: newGameWorldMode === 'classic' ? '1px solid #5EEAD4' : '1px solid #36312B',
+                    }}
+                  >
+                    经典原版 (Classic)
+                  </button>
+                  <button
+                    type="button"
+                    data-newgame-mode="remix"
+                    aria-pressed={newGameWorldMode === 'remix'}
+                    onClick={() => setNewGameWorldMode('remix')}
+                    style={{
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: newGameWorldMode === 'remix' ? '#6B21A8' : '#141210',
+                      color: newGameWorldMode === 'remix' ? '#FAF5FF' : '#D6CFC2',
+                      border: newGameWorldMode === 'remix' ? '1px solid #C084FC' : '1px solid #36312B',
+                    }}
+                  >
+                    ⚡ 异变挑战 (Remix)
+                  </button>
+                </div>
+                <div style={{ fontSize: 11, color: newGameWorldMode === 'remix' ? '#E9D5FF' : '#8C8275', marginBottom: 8, lineHeight: 1.45 }}>
+                  {newGameWorldMode === 'remix'
+                    ? '随机抽取 2 条互斥世界灾变法则（前 7 天预警保护期）+ 13 种守恒洗牌未鉴定秘药 + 触媒锻造词缀与区域魔物生态。'
+                    : '100% 还原 v0.32 经典原版数值、固定配方与确定性体验。'}
+                </div>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
                   <input
                     type="text"
@@ -474,11 +562,13 @@ export function App(): React.ReactElement {
                     onClick={() => setConfirmReset(true)}
                     style={{ width: '100%', padding: '7px 10px', background: '#2A1918', color: '#FCA5A5', border: '1px solid #7F1D1D', borderRadius: 6, fontWeight: 600, cursor: 'pointer', fontSize: 12.5 }}
                   >
-                    新建存档 / 重置进度
+                    新建存档 / 重置进度（{newGameWorldMode === 'remix' ? '异变挑战' : '经典原版'}）
                   </button>
                 ) : (
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span style={{ fontSize: 12, color: '#FCA5A5', flex: 1 }}>确定清空当前自动存档并重新开始？</span>
+                    <span style={{ fontSize: 12, color: '#FCA5A5', flex: 1 }}>
+                      确定清空当前自动存档并以「{newGameWorldMode === 'remix' ? '异变挑战' : '经典原版'}」重新开始？
+                    </span>
                     <button
                       type="button"
                       onClick={() => void handleNewGame()}

@@ -480,11 +480,13 @@ export {
 export {
   SLOW_LLM_WARNING_THRESHOLD_MS,
   describeAgentRunPhase,
+  describeCompactPhasePill,
   describeToolCallAction,
   summarizeToolCallLabel,
   formatGamifiedToolCard,
   type AgentRunPhase,
   type AgentPhaseBanner,
+  type AgentPhaseStatusPill,
   type AgentQueryBadge,
   type AgentQueryPreview,
   type AgentActionRawDebug,

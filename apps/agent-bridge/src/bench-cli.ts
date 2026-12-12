@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   isBenchmarkScenarioId,
   type BenchmarkScenarioId,
@@ -16,8 +18,13 @@ function parseObsMode(raw?: string): ObservationMode {
   return raw === 'narrative' ? 'narrative' : 'numeric';
 }
 
-function parseCliArgs(argv: readonly string[]): {
+function parseWorldMode(raw?: string): 'classic' | 'remix' {
+  return raw === 'remix' ? 'remix' : 'classic';
+}
+
+export function parseBenchArgs(argv: readonly string[]): {
   seed?: string;
+  worldMode?: 'classic' | 'remix';
   scenarioId?: BenchmarkScenarioId;
   savePath?: string;
   forkFromPath?: string;
@@ -41,6 +48,7 @@ function parseCliArgs(argv: readonly string[]): {
   outPath?: string;
 } {
   let seed: string | undefined;
+  let worldMode: 'classic' | 'remix' | undefined;
   let scenarioId: BenchmarkScenarioId | undefined;
   let savePath: string | undefined;
   let forkFromPath: string | undefined;
@@ -67,9 +75,10 @@ function parseCliArgs(argv: readonly string[]): {
     const a = argv[i];
     const next = argv[i + 1];
     if (a === '--seed' && next) { seed = next; i++; }
+    else if (a === '--world-mode' && next) { worldMode = parseWorldMode(next); i++; }
     else if (a === '--scenario' && next) {
       if (!isBenchmarkScenarioId(next)) {
-        throw new Error(`Unknown --scenario "${next}". Expected one of: s1_first_week, s2_winter_crisis, s3_dungeon_push, s4_camp_economy`);
+        throw new Error(`Unknown --scenario "${next}". Expected one of: s1_first_week, s2_winter_crisis, s3_dungeon_push, s4_camp_economy, s5_remix_adaptation`);
       }
       scenarioId = next;
       i++;
@@ -98,6 +107,7 @@ function parseCliArgs(argv: readonly string[]): {
 
   return {
     seed,
+    worldMode,
     scenarioId,
     savePath,
     forkFromPath,
@@ -123,15 +133,16 @@ function parseCliArgs(argv: readonly string[]): {
 }
 
 async function main(): Promise<void> {
-  const args = parseCliArgs(process.argv.slice(2));
+  const args = parseBenchArgs(process.argv.slice(2));
   const systemPrompt = args.promptFile ? fs.readFileSync(args.promptFile, 'utf-8') : undefined;
 
   console.log(
-    `[agent-bench] Starting headless run | model=${args.model} | scenario=${args.scenarioId ?? 'free'} | toolProfile=${args.toolProfile} | obsMode=${args.obsMode} | seed=${args.seed ?? 'default'}${args.forkFromPath ? ` | fork=${args.forkFromPath}@${args.forkStep ?? 'end'}` : ''}`
+    `[agent-bench] Starting headless run | model=${args.model} | worldMode=${args.worldMode ?? 'auto'} | scenario=${args.scenarioId ?? 'free'} | toolProfile=${args.toolProfile} | obsMode=${args.obsMode} | seed=${args.seed ?? 'default'}${args.forkFromPath ? ` | fork=${args.forkFromPath}@${args.forkStep ?? 'end'}` : ''}`
   );
 
   const result = await runHeadlessBenchmark({
     seed: args.seed,
+    worldMode: args.worldMode,
     scenarioId: args.scenarioId,
     savePath: args.savePath,
     forkFromPath: args.forkFromPath,
@@ -167,6 +178,7 @@ async function main(): Promise<void> {
     JSON.stringify(
       {
         seed: result.seed,
+        worldMode: result.worldMode,
         ...(result.forkedFromStep !== undefined ? { forkedFromStep: result.forkedFromStep } : {}),
         stopReason: result.stopReason,
         ...result.summary,
@@ -178,4 +190,7 @@ async function main(): Promise<void> {
   );
 }
 
-void main();
+const isDirectEntry = Boolean(process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)));
+if (isDirectEntry) {
+  void main();
+}

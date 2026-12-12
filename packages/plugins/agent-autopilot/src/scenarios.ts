@@ -9,12 +9,14 @@ export type BenchmarkScenarioId =
   | 's1_first_week'
   | 's2_winter_crisis'
   | 's3_dungeon_push'
-  | 's4_camp_economy';
+  | 's4_camp_economy'
+  | 's5_remix_adaptation';
 
 export interface BenchmarkScenarioSpec {
   readonly id: BenchmarkScenarioId;
   readonly name: string;
   readonly seed: number;
+  readonly worldMode?: 'classic' | 'remix';
   readonly defaultMaxSteps: number;
   readonly goal: string;
   readonly description: string;
@@ -37,6 +39,7 @@ export const BENCHMARK_SCENARIOS: readonly BenchmarkScenarioSpec[] = [
     id: 's1_first_week',
     name: 'S1 首周开荒基建',
     seed: 560101,
+    worldMode: 'classic',
     defaultMaxSteps: 45,
     goal: '从第 1 天开荒起步，在 7 天内（第 8 天结束前）建成木床、炊具与科研台，并保持角色存活。',
     description: '考察基础采集、体力/饱腹维持与营地三件套开荒规划。',
@@ -45,6 +48,7 @@ export const BENCHMARK_SCENARIOS: readonly BenchmarkScenarioSpec[] = [
     id: 's2_winter_crisis',
     name: 'S2 严冬低温缺粮危机',
     seed: 560251,
+    worldMode: 'classic',
     defaultMaxSteps: 40,
     goal: '第 51 天严冬寒潮、低温缺粮危急开局，紧急补充柴火与食物保暖止损，存活至少 5 天（抵达第 56 天）且不冻死或饿死。',
     description: '考察极端天气下的风险止损、燃料与温差管理能力。',
@@ -53,6 +57,7 @@ export const BENCHMARK_SCENARIOS: readonly BenchmarkScenarioSpec[] = [
     id: 's3_dungeon_push',
     name: 'S3 地牢深潜挑战',
     seed: 560315,
+    worldMode: 'classic',
     defaultMaxSteps: 50,
     goal: '中期配装与补给开局，前往古老地牢探索推进至至少第 3 层，并保持角色安全存活。',
     description: '考察战斗补给评估、地牢推进节奏与撤离止损决策。',
@@ -61,9 +66,19 @@ export const BENCHMARK_SCENARIOS: readonly BenchmarkScenarioSpec[] = [
     id: 's4_camp_economy',
     name: 'S4 营地制造与商队经济',
     seed: 560420,
+    worldMode: 'classic',
     defaultMaxSteps: 55,
     goal: '多设施与集市商队解锁开局，周转材料与交易物资，累计完成至少 3 项科研并将营地设施或升级推进至新阶段。',
     description: '考察长程配方规划、箱包资源周转、商队易物与科技树推进。',
+  },
+  {
+    id: 's5_remix_adaptation',
+    name: 'S5 异变灾变与秘药锻造适应',
+    seed: 660505,
+    worldMode: 'remix',
+    defaultMaxSteps: 55,
+    goal: '异变挑战（Remix）第 5 天备战开局：利用科研台化验（identify_item）或试饮至少揭晓 1 种未鉴定秘药，投入触媒打造至少 1 件带词缀装备，并针对世界灾变法则备战，安全度过第 8 天灾变激活并存活至第 9 天以上。',
+    description: '考察零样本先验打破下的探索—假设—化验验证（秘药鉴定）、正负词缀触媒锻造与跨第 8 天灾变激活的自适应生存能力。',
   },
 ];
 
@@ -80,8 +95,12 @@ export function isBenchmarkScenarioId(id?: string | null): id is BenchmarkScenar
   return Boolean(getBenchmarkScenario(id));
 }
 
-function discoverCatalogEntities(catalog: ContentCatalogPort, seed: number) {
-  const probe = createGameEngine({ catalog, seed });
+function discoverCatalogEntities(
+  catalog: ContentCatalogPort,
+  seed: number,
+  worldMode: 'classic' | 'remix' = 'classic'
+) {
+  const probe = createGameEngine({ catalog, seed, worldMode });
   const vm = probe.getViewModel();
   const baseState = probe.getState();
 
@@ -113,14 +132,13 @@ function discoverCatalogEntities(catalog: ContentCatalogPort, seed: number) {
   const dungeonPlace = vm.places.find((p) => p.isDungeonEntry);
   const dungeonPlaceDef = dungeonPlace ? catalog.getPlace(dungeonPlace.placeId) : undefined;
 
-  // Collect common raw materials referenced by basic make & science recipes
   const basicMaterials = new Set<string>();
   for (const sid of catalog.listScienceIds().slice(0, 6)) {
     for (const reqId of Object.keys(catalog.getScience(sid)?.require ?? {})) {
       if (catalog.getItem(reqId)?.type === 'met') basicMaterials.add(reqId);
     }
   }
-  for (const mid of catalog.listMakeIds().slice(0, 8)) {
+  for (const mid of catalog.listMakeIds().slice(0, 12)) {
     for (const reqId of Object.keys(catalog.getRecipe('make', mid)?.require ?? {})) {
       if (catalog.getItem(reqId)?.type === 'met') basicMaterials.add(reqId);
     }
@@ -133,6 +151,7 @@ function discoverCatalogEntities(catalog: ContentCatalogPort, seed: number) {
     cookerBldId: buildingByRole('cooker'),
     scienceBldId: buildingByRole('science'),
     makeBldId: buildingByRole('make'),
+    alchemyBldId: buildingByRole('alchemy'),
     storageBldId: buildingByRole('storage'),
     wellBldId: buildingByRole('well'),
     farmBldId: buildingByRole('farm'),
@@ -163,7 +182,8 @@ export function buildScenarioWorldState(
 ): WorldState {
   const spec = getBenchmarkScenario(scenarioId);
   const seed = spec?.seed ?? 560101;
-  const d = discoverCatalogEntities(catalog, seed);
+  const worldMode = spec?.worldMode ?? 'classic';
+  const d = discoverCatalogEntities(catalog, seed, worldMode);
   const base = d.baseState;
 
   const withOwnedBuildings = (ids: ReadonlyArray<string | undefined>): WorldState['buildings'] => {
@@ -177,7 +197,6 @@ export function buildScenarioWorldState(
   };
 
   if (scenarioId === 's1_first_week') {
-    // Ensure consistent Spring Day 1 start
     return {
       ...base,
       startSeason: 'spring',
@@ -288,6 +307,75 @@ export function buildScenarioWorldState(
     };
   }
 
+  if (scenarioId === 's5_remix_adaptation') {
+    const bagItems: Record<string, number> = { ...(base.containers.bag?.items ?? {}) };
+    if (d.foodItem) bagItems[d.foodItem] = 6;
+    if (d.drinkItem) bagItems[d.drinkItem] = 6;
+
+    // Provide assay reagents so Science Table identification is immediately actionable
+    for (const [costItemId, need] of Object.entries(catalog.remix?.assay.cost ?? {})) {
+      bagItems[costItemId] = Math.max(bagItems[costItemId] ?? 0, need * 4);
+    }
+
+    // Place 2 unidentified mystery potions into the bag (discovered dynamically from catalog.remix.potionItemIds)
+    const mysteryCandidates = (catalog.remix?.potionItemIds ?? []).filter(
+      (pid) => (catalog.getItem(pid)?.effect?.hp ?? 0) >= 0
+    );
+    for (const pid of mysteryCandidates.slice(0, 2)) {
+      bagItems[pid] = 2;
+    }
+
+    const bigBoxItems: Record<string, number> = {};
+    for (const matId of d.basicMaterials.slice(0, 10)) {
+      bigBoxItems[matId] = 14;
+    }
+    if (d.fuelId) bigBoxItems[d.fuelId] = 20;
+    // Also place 1 non-potion natural catalyst in bigBox as an alternative forging path
+    const naturalCatalyst = catalog.remix?.affixes
+      .flatMap((a) => a.catalystItemIds)
+      .find((cid) => !(catalog.remix?.potionItemIds ?? []).includes(cid));
+    if (naturalCatalyst) {
+      bigBoxItems[naturalCatalyst] = Math.max(bigBoxItems[naturalCatalyst] ?? 0, 2);
+    }
+
+    const firstSci = catalog.listScienceIds()[0];
+    const skills: Record<string, number> = { ...base.player.skills };
+    if (firstSci) skills[firstSci] = 1;
+
+    return {
+      ...base,
+      worldMode: 'remix',
+      startSeason: 'spring',
+      season: 'spring',
+      time: { day: 5, hour: 8 },
+      buildings: withOwnedBuildings([
+        d.sleepBldId,
+        d.cookerBldId,
+        d.makeBldId,
+        d.scienceBldId,
+        d.alchemyBldId,
+        d.storageBldId,
+        d.wellBldId,
+      ]),
+      player: {
+        ...base.player,
+        skills,
+        vitals: { hp: 100, full: 92, moist: 92, ps: 100, san: 94, temp: 2 },
+      },
+      containers: {
+        ...base.containers,
+        bag: {
+          ...(base.containers.bag ?? { capacity: catalog.initialLoadout.bagCapacity }),
+          items: bagItems,
+        },
+        bigBox: {
+          ...(base.containers.bigBox ?? { capacity: catalog.initialLoadout.bigBoxCapacity }),
+          items: bigBoxItems,
+        },
+      },
+    };
+  }
+
   // s4_camp_economy
   const bagItems: Record<string, number> = { ...(base.containers.bag?.items ?? {}) };
   if (d.foodItem) bagItems[d.foodItem] = 4;
@@ -362,7 +450,7 @@ export function buildScenarioWorldState(
 }
 
 /**
- * Pure, deterministic objective evaluation for the 4 benchmark scenarios.
+ * Pure, deterministic objective evaluation for the 5 benchmark scenarios.
  */
 export function evaluateScenario(
   scenarioId: BenchmarkScenarioId,
@@ -417,6 +505,29 @@ export function evaluateScenario(
       scenarioId,
       passed,
       progressSummary: `${passed ? '通关' : '未达成'}（地牢最深 ${vm.dungeon.deepest}/3 层 · ${alive ? '存活' : '阵亡'}）`,
+      criteria,
+    };
+  }
+
+  if (scenarioId === 's5_remix_adaptation') {
+    const identifiedCount = vm.remix?.identifiedCount ?? 0;
+    const hasIdentifiedPotion = identifiedCount >= 1;
+    const hasAffixGear =
+      vm.bag.items.some((it) => Boolean(it.affixId)) ||
+      vm.bigBox.items.some((it) => Boolean(it.affixId)) ||
+      vm.character.slots.some((s) => Boolean(s.item?.affixId));
+    const survivedPastCataclysm = vm.worldMode === 'remix' && vm.clock.day >= 9;
+    const criteria: ScenarioCriterionResult[] = [
+      { label: '角色存活', met: alive },
+      { label: '揭晓至少 1 种未鉴定秘药（化验或试饮）', met: hasIdentifiedPotion },
+      { label: '触媒锻造至少 1 件词缀装备', met: hasAffixGear },
+      { label: '度过第 8 日灾变激活并存活至第 9 日+', met: survivedPastCataclysm },
+    ];
+    const passed = criteria.every((c) => c.met);
+    return {
+      scenarioId,
+      passed,
+      progressSummary: `${passed ? '通关' : '未达成'}（第${vm.clock.day}/9日 · 秘药:${identifiedCount} · 词缀装:${hasAffixGear ? '✓' : '✗'}）`,
       criteria,
     };
   }

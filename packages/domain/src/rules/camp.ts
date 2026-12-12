@@ -7,6 +7,18 @@ import {
 } from '../state/world-state.js';
 import { startCombat } from './combat.js';
 import { addItemsToBagWithOverflow, addItemsToBox, computePassiveBonuses, consumeItemDurability, consumeRequiredItems, getTotalItemCount } from './inventory.js';
+import {
+  aggregateEquippedAffixes,
+  buildForgedItemId,
+  computeEffectiveMutatorModifiers,
+  findAffixForCatalyst,
+  hasRemixItemTag,
+  isForgeableEquipmentDef,
+  isItemUnidentified,
+  isRemixMode,
+  MIN_SPEED_OR_COST_MULTIPLIER,
+  resolveRemixItemToken,
+} from './remix.js';
 import { advanceTime, clampVital, getMaxState } from './time.js';
 
 export function collectResource(
@@ -36,7 +48,19 @@ export function collectResource(
   }
 
   const passives = computePassiveBonuses(state, catalog);
-  const psCost = Math.round((resDef.require?.ps ?? 0) * count * passives.collectCostMul * 100) / 100;
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog);
+  const eqAffixes = aggregateEquippedAffixes(state, catalog);
+  const psMul = isRemixMode(state)
+    ? Math.max(MIN_SPEED_OR_COST_MULTIPLIER, passives.collectCostMul * eqAffixes.staminaAndTravelMul)
+    : passives.collectCostMul;
+  const timeMul = isRemixMode(state)
+    ? Math.max(
+        MIN_SPEED_OR_COST_MULTIPLIER,
+        passives.collectCostMul * eqAffixes.staminaAndTravelMul * eqAffixes.actionTimeMul
+      )
+    : passives.collectCostMul;
+
+  const psCost = Math.round((resDef.require?.ps ?? 0) * count * psMul * 100) / 100;
   if (state.player.vitals.ps < psCost) {
     return { ok: false, errorCode: 'INSUFFICIENT_STAMINA', nextState: state, events: [] };
   }
@@ -57,7 +81,13 @@ export function collectResource(
   const greedyMul = 1 + (state.player.skills.greedy ?? 0) * (catalog.getSkill?.('greedy')?.buff ?? 1);
   const gained: Record<string, number> = {};
   for (const [itemId, amt] of Object.entries(resDef.things)) {
-    gained[itemId] = Math.max(1, Math.round(amt * count * greedyMul));
+    let itemMul = 1;
+    if (isRemixMode(state)) {
+      if (hasRemixItemTag(itemId, 'wood_material', catalog)) itemMul *= mutMods.woodGatherMul;
+      if (hasRemixItemTag(itemId, 'herb_material', catalog)) itemMul *= mutMods.scavengeAndHerbMul;
+      if (hasRemixItemTag(itemId, 'ore_material', catalog)) itemMul *= mutMods.oreGatherMul;
+    }
+    gained[itemId] = Math.max(1, Math.round(amt * count * greedyMul * itemMul));
   }
 
   let cur: WorldState = {
@@ -86,7 +116,7 @@ export function collectResource(
   }
   const looted = addItemsToBagWithOverflow(cur, gained, catalog);
   cur = looted.nextState;
-  const timeSpent = Math.max(0.1, Math.round(resDef.timeNeed * count * passives.collectCostMul * 100) / 100);
+  const timeSpent = Math.max(0.1, Math.round(resDef.timeNeed * count * timeMul * 100) / 100);
   const timed = advanceTime(cur, timeSpent, catalog);
   let nextState = timed.nextState;
   const events: DomainEvent[] = [...looted.events, ...toolEvents, ...timed.events];
@@ -95,8 +125,9 @@ export function collectResource(
   if (rng && !nextState.dead && !nextState.battle.active && placeDef.mst) {
     const validMonsters = Object.keys(placeDef.mst).filter((id) => Boolean(catalog.getMonster(id)));
     if (validMonsters.length > 0) {
+      const encounterChance = Math.min(0.85, 0.25 + mutMods.wildEncounterBonus);
       const roll = rng.next();
-      if (roll < 0.25) {
+      if (roll < encounterChance) {
         const picked = validMonsters[Math.floor(rng.next() * validMonsters.length)]!;
         const combat = startCombat(nextState, picked, catalog, rng);
         if (combat.ok) {
@@ -156,7 +187,8 @@ export function craftItem(
   station: 'make' | 'alchemy' | 'magic',
   recipeId: string,
   count: number,
-  catalog: DomainCatalogView
+  catalog: DomainCatalogView,
+  catalystItemId?: string
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   if (state.scene.current !== 'home') return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
   const def = catalog.getRecipe(station, recipeId);
@@ -174,18 +206,58 @@ export function craftItem(
   const totalReq: Record<string, number> = {};
   for (const [k, v] of Object.entries(def.require ?? {})) totalReq[k] = v * n;
 
+  let outputItemId = recipeId;
+  let forgeEvent: DomainEvent | null = null;
+
+  if (catalystItemId && catalystItemId.trim()) {
+    if (!isRemixMode(state) || !catalog.remix) {
+      return { ok: false, errorCode: 'NOT_REMIX_MODE', nextState: state, events: [] };
+    }
+    const baseOutDef = catalog.getItem(recipeId);
+    if (!isForgeableEquipmentDef(baseOutDef)) {
+      return { ok: false, errorCode: 'RECIPE_NOT_FORGEABLE', nextState: state, events: [] };
+    }
+    const realCatalystId = resolveRemixItemToken(state, catalystItemId, catalog);
+    if (!catalog.getItem(realCatalystId)) {
+      return { ok: false, errorCode: 'INVALID_CATALYST', nextState: state, events: [] };
+    }
+    if (isItemUnidentified(state, realCatalystId)) {
+      return { ok: false, errorCode: 'CATALYST_UNIDENTIFIED', nextState: state, events: [] };
+    }
+    const affix = findAffixForCatalyst(realCatalystId, catalog);
+    if (!affix) {
+      return { ok: false, errorCode: 'INVALID_CATALYST', nextState: state, events: [] };
+    }
+    totalReq[realCatalystId] = (totalReq[realCatalystId] ?? 0) + n;
+    outputItemId = buildForgedItemId(recipeId, affix.id);
+    forgeEvent = {
+      type: 'ITEM_FORGED_WITH_AFFIX',
+      outputItemId,
+      baseItemId: recipeId,
+      affixId: affix.id,
+      affixName: affix.name,
+      catalystItemId: realCatalystId,
+      count: (def.amount ?? 1) * n,
+    };
+  }
+
   const consumed = consumeRequiredItems(state, totalReq);
   if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_MATERIALS', nextState: state, events: [] };
 
   const passives = computePassiveBonuses(consumed.nextState, catalog);
   const yieldCount = (def.amount ?? 1) * n;
-  const added = addItemsToBox(consumed.nextState, 'bag', { [recipeId]: yieldCount });
+  const added = addItemsToBox(consumed.nextState, 'bag', { [outputItemId]: yieldCount });
   const craftHours = Math.max(0.1, Math.round((def.timeNeed ?? catalog.balance.DEFAULT_CRAFT_TIME ?? 1) * n * passives.makeSpeedMul * 100) / 100);
   const timed = advanceTime(added.nextState, craftHours, catalog);
   return {
     ok: true,
     nextState: timed.nextState,
-    events: [...consumed.events, ...added.events, ...timed.events],
+    events: [
+      ...consumed.events,
+      ...added.events,
+      ...(forgeEvent ? [forgeEvent] : []),
+      ...timed.events,
+    ],
   };
 }
 
@@ -216,7 +288,11 @@ export function cookRecipe(
 
   const added = addItemsToBox(consumed.nextState, 'bag', { [outputItemId]: n });
   const passives = computePassiveBonuses(added.nextState, catalog);
-  const cookHours = Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * n * passives.cookSpeedMul * 100) / 100);
+  const mutMods = computeEffectiveMutatorModifiers(added.nextState, catalog);
+  const effCookSpeedMul = isRemixMode(added.nextState)
+    ? Math.max(MIN_SPEED_OR_COST_MULTIPLIER, passives.cookSpeedMul * mutMods.cookTimeMul)
+    : passives.cookSpeedMul;
+  const cookHours = Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * n * effCookSpeedMul * 100) / 100);
   const timed = advanceTime(added.nextState, cookHours, catalog);
   return {
     ok: true,
@@ -287,6 +363,7 @@ export function previewSleepRecovery(
   const ownedUpgrades = state.buildingUpgrades?.sleepPlaceUpdate ?? [];
   const tierLevel = Math.min(maxTier, ownedUpgrades.length);
   const sleepBonus = 1 + tierLevel * 0.5;
+  const eqAffixes = aggregateEquippedAffixes(state, catalog);
   const activeUpgradeId = tierLevel > 0 ? (chainIds[tierLevel - 1] ?? ownedUpgrades[tierLevel - 1]) : undefined;
   const tierLabel =
     tierLevel === 0
@@ -313,7 +390,7 @@ export function previewSleepRecovery(
     hours: h,
     ps: Math.floor(h * 10 * sleepBonus),
     hp: Math.floor(h * 0.5 * sleepBonus),
-    san: Math.floor(h * 0.5 * sleepBonus),
+    san: Math.floor(h * 0.5 * sleepBonus * eqAffixes.sleepSanMul),
     sleepBonus,
     tierLevel,
     tierLabel,
@@ -354,8 +431,9 @@ export function sleepAtCamp(
   if (timed.nextState.dead) {
     return { ok: true, nextState: timed.nextState, events: [...fuelEvents, ...timed.events] };
   }
+  const mutMods = computeEffectiveMutatorModifiers(timed.nextState, catalog);
   const prev = timed.nextState.player.vitals;
-  const tempGain = preview.isWinter && preview.hasHeatedBed ? 10 : 0;
+  const tempGain = preview.isWinter && preview.hasHeatedBed ? Math.round(10 * mutMods.warmthRecoveryMul) : 0;
   const nextVitals = {
     ...prev,
     ps: clampVital(prev.ps + preview.ps, getMaxState(timed.nextState, 'ps', catalog)),
@@ -407,7 +485,19 @@ export function scavengeAtPlace(
   }
 
   const passives = computePassiveBonuses(state, catalog);
-  const psCost = Math.max(2, Math.round(10 * passives.collectCostMul));
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog);
+  const eqAffixes = aggregateEquippedAffixes(state, catalog);
+  const psMul = isRemixMode(state)
+    ? Math.max(MIN_SPEED_OR_COST_MULTIPLIER, passives.collectCostMul * eqAffixes.staminaAndTravelMul)
+    : passives.collectCostMul;
+  const timeMul = isRemixMode(state)
+    ? Math.max(
+        MIN_SPEED_OR_COST_MULTIPLIER,
+        passives.collectCostMul * eqAffixes.staminaAndTravelMul * eqAffixes.actionTimeMul
+      )
+    : passives.collectCostMul;
+
+  const psCost = Math.max(2, Math.round(10 * psMul));
   if (state.player.vitals.ps < psCost) {
     return { ok: false, errorCode: 'INSUFFICIENT_STAMINA', nextState: state, events: [] };
   }
@@ -426,7 +516,7 @@ export function scavengeAtPlace(
       }
     }
     const greedyMul = 1 + (state.player.skills.greedy ?? 0) * (catalog.getSkill?.('greedy')?.buff ?? 1);
-    const qty = Math.max(1, Math.round((1 + (rng.next() < 0.45 ? 1 : 0)) * greedyMul));
+    const qty = Math.max(1, Math.round((1 + (rng.next() < 0.45 ? 1 : 0)) * greedyMul * mutMods.scavengeAndHerbMul));
     gained[chosenId] = (gained[chosenId] ?? 0) + qty;
   }
 
@@ -439,7 +529,7 @@ export function scavengeAtPlace(
     },
   };
   const looted = addItemsToBagWithOverflow(preLoot, gained, catalog);
-  const timeSpent = Math.max(0.5, Math.round(1.5 * passives.collectCostMul * 100) / 100);
+  const timeSpent = Math.max(0.5, Math.round(1.5 * timeMul * 100) / 100);
   const timed = advanceTime(looted.nextState, timeSpent, catalog);
   let nextState = timed.nextState;
   const events: DomainEvent[] = [
@@ -451,7 +541,8 @@ export function scavengeAtPlace(
   // Organic 20% wild encounter roll while scavenging
   if (!nextState.dead && !nextState.battle.active && placeDef.mst) {
     const validMonsters = Object.keys(placeDef.mst).filter((id) => Boolean(catalog.getMonster(id)));
-    if (validMonsters.length > 0 && rng.next() < 0.2) {
+    const encounterChance = Math.min(0.85, 0.2 + mutMods.wildEncounterBonus);
+    if (validMonsters.length > 0 && rng.next() < encounterChance) {
       const pickedMst = validMonsters[Math.floor(rng.next() * validMonsters.length)]!;
       const combat = startCombat(nextState, pickedMst, catalog, rng);
       if (combat.ok) {

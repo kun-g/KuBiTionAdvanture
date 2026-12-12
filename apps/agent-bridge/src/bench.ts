@@ -23,6 +23,7 @@ import {
 
 export interface HeadlessBenchmarkOptions {
   readonly seed?: string | number;
+  readonly worldMode?: 'classic' | 'remix';
   readonly scenarioId?: BenchmarkScenarioId;
   readonly savePath?: string;
   readonly forkFromPath?: string;
@@ -51,6 +52,7 @@ export interface HeadlessBenchmarkOptions {
 
 export interface HeadlessBenchmarkResult {
   readonly seed: number;
+  readonly worldMode: 'classic' | 'remix';
   readonly scenarioId: BenchmarkScenarioId | null;
   readonly forkedFromStep?: number;
   readonly stopReason: string;
@@ -82,11 +84,13 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
   const catalog = createClassicCatalog();
   const scenarioSpec = getBenchmarkScenario(options.scenarioId);
   let activeScenarioId: BenchmarkScenarioId | null = scenarioSpec?.id ?? null;
+  const effectiveWorldMode: 'classic' | 'remix' =
+    options.worldMode ?? scenarioSpec?.worldMode ?? 'classic';
 
   let seed = scenarioSpec && options.seed === undefined
     ? scenarioSpec.seed
     : parseDeterministicSeed(options.seed);
-  const engine = createGameEngine({ catalog, seed });
+  const engine = createGameEngine({ catalog, seed, worldMode: effectiveWorldMode });
 
   let initialNotes = '';
   const skillLib = createSkillLibrary();
@@ -105,7 +109,6 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
     seed = engine.getState().seed;
   }
 
-  // Time-Travel Fork from historical trajectory JSONL at exact step N
   const rawForkJsonl = options.forkFromJsonl ?? (options.forkFromPath ? fs.readFileSync(options.forkFromPath, 'utf-8') : undefined);
   if (rawForkJsonl !== undefined) {
     const bundle = parseTrajectoryJsonl(rawForkJsonl);
@@ -222,6 +225,7 @@ export async function runHeadlessBenchmark(options: HeadlessBenchmarkOptions): P
 
   return {
     seed,
+    worldMode: engine.getViewModel().worldMode,
     scenarioId: activeScenarioId,
     ...(forkedFromStep !== undefined ? { forkedFromStep } : {}),
     stopReason,

@@ -1,6 +1,6 @@
 {
   "name": "kubition-remake",
-  "version": "0.1.46",
+  "version": "0.1.47",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -15,9 +15,10 @@
     "test": "vitest run",
     "build:web": "vite build apps/web",
     "dev:web": "vite apps/web",
-    "check": "npm run dep-check && npm run check-assets && npm run check:parity && npm run typecheck && npm run test && npm run build:web",
+    "check": "npm run dep-check && npm run check-assets && npm run check:parity && npm run typecheck && npm run check:remix && npm run test && npm run build:web",
     "check-assets": "node scripts/check-assets.mjs",
     "check:parity": "node scripts/check-parity.mjs",
+    "check:remix": "node scripts/check-remix-balance.mjs",
     "build:bridge": "tsc -p apps/agent-bridge/tsconfig.json",
     "agent-bridge": "tsc -p apps/agent-bridge/tsconfig.json && node apps/agent-bridge/dist/apps/agent-bridge/src/cli.js",
     "agent-bench": "tsc -p apps/agent-bridge/tsconfig.json && node apps/agent-bridge/dist/apps/agent-bridge/src/bench-cli.js",

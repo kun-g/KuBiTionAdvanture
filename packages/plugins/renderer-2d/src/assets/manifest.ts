@@ -111,7 +111,12 @@ export function createAssetManifest(config: AssetManifestConfig = {}): AssetMani
       return scenes.defaultPlaceBackdrop;
     },
     resolveItemIcon(itemId: string): string | undefined {
-      return itemIcons[itemId];
+      if (itemIcons[itemId]) return itemIcons[itemId];
+      const hashIdx = itemId.indexOf('#');
+      if (hashIdx > 0) {
+        return itemIcons[itemId.slice(0, hashIdx)];
+      }
+      return undefined;
     },
     listReferencedIconUrls(): readonly string[] {
       return [...new Set(Object.values(itemIcons).filter(Boolean))];

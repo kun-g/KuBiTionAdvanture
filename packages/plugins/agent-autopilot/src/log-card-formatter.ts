@@ -19,6 +19,12 @@ export interface AgentPhaseBanner {
   readonly canCancelStep: boolean;
 }
 
+export interface AgentPhaseStatusPill {
+  readonly kind: AgentRunPhase['kind'];
+  readonly tone: 'idle' | 'active' | 'warn' | 'cooldown';
+  readonly label: string;
+}
+
 export function describeAgentRunPhase(phase: AgentRunPhase, nowMs = Date.now()): AgentPhaseBanner {
   if (phase.kind === 'idle') {
     return {
@@ -78,6 +84,49 @@ export function describeAgentRunPhase(phase: AgentRunPhase, nowMs = Date.now()):
   };
 }
 
+export function describeCompactPhasePill(
+  phase: AgentRunPhase,
+  nowMs = Date.now(),
+  fallbackRunning = false
+): AgentPhaseStatusPill {
+  const banner = describeAgentRunPhase(phase, nowMs);
+  if (phase.kind === 'requesting_llm') {
+    return {
+      kind: 'requesting_llm',
+      tone: banner.tone,
+      label: banner.isSlowWarning
+        ? `● 推理中 ${banner.elapsedSeconds.toFixed(1)}s · 较慢`
+        : `● 推理中 ${banner.elapsedSeconds.toFixed(1)}s`,
+    };
+  }
+  if (phase.kind === 'executing_action') {
+    return {
+      kind: 'executing_action',
+      tone: 'active',
+      label: '● 执行中',
+    };
+  }
+  if (phase.kind === 'cooldown') {
+    return {
+      kind: 'cooldown',
+      tone: 'cooldown',
+      label: `● 冷却 ${(banner.remainingSeconds ?? 0).toFixed(1)}s`,
+    };
+  }
+  if (fallbackRunning) {
+    return {
+      kind: 'idle',
+      tone: 'active',
+      label: '● 运行中',
+    };
+  }
+  return {
+    kind: 'idle',
+    tone: 'idle',
+    label: '● 待命',
+  };
+}
+
 export interface AgentQueryBadge {
   readonly label: string;
   readonly highlight?: boolean;
@@ -88,6 +137,7 @@ export interface AgentQueryPreview {
   readonly kind: 'storage' | 'places' | 'facilities' | 'recipes' | 'tech_skills' | 'state' | 'script' | 'skill';
   readonly summaryLabel: string;
   readonly badges: readonly AgentQueryBadge[];
+  readonly allBadges?: readonly AgentQueryBadge[];
   readonly overflowCount: number;
   readonly logLines?: readonly string[];
 }
@@ -119,7 +169,6 @@ function lookName(id: unknown, lookup?: NameLookup): string {
   const key = id.trim();
   if (key === 'all') return '全部';
   if (lookup && lookup[key]) return lookup[key]!;
-  // Strip common chain suffixes such as *Update / *Crop gracefully if raw key is passed
   const stripped = key.replace(/(Update|Crop)$/, '');
   if (stripped && lookup && lookup[stripped]) return lookup[stripped]!;
   return key;
@@ -130,6 +179,40 @@ function fmtQty(count: unknown): string {
   const n = Number(count);
   if (Number.isFinite(n) && n > 1) return ` ×${Math.floor(n)}`;
   return '';
+}
+
+function slicePreviewBadges(
+  fullBadges: readonly AgentQueryBadge[],
+  maxBadges: number
+): Pick<AgentQueryPreview, 'badges' | 'allBadges' | 'overflowCount'> {
+  const badges = fullBadges.slice(0, maxBadges);
+  const overflowCount = Math.max(0, fullBadges.length - badges.length);
+  return {
+    badges,
+    ...(overflowCount > 0 ? { allBadges: fullBadges } : {}),
+    overflowCount,
+  };
+}
+
+function resolveUpgradeChainBaseName(u: Record<string, unknown>, lookup?: NameLookup): string {
+  if (typeof u.baseBuildingName === 'string' && u.baseBuildingName.trim()) {
+    return u.baseBuildingName.trim();
+  }
+  const baseId = typeof u.baseBuildingId === 'string' ? u.baseBuildingId.trim() : '';
+  if (baseId && lookup && lookup[baseId]) {
+    return lookup[baseId]!;
+  }
+  const chainId = typeof u.chainId === 'string' ? u.chainId.trim() : '';
+  if (chainId) {
+    const resolvedChain = lookName(chainId, lookup);
+    if (resolvedChain && resolvedChain !== chainId) {
+      return resolvedChain;
+    }
+  }
+  const rawName = String(u.name ?? baseId ?? chainId ?? '设施')
+    .replace(/（已满级）$/, '')
+    .trim();
+  return rawName || '设施';
 }
 
 const SLOT_LABELS: Readonly<Record<string, string>> = {
@@ -165,7 +248,6 @@ export function describeToolCallAction(
   args: Record<string, unknown>,
   lookup?: NameLookup
 ): ToolDisplayDescriptor {
-  // Meta / Scratchpad / Sandbox / Voyager Skills
   if (toolName === 'update_notes') {
     return { icon: '📝', title: '更新计划笔记', targetSummary: '' };
   }
@@ -185,7 +267,14 @@ export function describeToolCallAction(
     return { icon: '🗑️', title: '移除技能', targetSummary: String(args.name ?? '') };
   }
 
-  // Compact: query + Granular read-only queries
+  if (
+    toolName === 'identify_item' ||
+    ((toolName === 'progression' || toolName === 'camp_facility' || toolName === 'inventory') &&
+      args.action === 'identify_item')
+  ) {
+    return { icon: '🧪', title: '科研台试剂化验', targetSummary: lookName(args.itemId, lookup) };
+  }
+
   if (toolName === 'query' || toolName === 'get_state' || toolName === 'inspect_storage' || toolName === 'list_recipes' || toolName === 'list_tech_and_skills' || toolName === 'list_places' || toolName === 'list_facilities') {
     const scope =
       toolName === 'query'
@@ -215,7 +304,6 @@ export function describeToolCallAction(
     return { icon: '🔎', title: '状态查询', targetSummary: scope || '未知范围' };
   }
 
-  // Compact: explore + Granular travel / return_home / collect / scavenge / hunt / take_ground_loot
   if (toolName === 'explore' || ['travel', 'return_home', 'collect', 'scavenge', 'hunt', 'take_ground_loot'].includes(toolName)) {
     const action = toolName === 'explore' ? String(args.action ?? '') : toolName === 'take_ground_loot' ? 'take_loot' : toolName;
     const placeName = lookName(args.placeId, lookup);
@@ -236,18 +324,20 @@ export function describeToolCallAction(
     return { icon: '🧭', title: '野外行动', targetSummary: action };
   }
 
-  // Compact: craft_or_cook + Granular craft / cook
   if (toolName === 'craft_or_cook' || toolName === 'craft' || toolName === 'cook') {
     const station = toolName === 'cook' ? 'cook' : String(args.station ?? 'make');
     const itemName = lookName(args.recipeId ?? args.outputItemId, lookup);
     const qty = fmtQty(args.count);
+    const catalystName = lookName(args.catalystItemId, lookup);
+    if (catalystName && station !== 'cook') {
+      return { icon: '🔮', title: '触媒锻造', targetSummary: `${itemName}${qty}（掺入 ${catalystName}）` };
+    }
     if (station === 'cook') return { icon: '🍳', title: '篝火烹饪', targetSummary: `${itemName}${qty}` };
     if (station === 'alchemy') return { icon: '⚗️', title: '炼金合成', targetSummary: `${itemName}${qty}` };
     if (station === 'magic') return { icon: '🔮', title: '魔法制作', targetSummary: `${itemName}${qty}` };
     return { icon: '⚒️', title: '工坊制造', targetSummary: `${itemName}${qty}` };
   }
 
-  // Compact: camp_facility + Granular camp facility tools
   if (
     toolName === 'camp_facility' ||
     [
@@ -323,7 +413,6 @@ export function describeToolCallAction(
     return { icon: '🏕️', title: '营地操作', targetSummary: action };
   }
 
-  // Compact: inventory + Granular inventory tools
   if (
     toolName === 'inventory' ||
     [
@@ -373,7 +462,6 @@ export function describeToolCallAction(
     return { icon: '🎒', title: '物品管理', targetSummary: action };
   }
 
-  // Compact: social_event + Granular trade/event/faction/theft
   if (
     toolName === 'social_event' ||
     ['trade', 'execute_barter', 'feed_tramp', 'trigger_town_event', 'resolve_event', 'choose_faction', 'attempt_theft'].includes(toolName)
@@ -398,7 +486,6 @@ export function describeToolCallAction(
     return { icon: '📜', title: '社交与奇遇', targetSummary: action };
   }
 
-  // Compact: progression + Granular science / skill / reincarnate
   if (toolName === 'progression' || ['research_science', 'learn_skill', 'reincarnate'].includes(toolName)) {
     const action = toolName === 'progression' ? String(args.action ?? '') : toolName;
     if (action === 'research_science') return { icon: '🔬', title: '研发科技', targetSummary: lookName(args.scienceId, lookup) };
@@ -407,7 +494,6 @@ export function describeToolCallAction(
     return { icon: '🔬', title: '成长进阶', targetSummary: action };
   }
 
-  // Compact: combat + Granular start_combat / combat_action
   if (toolName === 'combat' || toolName === 'start_combat' || toolName === 'combat_action') {
     const action = toolName === 'start_combat' ? 'start' : String(args.action ?? 'attack');
     if (action === 'start') return { icon: '⚔️', title: '发起战斗', targetSummary: lookName(args.monsterId, lookup) };
@@ -417,7 +503,6 @@ export function describeToolCallAction(
     return { icon: '⚔️', title: '战斗攻击', targetSummary: wpn || '当前武器' };
   }
 
-  // Compact: dungeon + Granular dungeon_step
   if (toolName === 'dungeon' || toolName === 'dungeon_step') {
     const action = String(args.action ?? '');
     const map: Record<string, string> = {
@@ -451,7 +536,6 @@ function buildQueryPreview(
   if (!data || typeof data !== 'object') return undefined;
   const obj = data as Record<string, unknown>;
 
-  // 1. Storage (inspect_storage or query({ scope: 'storage' }))
   if (toolName === 'inspect_storage' || (toolName === 'query' && args.scope === 'storage')) {
     const owned = Boolean(obj.owned);
     const used = Number(obj.used ?? 0);
@@ -465,24 +549,20 @@ function buildQueryPreview(
         overflowCount: 0,
       };
     }
-    const maxBadges = 8;
-    const badges: AgentQueryBadge[] = items.slice(0, maxBadges).map((it) => ({
+    const fullBadges: AgentQueryBadge[] = items.map((it) => ({
       label: `${String(it.name ?? lookName(it.id, lookup))} ×${Number(it.count ?? 0)}`,
     }));
     return {
       kind: 'storage',
       summaryLabel: `📦 仓库 ${used}/${cap} 格${items.length === 0 ? '（空）' : ''}`,
-      badges,
-      overflowCount: Math.max(0, items.length - maxBadges),
+      ...slicePreviewBadges(fullBadges, 8),
     };
   }
 
-  // 2. Places (list_places or query({ scope: 'places' }))
   if (toolName === 'list_places' || (toolName === 'query' && args.scope === 'places')) {
     const places = Array.isArray(obj.places) ? (obj.places as Array<Record<string, unknown>>) : [];
     const curId = typeof obj.currentPlaceId === 'string' ? obj.currentPlaceId : null;
-    const maxBadges = 7;
-    const badges: AgentQueryBadge[] = places.slice(0, maxBadges).map((p) => {
+    const fullBadges: AgentQueryBadge[] = places.map((p) => {
       const pid = String(p.placeId ?? '');
       const name = String(p.name ?? lookName(pid, lookup));
       const hrs = p.travelHours !== undefined ? ` ${p.travelHours}h` : '';
@@ -494,45 +574,132 @@ function buildQueryPreview(
     return {
       kind: 'places',
       summaryLabel: `🗺️ 已解锁 ${places.length} 处地点`,
-      badges,
-      overflowCount: Math.max(0, places.length - maxBadges),
+      ...slicePreviewBadges(fullBadges, 7),
     };
   }
 
-  // 3. Facilities (list_facilities or query({ scope: 'facilities' }))
   if (toolName === 'list_facilities' || (toolName === 'query' && args.scope === 'facilities')) {
     const unbuilt = Array.isArray(obj.unbuiltBuildings) ? (obj.unbuiltBuildings as Array<Record<string, unknown>>) : [];
     const upgrades = Array.isArray(obj.upgrades) ? (obj.upgrades as Array<Record<string, unknown>>) : [];
     const crops = Array.isArray(obj.farmCrops) ? (obj.farmCrops as Array<Record<string, unknown>>) : [];
-    const canBuildList = unbuilt.filter((b) => Boolean(b.canBuild));
-    const canUpgradeList = upgrades.filter((u) => Boolean(u.canUpgrade));
-    const canPlantList = crops.filter((c) => Boolean(c.canPlant));
+    const traps = Array.isArray(obj.traps) ? (obj.traps as Array<Record<string, unknown>>) : [];
+    const brewing = Array.isArray(obj.brewing) ? (obj.brewing as Array<Record<string, unknown>>) : [];
+    const assayObj = obj.assay && typeof obj.assay === 'object' ? (obj.assay as Record<string, unknown>) : null;
+    const assayCandidates =
+      assayObj && Array.isArray(assayObj.candidates) ? (assayObj.candidates as Array<Record<string, unknown>>) : [];
 
-    const badges: AgentQueryBadge[] = [];
-    for (const b of canBuildList.slice(0, 3)) {
-      badges.push({ label: `可建:${String(b.name ?? b.buildingId)}`, highlight: true });
+    const canBuildList = unbuilt.filter((b) => Boolean(b.canBuild));
+    const pendingBuildList = unbuilt.filter((b) => !b.canBuild);
+
+    const parsedUpgrades = upgrades.map((u) => {
+      const curLv = Number(u.currentLevel ?? 0);
+      const maxLv = Number(u.maxLevel ?? 0);
+      const isMaxed = maxLv > 0 && curLv >= maxLv && !u.nextUpgradeId;
+      const baseOwned = u.baseOwned === undefined ? true : Boolean(u.baseOwned);
+      const baseName = resolveUpgradeChainBaseName(u, lookup);
+      const lvText = maxLv > 0 ? `Lv.${curLv}/${maxLv}` : `Lv.${curLv}`;
+      return {
+        raw: u,
+        baseName,
+        lvText,
+        isMaxed,
+        baseOwned,
+        canUpgrade: Boolean(u.canUpgrade),
+      };
+    });
+
+    const nonMaxedUpgrades = parsedUpgrades.filter((u) => !u.isMaxed);
+    const canUpgradeList = nonMaxedUpgrades.filter((u) => u.canUpgrade);
+    const ownedPendingUpgrades = nonMaxedUpgrades.filter((u) => !u.canUpgrade && u.baseOwned);
+    const unownedPendingUpgrades = nonMaxedUpgrades.filter((u) => !u.canUpgrade && !u.baseOwned);
+    const maxedUpgrades = parsedUpgrades.filter((u) => u.isMaxed);
+
+    const canPlantList = crops.filter((c) => Boolean(c.canPlant));
+    const pendingCropList = crops.filter((c) => !c.canPlant);
+    const canSetList = traps.filter((t) => Boolean(t.canSet));
+    const pendingTrapList = traps.filter((t) => !t.canSet);
+    const canBrewList = brewing.filter((br) => Boolean(br.canStart));
+    const pendingBrewList = brewing.filter((br) => !br.canStart);
+    const canAssayList = assayCandidates.filter((a) => Boolean(a.canAssay));
+
+    const fullBadges: AgentQueryBadge[] = [];
+
+    // 1. Immediately actionable items first (highlighted)
+    for (const b of canBuildList) {
+      fullBadges.push({ label: `可建:${String(b.name ?? lookName(b.buildingId, lookup))}`, highlight: true });
     }
-    for (const u of canUpgradeList.slice(0, 3)) {
-      badges.push({ label: `可升:${String(u.name ?? u.chainId)}`, highlight: true });
+    for (const u of canUpgradeList) {
+      fullBadges.push({ label: `可升:${u.baseName} ${u.lvText}`, highlight: true });
     }
-    for (const c of canPlantList.slice(0, 2)) {
-      badges.push({ label: `可种:${String(c.name ?? c.cropId)}`, highlight: true });
+    for (const c of canPlantList) {
+      fullBadges.push({ label: `可种:${String(c.name ?? lookName(c.cropId, lookup))}`, highlight: true });
     }
-    if (badges.length === 0) {
-      for (const b of unbuilt.slice(0, 4)) {
-        badges.push({ label: `待建:${String(b.name ?? b.buildingId)}`, muted: true });
-      }
+    for (const t of canSetList) {
+      fullBadges.push({ label: `可设:${String(t.name ?? lookName(t.trapId, lookup))}`, highlight: true });
     }
-    const totalReady = canBuildList.length + canUpgradeList.length + canPlantList.length;
+    for (const br of canBrewList) {
+      fullBadges.push({ label: `可酿:${String(br.name ?? lookName(br.recipeId, lookup))}`, highlight: true });
+    }
+    for (const a of canAssayList) {
+      fullBadges.push({ label: `可化验:${String(a.name ?? lookName(a.itemId, lookup))}`, highlight: true });
+    }
+
+    // 2. Owned upgrade chain progress (e.g. 水井 Lv.2/6, 床铺 Lv.1/4, 炊具 Lv.0/5)
+    for (const u of ownedPendingUpgrades) {
+      fullBadges.push({ label: `${u.baseName} ${u.lvText}` });
+    }
+
+    // 3. Pending unbuilt camp buildings & unbuilt upgrade chains
+    for (const b of pendingBuildList) {
+      fullBadges.push({ label: `待建:${String(b.name ?? lookName(b.buildingId, lookup))}`, muted: true });
+    }
+    for (const u of unownedPendingUpgrades) {
+      fullBadges.push({ label: `${u.baseName} ${u.lvText} (未建)`, muted: true });
+    }
+
+    // 4. Remaining crop / trap / brewing / maxed entries (accessible via +N 项 expansion)
+    for (const c of pendingCropList) {
+      fullBadges.push({ label: `作物:${String(c.name ?? lookName(c.cropId, lookup))}`, muted: true });
+    }
+    for (const t of pendingTrapList) {
+      fullBadges.push({ label: `陷阱:${String(t.name ?? lookName(t.trapId, lookup))}`, muted: true });
+    }
+    for (const br of pendingBrewList) {
+      fullBadges.push({ label: `酿酒:${String(br.name ?? lookName(br.recipeId, lookup))}`, muted: true });
+    }
+    for (const u of maxedUpgrades) {
+      fullBadges.push({ label: `${u.baseName} ${u.lvText} (满级)`, muted: true });
+    }
+
+    const totalReady =
+      canBuildList.length +
+      canUpgradeList.length +
+      canPlantList.length +
+      canSetList.length +
+      canBrewList.length +
+      canAssayList.length;
+
+    const summaryParts = [
+      `🏕️ 待建 ${unbuilt.length}`,
+      `升级链 ${nonMaxedUpgrades.length}/${upgrades.length}`,
+      `可种作物 ${canPlantList.length}/${crops.length} 种`,
+      `可设陷阱 ${canSetList.length}/${traps.length} 种`,
+      `可酿酒 ${canBrewList.length}/${brewing.length} 种`,
+    ];
+    if (assayCandidates.length > 0) {
+      summaryParts.push(`待化验 ${canAssayList.length}/${assayCandidates.length} 种`);
+    }
+    if (totalReady > 0) {
+      summaryParts.push(`可立即执行 ${totalReady} 项`);
+    }
+
     return {
       kind: 'facilities',
-      summaryLabel: `🏕️ 待建 ${unbuilt.length} · 可立即执行 ${totalReady} 项`,
-      badges,
-      overflowCount: Math.max(0, unbuilt.length - 4),
+      summaryLabel: summaryParts.join(' · '),
+      ...slicePreviewBadges(fullBadges, 8),
     };
   }
 
-  // 4. Recipes (list_recipes or query({ scope: 'recipes' }))
   if (toolName === 'list_recipes' || (toolName === 'query' && args.scope === 'recipes')) {
     const recMap = (obj.recipes && typeof obj.recipes === 'object' ? obj.recipes : {}) as Record<string, unknown>;
     const allRecs: Array<Record<string, unknown>> = [];
@@ -545,8 +712,7 @@ function buildQueryPreview(
     }
     const craftable = allRecs.filter((r) => Boolean(r.canCraft));
     const source = craftable.length > 0 ? craftable : allRecs;
-    const maxBadges = 7;
-    const badges: AgentQueryBadge[] = source.slice(0, maxBadges).map((r) => ({
+    const fullBadges: AgentQueryBadge[] = source.map((r) => ({
       label: String(r.name ?? lookName(r.id, lookup)),
       highlight: Boolean(r.canCraft),
       muted: !r.canCraft,
@@ -554,40 +720,40 @@ function buildQueryPreview(
     return {
       kind: 'recipes',
       summaryLabel: `📜 共 ${allRecs.length} 项配方（当前可制作 ${craftable.length} 项）`,
-      badges,
-      overflowCount: Math.max(0, source.length - maxBadges),
+      ...slicePreviewBadges(fullBadges, 7),
     };
   }
 
-  // 5. Tech & Skills (list_tech_and_skills or query({ scope: 'tech_skills' }))
   if (toolName === 'list_tech_and_skills' || (toolName === 'query' && args.scope === 'tech_skills')) {
     const done = Array.isArray(obj.completedScienceIds) ? obj.completedScienceIds : [];
     const science = Array.isArray(obj.science) ? (obj.science as Array<Record<string, unknown>>) : [];
     const skills = Array.isArray(obj.skills) ? (obj.skills as Array<Record<string, unknown>>) : [];
     const canRes = science.filter((s) => Boolean(s.canResearch));
     const canLearn = skills.filter((s) => Boolean(s.canLearn));
+    const pendingRes = science.filter((s) => Boolean(s.unlocked) && !s.canResearch);
+    const pendingLearn = skills.filter((s) => Boolean(s.unlocked) && !s.canLearn);
 
-    const badges: AgentQueryBadge[] = [];
-    for (const s of canRes.slice(0, 4)) {
-      badges.push({ label: `可研:${String(s.name ?? s.id)}`, highlight: true });
+    const fullBadges: AgentQueryBadge[] = [];
+    for (const s of canRes) {
+      fullBadges.push({ label: `可研:${String(s.name ?? s.id)}`, highlight: true });
     }
-    for (const sk of canLearn.slice(0, 3)) {
-      badges.push({ label: `可学:${String(sk.name ?? sk.id)}`, highlight: true });
+    for (const sk of canLearn) {
+      fullBadges.push({ label: `可学:${String(sk.name ?? sk.id)}`, highlight: true });
     }
-    if (badges.length === 0) {
-      for (const s of science.filter((x) => Boolean(x.unlocked)).slice(0, 4)) {
-        badges.push({ label: `待研:${String(s.name ?? s.id)}`, muted: true });
-      }
+    for (const s of pendingRes) {
+      fullBadges.push({ label: `待研:${String(s.name ?? s.id)}`, muted: true });
     }
+    for (const sk of pendingLearn) {
+      fullBadges.push({ label: `待学:${String(sk.name ?? sk.id)}`, muted: true });
+    }
+
     return {
       kind: 'tech_skills',
       summaryLabel: `🔬 已研科技 ${done.length} 项 · 可研发 ${canRes.length} / 可进修 ${canLearn.length}`,
-      badges,
-      overflowCount: Math.max(0, canRes.length + canLearn.length - badges.length),
+      ...slicePreviewBadges(fullBadges, 7),
     };
   }
 
-  // 6. Hot state query (get_state or query({ scope: 'state' }))
   if (toolName === 'get_state' || (toolName === 'query' && args.scope === 'state')) {
     const timeObj = (obj.time && typeof obj.time === 'object' ? obj.time : {}) as Record<string, unknown>;
     const bagObj = (obj.bag && typeof obj.bag === 'object' ? obj.bag : {}) as Record<string, unknown>;
@@ -608,7 +774,6 @@ function buildQueryPreview(
     };
   }
 
-  // 7. Sandbox script / Voyager skill run
   if (toolName === 'run_script' || toolName === 'run_skill') {
     const steps = Number(obj.actionsExecuted ?? 0);
     const logs = Array.isArray(obj.logs) ? obj.logs.map((l) => String(l)).slice(0, 3) : [];
@@ -625,7 +790,6 @@ function buildQueryPreview(
     };
   }
 
-  // 8. Voyager skill metadata (save_skill / get_skill)
   if (toolName === 'save_skill' || toolName === 'get_skill') {
     const name = String(obj.name ?? args.name ?? '');
     const ver = obj.version !== undefined ? `v${obj.version}` : '';
@@ -666,7 +830,6 @@ export function formatGamifiedToolCard(
     ...(toolResult.data !== undefined ? { data: toolResult.data } : {}),
   };
 
-  // Special deduplication for `update_notes`: never repeat the full note string in both args and data!
   if (toolName === 'update_notes') {
     const noteStr = typeof args.notes === 'string' ? args.notes : '';
     const charLen = noteStr.trim().length;

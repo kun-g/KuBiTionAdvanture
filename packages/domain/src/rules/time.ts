@@ -1,5 +1,14 @@
 import type { DomainCatalogView, DomainEvent, PlaceState, RegenSpeedInfo, Season, TempStatus, TradeState, WeatherState, WorldState } from '../state/world-state.js';
 import { computePassiveBonuses } from './inventory.js';
+import {
+  aggregateEquippedAffixes,
+  computeEffectiveMutatorModifiers,
+  getActiveMutatorDefs,
+  getRemixProtectionDays,
+  hasRemixItemTag,
+  isRemixMode,
+  MIN_SPEED_OR_COST_MULTIPLIER,
+} from './remix.js';
 
 const SEASON_ORDER: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
 const COMFORT_TEMP = 20;
@@ -42,7 +51,15 @@ export function computeTravelTime(state: WorldState, baseHours: number, catalog:
       equipMul *= def.travelTimeMul;
     }
   }
-  return Math.max(0.1, Math.round(baseHours * equipMul * passives.travelSpeedMul * 100) / 100);
+  if (!isRemixMode(state)) {
+    return Math.max(0.1, Math.round(baseHours * equipMul * passives.travelSpeedMul * 100) / 100);
+  }
+  const eqAffixes = aggregateEquippedAffixes(state, catalog);
+  const combinedMul = Math.max(
+    MIN_SPEED_OR_COST_MULTIPLIER,
+    equipMul * passives.travelSpeedMul * eqAffixes.staminaAndTravelMul * eqAffixes.actionTimeMul
+  );
+  return Math.max(0.1, Math.round(baseHours * combinedMul * 100) / 100);
 }
 
 export function isNightHour(hour: number, catalog: DomainCatalogView): boolean {
@@ -113,7 +130,10 @@ export function computeEnvTemperature(season: Season, night: boolean, weatherTem
 
 export function computeBodyTemperature(state: WorldState, catalog: DomainCatalogView, envTempOverride?: number): number {
   const night = isNightHour(state.time.hour, catalog);
-  const baseEnv = envTempOverride ?? computeEnvTemperature(state.season, night, state.weather?.tempDelta ?? 0);
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog);
+  const baseEnv =
+    envTempOverride ??
+    computeEnvTemperature(state.season, night, state.weather?.tempDelta ?? 0) + mutMods.envTempDelta;
   const campfireWarmth = state.scene.current === 'home' && baseEnv < COMFORT_TEMP ? Math.min(10, COMFORT_TEMP - baseEnv) : 0;
 
   let tempBuff = 0;
@@ -229,16 +249,19 @@ function advanceFacilitiesAndTrades(
   state: WorldState,
   hours: number,
   season: Season,
-  catalog: DomainCatalogView
+  catalog: DomainCatalogView,
+  nextDay: number
 ): {
   readonly facilities: NonNullable<WorldState['facilities']>;
   readonly cooldowns: Readonly<Record<string, number>>;
   readonly trades: Readonly<Record<string, TradeState>>;
 } {
   const passives = computePassiveBonuses(state, catalog);
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog, nextDay);
   const fac = state.facilities ?? { farm: [], traps: [], alco: [], wellWater: 10 };
   const manageMul = 1 + (state.player.skills.manage ?? 0) * (catalog.getSkill?.('manage')?.buff ?? 1);
   const prodHours = hours * manageMul;
+  const alcoProdHours = prodHours * mutMods.alcoSpeedMul;
 
   const farm = fac.farm.map((p) => {
     if (p.ready || season === 'winter') return p;
@@ -248,7 +271,7 @@ function advanceFacilitiesAndTrades(
 
   const alco = fac.alco.map((a) => {
     if (a.ready || season === 'winter') return a;
-    const elapsedHours = Math.round((a.elapsedHours + prodHours) * 100) / 100;
+    const elapsedHours = Math.round((a.elapsedHours + alcoProdHours) * 100) / 100;
     return { ...a, elapsedHours, ready: elapsedHours >= a.timeMax };
   });
 
@@ -277,7 +300,7 @@ function advanceFacilitiesAndTrades(
   });
 
   const wellCap = 10 + passives.wellBonus * 5;
-  const wellRate = 0.5 + passives.wellBonus * 0.25;
+  const wellRate = (0.5 + passives.wellBonus * 0.25) * mutMods.wellRegenMul;
   const wellWater = Math.min(wellCap, Math.round((fac.wellWater + prodHours * wellRate) * 100) / 100);
 
   const cooldowns: Record<string, number> = {};
@@ -306,6 +329,58 @@ function advanceFacilitiesAndTrades(
   };
 }
 
+function resolveDailyCookedSpoilage(
+  state: WorldState,
+  prevDay: number,
+  nextDay: number,
+  catalog: DomainCatalogView
+): { readonly nextState: WorldState; readonly events: DomainEvent[] } {
+  if (!isRemixMode(state) || nextDay <= prevDay || state.dead) {
+    return { nextState: state, events: [] };
+  }
+  const protectionDays = getRemixProtectionDays(catalog);
+  if (nextDay <= protectionDays) {
+    return { nextState: state, events: [] };
+  }
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog, nextDay);
+  if (mutMods.dailyCookedSpoilRate <= 0) {
+    return { nextState: state, events: [] };
+  }
+  const spoilDays = Math.max(0, nextDay - Math.max(prevDay, protectionDays));
+  if (spoilDays <= 0) {
+    return { nextState: state, events: [] };
+  }
+
+  const effectiveRate = 1 - Math.pow(1 - mutMods.dailyCookedSpoilRate, spoilDays);
+  const containers: Record<string, { items: Record<string, number>; capacity: number; isDone?: boolean }> = {};
+  for (const [k, v] of Object.entries(state.containers)) {
+    containers[k] = { ...v, items: { ...v.items } };
+  }
+
+  const spoiled: Record<string, number> = {};
+  for (const boxId of ['bag', 'bigBox'] as const) {
+    const box = containers[boxId];
+    if (!box) continue;
+    for (const [itemId, count] of Object.entries(box.items)) {
+      if (count < 2) continue;
+      if (!hasRemixItemTag(itemId, 'cooked_food', catalog)) continue;
+      const loss = Math.min(count - 1, Math.max(1, Math.round(count * effectiveRate)));
+      if (loss <= 0) continue;
+      box.items[itemId] = count - loss;
+      spoiled[itemId] = (spoiled[itemId] ?? 0) + loss;
+    }
+  }
+
+  if (Object.keys(spoiled).length === 0) {
+    return { nextState: state, events: [] };
+  }
+
+  return {
+    nextState: { ...state, containers },
+    events: [{ type: 'REMIX_FOOD_SPOILED', day: nextDay, spoiled }],
+  };
+}
+
 function resolveDailyRobberCheck(
   state: WorldState,
   addedDays: number,
@@ -316,6 +391,7 @@ function resolveDailyRobberCheck(
     return { nextState: state, events: [] };
   }
   const passives = computePassiveBonuses(state, catalog);
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog, nextDay);
   const baseInterval = catalog.balance.ROBBER_DAY ?? 10;
   const cooldown = state.robber.cooldownDays - addedDays;
   if (cooldown > 0) {
@@ -365,7 +441,7 @@ function resolveDailyRobberCheck(
     containers.bag.items[clueId] = (containers.bag.items[clueId] ?? 0) + clueCount;
   }
 
-  const nextCooldown = Math.max(1, baseInterval + passives.lockBonusDays);
+  const nextCooldown = Math.max(1, baseInterval + passives.lockBonusDays + mutMods.robberIntervalDelta);
   const events: DomainEvent[] = [
     {
       type: 'ROBBER_RAIDED',
@@ -399,11 +475,12 @@ export function advanceTime(
   if (hours <= 0) return { nextState: state, events: [] };
 
   const events: DomainEvent[] = [];
+  const prevDay = state.time.day;
   const startHour = state.time.hour;
   const totalHours = startHour + hours;
   const timeInNight = getTimeInNight(startHour, totalHours, catalog);
   const addedDays = Math.floor(totalHours / 24);
-  const nextDay = state.time.day + addedDays;
+  const nextDay = prevDay + addedDays;
   const nextHour = Math.round((totalHours % 24) * 100) / 100;
   const night = isNightHour(nextHour, catalog);
   const nextSeason = computeSeason(nextDay, state.startSeason, catalog.balance.SEASON_CIRCLE);
@@ -411,6 +488,24 @@ export function advanceTime(
   events.push({ type: 'TIME_ADVANCED', hours, day: nextDay, hour: nextHour, isNight: night });
   if (nextSeason !== state.season) {
     events.push({ type: 'SEASON_CHANGED', from: state.season, to: nextSeason });
+  }
+
+  let nextMutatorsActivatedAlerted = state.mutatorsActivatedAlerted;
+  if (
+    isRemixMode(state) &&
+    !state.mutatorsActivatedAlerted &&
+    nextDay > getRemixProtectionDays(catalog)
+  ) {
+    const activeDefs = getActiveMutatorDefs(state, catalog);
+    nextMutatorsActivatedAlerted = true;
+    if (activeDefs.length > 0) {
+      events.push({
+        type: 'REMIX_MUTATORS_ACTIVATED',
+        day: nextDay,
+        mutatorIds: activeDefs.map((d) => d.id),
+        mutatorNames: activeDefs.map((d) => d.name),
+      });
+    }
   }
 
   const prevWeather: WeatherState = state.weather ?? {
@@ -436,6 +531,9 @@ export function advanceTime(
       });
     }
   }
+
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog, nextDay);
+  const eqAffixes = aggregateEquippedAffixes(state, catalog);
 
   const baseMax = catalog.balance.MAX_STATE;
   const maxHp = getMaxState(state, 'hp', catalog);
@@ -475,7 +573,7 @@ export function advanceTime(
 
   // 2. 0-centered gradual temperature model with half-step overshoot guard
   const placeDef = state.scene.current === 'place' && state.scene.placeId ? catalog.getPlace(state.scene.placeId) : undefined;
-  const baseEnvTemp = options?.tempOverride ?? computeEnvTemperature(nextSeason, night, 0);
+  const baseEnvTemp = (options?.tempOverride ?? computeEnvTemperature(nextSeason, night, 0)) + mutMods.envTempDelta;
   const targetTemp = baseEnvTemp + tempBuff + (placeDef?.temp ?? 0);
   let tempChange = (targetTemp > nextTemp ? hours : -hours) * 2;
   if (tempChange < 0) {
@@ -505,11 +603,14 @@ export function advanceTime(
   if ((tempChange > 0) === (nextTemp > targetTemp)) nextTemp = targetTemp;
   const bodyTemp = Math.round(nextTemp * 100) / 100;
 
-  // 4. Full, Moist, and exact wilderness night overlap Sanity decay
+  // 4. Full, Moist (plus affix furnace drain), and wilderness night / mist Sanity decay
   nextFull -= hours * catalog.balance.FULL_DESC_PER_HOUR;
-  nextMoist -= hours * catalog.balance.MOIST_DESC_PER_HOUR;
+  nextMoist -= hours * (catalog.balance.MOIST_DESC_PER_HOUR + eqAffixes.extraMoistDrainPerHour);
   if (state.scene.current !== 'home' && timeInNight > 0) {
     nextSan -= catalog.balance.SAN_DESC_PER_HOUR * timeInNight;
+  }
+  if (state.scene.current !== 'home' && mutMods.wildernessSanDrainPerHour > 0) {
+    nextSan -= hours * mutMods.wildernessSanDrainPerHour;
   }
 
   // 5. Holistic state average dynamic sanity adjustment (legacy/src/main.js:6125-6139)
@@ -569,10 +670,13 @@ export function advanceTime(
     events.push({ type: 'RESOURCES_REGENERATED', daysPassed: addedDays, placesUpdated: regen.placesUpdated });
   }
 
-  const prog = advanceFacilitiesAndTrades(state, hours, nextSeason, catalog);
+  const prog = advanceFacilitiesAndTrades(state, hours, nextSeason, catalog, nextDay);
 
   let nextState: WorldState = {
     ...state,
+    ...(nextMutatorsActivatedAlerted !== undefined
+      ? { mutatorsActivatedAlerted: nextMutatorsActivatedAlerted }
+      : {}),
     dead,
     deathCause: dead ? (deathCause ?? 'exhaustion') : state.deathCause,
     time: { day: nextDay, hour: nextHour },
@@ -625,6 +729,10 @@ export function advanceTime(
   };
 
   if (addedDays > 0 && !dead) {
+    const spoil = resolveDailyCookedSpoilage(nextState, prevDay, nextDay, catalog);
+    nextState = spoil.nextState;
+    events.push(...spoil.events);
+
     const raid = resolveDailyRobberCheck(nextState, addedDays, nextDay, catalog);
     nextState = raid.nextState;
     events.push(...raid.events);
