@@ -2,6 +2,13 @@
   "driveLiveLogUrl": "https://drive.google.com/file/d/1BkBKN9GRODz2Ma0cGiKaedcQ6_hfhXIV/view",
   "entries": [
     {
+      "version": "v0.1.47",
+      "release": "kubition-m67-agent-log-banner-clock-and-query-ux.zip",
+      "syncedAt": "2026-12-12T03:35:55.250Z",
+      "prUrl": "https://github.com/kun-g/KuBiTionAdvanture/pull/53",
+      "notes": "M56: Wilderness Auto-Bag Overflow + Playground Benchmark Suite, Time-Travel Fork & Replay；M57: Headless Multi-Session Gym HTTP Environment Server & Python Quickstart；M65 & M66: Remix Mode — World Cataclysm Mutators, Bijective Unidentified Potions, Catalyst Forging, Regional Ecology & s5_remix_adaptation；M67 — Deduplicated Bottom Heartbeat Banner, Left-Aligned Log Timestamps, Clickable +N Badges & Rich Facilities Summary"
+    },
+    {
       "version": "v0.1.46",
       "release": "kubition-m64-improvised-tactics-and-gamified-agent-console.zip",
       "syncedAt": "2026-12-08T12:10:56.076Z",

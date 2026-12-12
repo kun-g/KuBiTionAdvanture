@@ -1,4 +1,13 @@
 import { ALL_EQUIP_SLOTS, type DomainCatalogView, type DomainEvent, type EquipSlot, type PassiveBonuses, type WorldState } from '../state/world-state.js';
+import {
+  computeEffectiveMutatorModifiers,
+  getPotionDisguiseForItem,
+  hasRemixItemTag,
+  isItemUnidentified,
+  isRemixMode,
+  MIN_SPEED_OR_COST_MULTIPLIER,
+  resolveRemixItemToken,
+} from './remix.js';
 import { clampVital, getMaxState } from './time.js';
 
 export function getAccessibleBoxIds(state: WorldState): readonly string[] {
@@ -91,13 +100,14 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
   const baseBigBox = catalog.balance.BIG_BOX_BASE_SIZE ?? catalog.initialLoadout.bigBoxCapacity;
   const makeMulBase = catalog.balance.MAKE_SPEED_MUL ?? 0.8;
   const cookMulBase = catalog.balance.COOK_SPEED_MUL ?? 0.8;
+  const speedFloor = isRemixMode(state) ? MIN_SPEED_OR_COST_MULTIPLIER : 0.25;
 
   return {
     bagCapacity: baseBag + bagBonus,
     bigBoxCapacity: baseBigBox + bigBoxBonus + bigBoxUpgradeExtra,
-    collectCostMul: Math.max(0.25, Math.round(Math.pow(0.8, collectDecCount) * 1000) / 1000),
-    makeSpeedMul: Math.max(0.25, Math.round(Math.pow(makeMulBase, makeSpeedCount) * 1000) / 1000),
-    cookSpeedMul: Math.max(0.25, Math.round(Math.pow(cookMulBase, cookerLvl) * 1000) / 1000),
+    collectCostMul: Math.max(speedFloor, Math.round(Math.pow(0.8, collectDecCount) * 1000) / 1000),
+    makeSpeedMul: Math.max(speedFloor, Math.round(Math.pow(makeMulBase, makeSpeedCount) * 1000) / 1000),
+    cookSpeedMul: Math.max(speedFloor, Math.round(Math.pow(cookMulBase, cookerLvl) * 1000) / 1000),
     lockBonusDays,
     securityBoxLevel,
     durableBonus,
@@ -115,8 +125,11 @@ export function computePassiveBonuses(state: WorldState, catalog: DomainCatalogV
   };
 }
 
-export function isItemStackable(def: { readonly stackable?: boolean; readonly maxStack?: number } | undefined): boolean {
+export function isItemStackable(
+  def: { readonly stackable?: boolean; readonly maxStack?: number; readonly affixId?: string } | undefined
+): boolean {
   if (!def) return true;
+  if (def.affixId) return false;
   if (def.stackable === false) return false;
   if (typeof def.maxStack === 'number' && def.maxStack <= 1) return false;
   return true;
@@ -281,9 +294,6 @@ export function transferItem(
   if (fromBox === toBox) {
     return { ok: false, errorCode: 'SAME_CONTAINER', nextState: state, events: [] };
   }
-  if (state.scene.current !== 'home') {
-    return { ok: false, errorCode: 'MUST_BE_AT_HOME', nextState: state, events: [] };
-  }
   const bigBoxBld = catalog.initialLoadout.bigBoxBuildingId;
   if ((fromBox === 'bigBox' || toBox === 'bigBox') && bigBoxBld && !state.buildings[bigBoxBld]?.owned) {
     return { ok: false, errorCode: 'BIG_BOX_NOT_BUILT', nextState: state, events: [] };
@@ -293,17 +303,18 @@ export function transferItem(
   if (!src || !dst) {
     return { ok: false, errorCode: 'UNKNOWN_CONTAINER', nextState: state, events: [] };
   }
-  const avail = src.items[itemId] ?? 0;
+  const realId = resolveRemixItemToken(state, itemId, catalog);
+  const avail = src.items[realId] ?? 0;
   if (avail <= 0) {
     return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
   }
   const moveCount = count === 'all' ? avail : Math.min(avail, Math.max(1, Math.floor(count)));
   const passives = computePassiveBonuses(state, catalog);
   const dstCapacity = toBox === 'bag' ? passives.bagCapacity : passives.bigBoxCapacity;
-  const itemDef = catalog.getItem(itemId);
+  const itemDef = catalog.getItem(realId);
   const stackable = isItemStackable(itemDef);
   const dstSlotCount = countContainerUsedSlots(dst.items, catalog);
-  const dstAlreadyHas = stackable && (dst.items[itemId] ?? 0) > 0;
+  const dstAlreadyHas = stackable && (dst.items[realId] ?? 0) > 0;
   const slotsNeeded = dstAlreadyHas ? 0 : stackable ? 1 : moveCount;
   if (dstSlotCount + slotsNeeded > dstCapacity) {
     return { ok: false, errorCode: 'TARGET_CONTAINER_FULL', nextState: state, events: [] };
@@ -311,10 +322,10 @@ export function transferItem(
 
   const nextSrcItems = { ...src.items };
   const left = avail - moveCount;
-  if (left <= 0) delete nextSrcItems[itemId];
-  else nextSrcItems[itemId] = left;
+  if (left <= 0) delete nextSrcItems[realId];
+  else nextSrcItems[realId] = left;
 
-  const nextDstItems = { ...dst.items, [itemId]: (dst.items[itemId] ?? 0) + moveCount };
+  const nextDstItems = { ...dst.items, [realId]: (dst.items[realId] ?? 0) + moveCount };
 
   return {
     ok: true,
@@ -326,7 +337,7 @@ export function transferItem(
         [toBox]: { ...dst, items: nextDstItems },
       },
     },
-    events: [{ type: 'ITEMS_TRANSFERRED', fromBox, toBox, itemId, count: moveCount }],
+    events: [{ type: 'ITEMS_TRANSFERRED', fromBox, toBox, itemId: realId, count: moveCount }],
   };
 }
 
@@ -486,18 +497,35 @@ export function useConsumableItem(
   itemId: string,
   catalog: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
-  const def = catalog.getItem(itemId);
+  const realId = resolveRemixItemToken(state, itemId, catalog);
+  const def = catalog.getItem(realId);
   if (!def) return { ok: false, errorCode: 'UNKNOWN_ITEM', nextState: state, events: [] };
-  const consumed = consumeRequiredItems(state, { [itemId]: 1 });
+  const consumed = consumeRequiredItems(state, { [realId]: 1 });
   if (!consumed.ok) return { ok: false, errorCode: 'INSUFFICIENT_ITEMS', nextState: state, events: [] };
 
+  const wasUnidentified = isItemUnidentified(state, realId);
+  const disguise = wasUnidentified ? getPotionDisguiseForItem(state, realId, catalog) : undefined;
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog);
+
   const eff = def.effect ?? {};
-  const fullGain = eff.full ?? 0;
-  const moistGain = eff.moist ?? 0;
+  let fullGain = eff.full ?? 0;
+  let moistGain = eff.moist ?? 0;
   const hpGain = eff.hp ?? 0;
   const psGain = eff.ps ?? 0;
   const sanGain = eff.san ?? 0;
-  const tempDelta = eff.temp ?? 0;
+  let tempDelta = eff.temp ?? 0;
+
+  if (isRemixMode(state)) {
+    if (fullGain > 0 && hasRemixItemTag(realId, 'cooked_food', catalog)) {
+      fullGain = Math.round(fullGain * mutMods.cookedFullBonusMul * 100) / 100;
+    }
+    if (moistGain > 0 && hasRemixItemTag(realId, 'soup_drink', catalog)) {
+      moistGain = Math.round(moistGain * mutMods.drinkMoistBonusMul * 100) / 100;
+    }
+    if (tempDelta > 0 && (hasRemixItemTag(realId, 'warm_drink', catalog) || hasRemixItemTag(realId, 'soup_drink', catalog))) {
+      tempDelta = Math.round(tempDelta * mutMods.warmthRecoveryMul * 100) / 100;
+    }
+  }
 
   const prev = consumed.nextState.player.vitals;
   const nextVitals = {
@@ -511,6 +539,16 @@ export function useConsumableItem(
   };
 
   const events: DomainEvent[] = [...consumed.events];
+  if (wasUnidentified && disguise) {
+    events.push({
+      type: 'ITEM_IDENTIFIED',
+      itemId: realId,
+      realName: def.name,
+      disguiseName: disguise.name,
+      method: 'drink',
+    });
+  }
+
   let nextSkills = consumed.nextState.player.skills;
   if (def.upgrade) {
     const skillId = def.upgrade;
@@ -523,7 +561,7 @@ export function useConsumableItem(
       skillId,
       name: skillName,
       level: nextLvl,
-      costItemId: itemId,
+      costItemId: realId,
       costCount: 1,
     });
   }
@@ -547,14 +585,20 @@ export function useConsumableItem(
         san: nextVitals.san - prev.san,
         ...(tempDelta !== 0 ? { temp: tempDelta } : {}),
       },
-      reason: `use:${itemId}`,
+      reason: `use:${realId}`,
     });
   }
+
+  const nextIdentified =
+    wasUnidentified && disguise
+      ? { ...(consumed.nextState.identifiedItems ?? {}), [realId]: true }
+      : consumed.nextState.identifiedItems;
 
   return {
     ok: true,
     nextState: {
       ...consumed.nextState,
+      ...(nextIdentified !== undefined ? { identifiedItems: nextIdentified } : {}),
       player: { ...consumed.nextState.player, vitals: nextVitals, skills: nextSkills },
     },
     events,
@@ -632,7 +676,8 @@ export function takeGroundLoot(
   const nextLoot: Record<string, number> = { ...loot };
   const events: DomainEvent[] = [];
 
-  const targetIds = itemId === 'all' ? Object.keys(loot) : [itemId];
+  const resolvedItemId = itemId === 'all' ? 'all' : resolveRemixItemToken(state, itemId, catalog);
+  const targetIds = resolvedItemId === 'all' ? Object.keys(loot) : [resolvedItemId];
   if (targetIds.length === 0) {
     return { ok: false, errorCode: 'NO_GROUND_LOOT', nextState: state, events: [] };
   }
@@ -650,7 +695,7 @@ export function takeGroundLoot(
     if (!hasExistingStack) {
       const freeSlots = Math.max(0, passives.bagCapacity - usedSlots);
       if (freeSlots <= 0) {
-        if (itemId !== 'all') {
+        if (resolvedItemId !== 'all') {
           return { ok: false, errorCode: 'BAG_FULL', nextState: state, events: [] };
         }
         continue;
@@ -669,7 +714,7 @@ export function takeGroundLoot(
   }
 
   if (!movedAny) {
-    return { ok: false, errorCode: itemId === 'all' ? 'BAG_FULL' : 'NO_GROUND_LOOT', nextState: state, events: [] };
+    return { ok: false, errorCode: resolvedItemId === 'all' ? 'BAG_FULL' : 'NO_GROUND_LOOT', nextState: state, events: [] };
   }
 
   return {
@@ -689,25 +734,27 @@ export function takeGroundLoot(
 export function dropBagItem(
   state: WorldState,
   itemId: string,
-  count: number | 'all'
+  count: number | 'all',
+  catalog?: DomainCatalogView
 ): { readonly ok: boolean; readonly errorCode?: string; readonly nextState: WorldState; readonly events: DomainEvent[] } {
   const bag = state.containers.bag;
   if (!bag) return { ok: false, errorCode: 'INVALID_CONTAINER', nextState: state, events: [] };
-  const have = bag.items[itemId] ?? 0;
+  const realId = catalog ? resolveRemixItemToken(state, itemId, catalog) : itemId;
+  const have = bag.items[realId] ?? 0;
   if (have <= 0) return { ok: false, errorCode: 'ITEM_NOT_IN_BAG', nextState: state, events: [] };
 
   const dropQty = count === 'all' ? have : Math.min(have, Math.max(1, Math.floor(count)));
   const nextItems = { ...bag.items };
   const rem = have - dropQty;
-  if (rem <= 0) delete nextItems[itemId];
-  else nextItems[itemId] = rem;
+  if (rem <= 0) delete nextItems[realId];
+  else nextItems[realId] = rem;
 
   let nextEquip = state.player.equip;
   if (rem <= 0) {
     const updated = { ...state.player.equip };
     let changed = false;
     for (const slot of ['head', 'body', 'hand', 'foot'] as const) {
-      if (updated[slot] === itemId) {
+      if (updated[slot] === realId) {
         updated[slot] = null;
         changed = true;
       }
@@ -725,7 +772,7 @@ export function dropBagItem(
         bag: { ...bag, items: nextItems },
       },
     },
-    events: [{ type: 'ITEM_DROPPED', boxId: 'bag', itemId, count: dropQty }],
+    events: [{ type: 'ITEM_DROPPED', boxId: 'bag', itemId: realId, count: dropQty }],
   };
 }
 

@@ -1,0 +1,489 @@
+{
+  "protectionDays": 7,
+  "mutatorPickCount": 2,
+  "mutators": [
+    {
+      "id": "humid_decay",
+      "name": "潮湿霉变",
+      "icon": "🍄",
+      "mutexGroup": "ferment_climate",
+      "positiveLabel": "酿酒桶发酵速度 ×2",
+      "negativeLabel": "第 8 日起跨天熟食每日霉变损耗 15%",
+      "summary": "温湿气候使酿酒发酵翻倍，但第 8 日后囤积熟食跨天将按比例霉变，宜转向果酒/麦酒或生粮储备。",
+      "effects": {
+        "alcoSpeedMul": 2.0,
+        "dailyCookedSpoilRate": 0.15
+      }
+    },
+    {
+      "id": "frost_cellar",
+      "name": "霜封酒窖",
+      "icon": "🧊",
+      "mutexGroup": "ferment_climate",
+      "positiveLabel": "烹饪耗时 -35%，熟食满腹恢复 +20%",
+      "negativeLabel": "第 8 日起酿酒桶受寒发酵速度 ×0.5",
+      "summary": "干冷窖风加快炉火聚热并提升熟食饱腹收益，但第 8 日起酿酒发酵效率减半。",
+      "effects": {
+        "cookTimeMul": 0.65,
+        "cookedFullBonusMul": 1.2,
+        "alcoSpeedPenaltyMul": 0.5
+      }
+    },
+    {
+      "id": "winter_aftermath",
+      "name": "凛冬余波",
+      "icon": "❄️",
+      "mutexGroup": "ambient_temp",
+      "positiveLabel": "火炕与热饮暖身恢复 ×1.6，伐木产率 +40%",
+      "negativeLabel": "第 8 日起全局环境温度恒定 -6",
+      "summary": "寒潮余脉令林木茂密易伐且热汤火炕回温显著，但第 8 日后环境气温骤降 6 度。",
+      "effects": {
+        "warmthRecoveryMul": 1.6,
+        "woodGatherMul": 1.4,
+        "envTempPenaltyDelta": -6
+      }
+    },
+    {
+      "id": "iron_famine_market",
+      "name": "铁荒黑市",
+      "icon": "⚖️",
+      "mutexGroup": "resource_economy",
+      "positiveLabel": "集市金属与零件易货估值 ×2.5",
+      "negativeLabel": "第 8 日起野外矿脉开采产率减半 (×0.5)",
+      "summary": "铁矿稀缺推高集市金属与零件黑市溢价至 2.5 倍，但第 8 日起矿山直采产量减半。",
+      "effects": {
+        "metalTradeValueMul": 2.5,
+        "oreGatherPenaltyMul": 0.5
+      }
+    },
+    {
+      "id": "blood_moon_surge",
+      "name": "血月狂潮",
+      "icon": "🩸",
+      "mutexGroup": "monster_aggression",
+      "positiveLabel": "战斗胜利战利品掉落 ×1.8",
+      "negativeLabel": "第 8 日起夜间怪伤 +25%、遭遇率 +15%、强盗间隔 -2 天",
+      "summary": "血月激发魔物丰厚战利品掉落，但第 8 日起夜间凶险加剧且强盗袭击更频繁。",
+      "effects": {
+        "combatLootMul": 1.8,
+        "nightMonsterDmgPenaltyMul": 1.25,
+        "wildEncounterPenaltyBonus": 0.15,
+        "robberIntervalPenaltyDelta": -2
+      }
+    },
+    {
+      "id": "arid_drought",
+      "name": "枯水旱季",
+      "icon": "🏜️",
+      "mutexGroup": "water_cycle",
+      "positiveLabel": "汤饮与酒类水分恢复 ×1.6",
+      "negativeLabel": "第 8 日起水井自然蓄水速率减半 (×0.5)",
+      "summary": "旱季地下水位下降使第 8 日起水井回水减半，但熬汤与果酒补水效率提升 60%。",
+      "effects": {
+        "drinkMoistBonusMul": 1.6,
+        "wellRegenPenaltyMul": 0.5
+      }
+    },
+    {
+      "id": "miasma_fog",
+      "name": "迷雾瘴气",
+      "icon": "🌫️",
+      "mutexGroup": "wilderness_mist",
+      "positiveLabel": "野外拾荒与草药采集产率 ×1.8",
+      "negativeLabel": "第 8 日起野外探索每小时额外流失 0.8 精神",
+      "summary": "瘴雾滋养丰沛草药与遗落物资，但第 8 日后在营地外驻留会持续侵蚀精神。",
+      "effects": {
+        "scavengeAndHerbMul": 1.8,
+        "wildernessSanPenaltyPerHour": 0.8
+      }
+    }
+  ],
+  "potionItemIds": [
+    "healPotion",
+    "poizon",
+    "hpPotion",
+    "icePotion",
+    "smallSanPotion",
+    "psPotion",
+    "bigPsPotion",
+    "bighpPotion",
+    "magicPotion",
+    "strPotion",
+    "shootPotion",
+    "agiPotion",
+    "defPotion"
+  ],
+  "potionDisguises": [
+    {
+      "id": "disguise_01",
+      "token": "mystery_elixir_01",
+      "name": "冒泡的灰绿药剂",
+      "desc": "？效果未知：瓶内不断泛起细密灰绿气泡，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_02",
+      "token": "mystery_elixir_02",
+      "name": "苦杏味琥珀液",
+      "desc": "？效果未知：透出微苦杏仁气息的澄澈琥珀色药液，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_03",
+      "token": "mystery_elixir_03",
+      "name": "沉淀银砂的紫瓶",
+      "desc": "？效果未知：摇晃时有银白细砂在深紫液体中旋舞，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_04",
+      "token": "mystery_elixir_04",
+      "name": "刺鼻硫磺红浆",
+      "desc": "？效果未知：黏稠赤红且带有一丝灼热硫磺气味，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_05",
+      "token": "mystery_elixir_05",
+      "name": "微光乳白凝露",
+      "desc": "？效果未知：在暗处散发柔和乳白荧光的凝露，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_06",
+      "token": "mystery_elixir_06",
+      "name": "冰裂纹靛蓝秘液",
+      "desc": "？效果未知：玻璃瓶壁凝结着细碎霜纹的靛蓝液体，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_07",
+      "token": "mystery_elixir_07",
+      "name": "腥甜黑曜石膏",
+      "desc": "？效果未知：色泽如黑曜石般深邃并散出奇异甜香，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_08",
+      "token": "mystery_elixir_08",
+      "name": "辛辣铜绿蒸馏液",
+      "desc": "？效果未知：拔开木塞即涌出辛辣草木气息的铜绿药水，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_09",
+      "token": "mystery_elixir_09",
+      "name": "悬浮星尘的碧水",
+      "desc": "？效果未知：澄碧液体中悬浮着久久不落的金色微尘，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_10",
+      "token": "mystery_elixir_10",
+      "name": "焦糖味浑浊黄汤",
+      "desc": "？效果未知：散发焦糖烘烤味却质地浑浊的浓黄药汤，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_11",
+      "token": "mystery_elixir_11",
+      "name": "幽香绯红结晶液",
+      "desc": "？效果未知：瓶底凝有绯红晶簇并带有清冷花香，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_12",
+      "token": "mystery_elixir_12",
+      "name": "泛霜铅灰粘液",
+      "desc": "？效果未知：质地沉重如水银的铅灰色炼金秘药，饮用或科研台化验后永久揭晓。"
+    },
+    {
+      "id": "disguise_13",
+      "token": "mystery_elixir_13",
+      "name": "荧光苔藓翠绿露",
+      "desc": "？效果未知：宛如深林苔藓榨取的鲜亮翠绿露滴，饮用或科研台化验后永久揭晓。"
+    }
+  ],
+  "assay": {
+    "requiredBuildingId": "scienceTable",
+    "cost": {
+      "water": 1,
+      "part": 1
+    },
+    "timeHours": 1
+  },
+  "affixes": [
+    {
+      "id": "furnace",
+      "name": "【熔炉】",
+      "badge": "🔥熔炉",
+      "catalystItemIds": [
+        "gem",
+        "fireHeart",
+        "powder",
+        "icePotion",
+        "strPotion",
+        "magicPotion"
+      ],
+      "positiveDesc": "佩戴体温恒定 +10，克制霜寒体魄生态 (+45% 伤害)",
+      "negativeDesc": "佩戴时每小时水分额外流失 +0.4",
+      "durableMul": 1.0,
+      "tempBuff": 10,
+      "extraMoistDrainPerHour": 0.4
+    },
+    {
+      "id": "venom",
+      "name": "【淬毒】",
+      "badge": "☠️淬毒",
+      "catalystItemIds": [
+        "teeth",
+        "poizonRoot",
+        "snakeSkin",
+        "bile",
+        "poizon"
+      ],
+      "positiveDesc": "武器命中附加 3 回合剧毒持续伤害，克制硬化甲壳与狂暴血躯",
+      "negativeDesc": "最大耐久度 -20%",
+      "durableMul": 0.8,
+      "onHitPoisonTurns": 3,
+      "onHitPoisonRatio": 0.25
+    },
+    {
+      "id": "armor_break",
+      "name": "【破甲重击】",
+      "badge": "🔨破甲",
+      "catalystItemIds": [
+        "horn",
+        "bone",
+        "iron",
+        "crystal",
+        "psPotion",
+        "bigPsPotion"
+      ],
+      "positiveDesc": "无视硬化甲壳远程减免且武器伤害 +20%，克制硬化甲壳 (+35% 伤害)",
+      "negativeDesc": "野外采集与赶路耗时 +10%",
+      "durableMul": 1.0,
+      "weaponDamageMul": 1.2,
+      "ignoresCarapace": true,
+      "actionTimeMul": 1.1
+    },
+    {
+      "id": "featherweight",
+      "name": "【轻羽迅捷】",
+      "badge": "🪶轻羽",
+      "catalystItemIds": [
+        "feather",
+        "eagleEye",
+        "silk",
+        "smallSanPotion",
+        "agiPotion",
+        "shootPotion"
+      ],
+      "positiveDesc": "射程 +5，野外赶路与采集体力/时间消耗 -20%，克制暗影敏捷",
+      "negativeDesc": "护甲减伤率 -8%，最大耐久度 -15%",
+      "durableMul": 0.85,
+      "rangeBonus": 5,
+      "staminaAndTravelMul": 0.8,
+      "armorReductionPenaltyPct": 8
+    },
+    {
+      "id": "bloodthirst",
+      "name": "【嗜血狂战】",
+      "badge": "🩸嗜血",
+      "catalystItemIds": [
+        "soul",
+        "clawRoot",
+        "darkDust",
+        "healPotion",
+        "hpPotion",
+        "bighpPotion",
+        "defPotion"
+      ],
+      "positiveDesc": "击败敌人立即回复 8% 最大生命，克制狂暴血躯 (+35% 伤害)",
+      "negativeDesc": "睡眠精神自然恢复效率 -20%",
+      "durableMul": 1.0,
+      "victoryHealMaxHpRatio": 0.08,
+      "sleepSanMul": 0.8
+    }
+  ],
+  "ecologies": [
+    {
+      "id": "hardened_carapace",
+      "name": "硬化甲壳",
+      "icon": "🛡️",
+      "resistDesc": "普通射击武器伤害 -35% (×0.65)",
+      "weaknessDesc": "弱【破甲重击】、【淬毒】或魔法武器 (+35% 伤害)",
+      "weaknessDamageMul": 1.35,
+      "weakToAffixIds": [
+        "armor_break",
+        "venom"
+      ],
+      "weakToWeaponType": "magic",
+      "rangedResistMul": 0.65
+    },
+    {
+      "id": "frost_physique",
+      "name": "霜寒体魄",
+      "icon": "❄️",
+      "resistDesc": "反击命中附带寒气侵蚀 (体温 -4)",
+      "weaknessDesc": "弱【熔炉】词缀或火系武器 (+45% 伤害)",
+      "weaknessDamageMul": 1.45,
+      "weakToAffixIds": [
+        "furnace"
+      ],
+      "weakToItemTag": "fire_element",
+      "onHitChillTempDelta": -4
+    },
+    {
+      "id": "shadow_agility",
+      "name": "暗影敏捷",
+      "icon": "🌑",
+      "resistDesc": "开战距离拉远 (+4)，近身缠斗闪避减伤 -25% (×0.75)",
+      "weaknessDesc": "弱【轻羽迅捷】或射程优势武器 (+35% 伤害)",
+      "weaknessDamageMul": 1.35,
+      "weakToAffixIds": [
+        "featherweight"
+      ],
+      "weakToRangeAdvantage": true,
+      "closeDodgeResistMul": 0.75,
+      "distanceStartDelta": 4
+    },
+    {
+      "id": "frenzied_blood",
+      "name": "狂暴血躯",
+      "icon": "👹",
+      "resistDesc": "生命低于 50% 时狂暴 (攻击力 +25%)",
+      "weaknessDesc": "弱【嗜血狂战】或【淬毒】词缀 (+35% 伤害)",
+      "weaknessDamageMul": 1.35,
+      "weakToAffixIds": [
+        "bloodthirst",
+        "venom"
+      ],
+      "lowHpEnrageThreshold": 0.5,
+      "lowHpEnrageDmgMul": 1.25
+    }
+  ],
+  "itemTags": {
+    "wood": [
+      "wood_material"
+    ],
+    "bark": [
+      "wood_material"
+    ],
+    "herb": [
+      "herb_material"
+    ],
+    "iron": [
+      "ore_material",
+      "metal_trade"
+    ],
+    "saltpeter": [
+      "ore_material",
+      "metal_trade"
+    ],
+    "gold": [
+      "ore_material",
+      "metal_trade"
+    ],
+    "mithril": [
+      "ore_material",
+      "metal_trade"
+    ],
+    "darkGold": [
+      "ore_material",
+      "metal_trade"
+    ],
+    "crystal": [
+      "ore_material"
+    ],
+    "gem": [
+      "ore_material"
+    ],
+    "part": [
+      "metal_trade"
+    ],
+    "ironStatue": [
+      "metal_trade"
+    ],
+    "hotWater": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "hotCoffee": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "hotFlowerTea": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "warmAlco": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "meatSoap": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "vegSoap": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "fishSoap": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "seafood": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "dragonScaleSoap": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "dragonBoneSoap": [
+      "soup_drink",
+      "warm_drink"
+    ],
+    "fruitAlco": [
+      "soup_drink"
+    ],
+    "beer": [
+      "soup_drink"
+    ],
+    "vodka": [
+      "soup_drink"
+    ],
+    "cocktail": [
+      "soup_drink"
+    ],
+    "fireStaff": [
+      "fire_element"
+    ],
+    "fireSword": [
+      "fire_element"
+    ],
+    "fireBumb": [
+      "fire_element"
+    ],
+    "bumb": [
+      "fire_element"
+    ],
+    "poizondKnife": [
+      "venom_element"
+    ],
+    "poizondBow": [
+      "venom_element"
+    ],
+    "poizondHornBow": [
+      "venom_element"
+    ],
+    "poizonStaff": [
+      "venom_element"
+    ],
+    "poizonBumb": [
+      "venom_element"
+    ],
+    "bread": [
+      "cooked_food"
+    ],
+    "salad": [
+      "cooked_food"
+    ],
+    "jam": [
+      "cooked_food"
+    ]
+  },
+  "remixBaseTradeValues": {
+    "part": 4
+  }
+}

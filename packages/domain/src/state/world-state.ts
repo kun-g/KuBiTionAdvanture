@@ -1,7 +1,120 @@
+import { rollInitialRemixWorldFields } from '../rules/remix.js';
+
 export const WORLD_SCHEMA_VERSION = 1;
 
+export type WorldMode = 'classic' | 'remix';
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type WeatherType = 'clear' | 'wind' | 'rain' | 'cold_snap' | 'heatwave';
+
+export type RemixItemTag =
+  | 'cooked_food'
+  | 'soup_drink'
+  | 'warm_drink'
+  | 'wood_material'
+  | 'herb_material'
+  | 'ore_material'
+  | 'metal_trade'
+  | 'fire_element'
+  | 'venom_element';
+
+export interface CatalogRemixMutatorEffects {
+  readonly alcoSpeedMul?: number;
+  readonly cookTimeMul?: number;
+  readonly cookedFullBonusMul?: number;
+  readonly warmthRecoveryMul?: number;
+  readonly woodGatherMul?: number;
+  readonly metalTradeValueMul?: number;
+  readonly combatLootMul?: number;
+  readonly drinkMoistBonusMul?: number;
+  readonly scavengeAndHerbMul?: number;
+  readonly alcoSpeedPenaltyMul?: number;
+  readonly dailyCookedSpoilRate?: number;
+  readonly envTempPenaltyDelta?: number;
+  readonly oreGatherPenaltyMul?: number;
+  readonly nightMonsterDmgPenaltyMul?: number;
+  readonly wildEncounterPenaltyBonus?: number;
+  readonly robberIntervalPenaltyDelta?: number;
+  readonly wellRegenPenaltyMul?: number;
+  readonly wildernessSanPenaltyPerHour?: number;
+}
+
+export interface CatalogRemixMutatorDef {
+  readonly id: string;
+  readonly name: string;
+  readonly icon: string;
+  readonly mutexGroup: string;
+  readonly positiveLabel: string;
+  readonly negativeLabel: string;
+  readonly summary: string;
+  readonly effects: CatalogRemixMutatorEffects;
+}
+
+export interface CatalogPotionDisguiseDef {
+  readonly id: string;
+  readonly token: string;
+  readonly name: string;
+  readonly desc: string;
+}
+
+export interface CatalogEquipmentAffixDef {
+  readonly id: string;
+  readonly name: string;
+  readonly badge: string;
+  readonly catalystItemIds: readonly string[];
+  readonly positiveDesc: string;
+  readonly negativeDesc: string;
+  readonly durableMul?: number;
+  readonly tempBuff?: number;
+  readonly rangeBonus?: number;
+  readonly extraMoistDrainPerHour?: number;
+  readonly weaponDamageMul?: number;
+  readonly ignoresCarapace?: boolean;
+  readonly onHitPoisonTurns?: number;
+  readonly onHitPoisonRatio?: number;
+  readonly actionTimeMul?: number;
+  readonly staminaAndTravelMul?: number;
+  readonly armorReductionPenaltyPct?: number;
+  readonly victoryHealMaxHpRatio?: number;
+  readonly sleepSanMul?: number;
+}
+
+export interface CatalogMonsterEcologyDef {
+  readonly id: string;
+  readonly name: string;
+  readonly icon: string;
+  readonly resistDesc: string;
+  readonly weaknessDesc: string;
+  readonly weaknessDamageMul: number;
+  readonly weakToAffixIds?: readonly string[];
+  readonly weakToItemTag?: RemixItemTag;
+  readonly weakToWeaponType?: 'melee' | 'shoot' | 'magic';
+  readonly weakToRangeAdvantage?: boolean;
+  readonly rangedResistMul?: number;
+  readonly closeDodgeResistMul?: number;
+  readonly onHitChillTempDelta?: number;
+  readonly lowHpEnrageThreshold?: number;
+  readonly lowHpEnrageDmgMul?: number;
+  readonly distanceStartDelta?: number;
+}
+
+export interface CatalogRemixAssayConfig {
+  readonly requiredBuildingId?: string;
+  readonly cost: Readonly<Record<string, number>>;
+  readonly timeHours: number;
+}
+
+export interface CatalogRemixConfig {
+  readonly protectionDays: number;
+  readonly mutatorPickCount: number;
+  readonly mutators: readonly CatalogRemixMutatorDef[];
+  readonly potionItemIds: readonly string[];
+  readonly potionDisguises: readonly CatalogPotionDisguiseDef[];
+  readonly assay: CatalogRemixAssayConfig;
+  readonly affixes: readonly CatalogEquipmentAffixDef[];
+  readonly ecologies: readonly CatalogMonsterEcologyDef[];
+  readonly itemTags: Readonly<Record<string, readonly RemixItemTag[]>>;
+  readonly remixBaseTradeValues?: Readonly<Record<string, number>>;
+}
 
 export interface WeatherState {
   readonly type: WeatherType;
@@ -59,6 +172,8 @@ export interface CombatWeaponPreview {
   readonly rangeAdvantagePct: number;
   readonly playerDamage: number;
   readonly monsterDamage: number;
+  readonly ecologyRelation?: 'weakness' | 'resistance' | 'neutral';
+  readonly ecologyMultiplier?: number;
   readonly ammoLabel?: string;
   readonly ammoNeed?: number;
   readonly ammoHave?: number;
@@ -116,6 +231,7 @@ export interface BattleState {
   readonly monsterId: string | null;
   readonly monsterName: string | null;
   readonly prefixId: string | null;
+  readonly ecologyId?: string | null;
   readonly monsterHp: number;
   readonly monsterMaxHp: number;
   readonly monsterDamage: number;
@@ -173,6 +289,7 @@ export interface ReincarnationRecord {
 
 export interface WorldState {
   readonly schemaVersion: number;
+  readonly worldMode?: WorldMode;
   readonly seed: number;
   readonly rngState: number;
   readonly generation: number;
@@ -180,6 +297,12 @@ export interface WorldState {
   readonly reincarnationHistory?: readonly ReincarnationRecord[];
   readonly dead: boolean;
   readonly deathCause: string | null;
+
+  readonly activeMutators?: readonly string[];
+  readonly mutatorsActivatedAlerted?: boolean;
+  readonly potionDisguises?: Readonly<Record<string, string>>;
+  readonly identifiedItems?: Readonly<Record<string, boolean>>;
+  readonly regionEcologies?: Readonly<Record<string, string>>;
 
   readonly time: { readonly day: number; readonly hour: number };
   readonly startSeason: 'spring' | 'autumn';
@@ -269,6 +392,11 @@ export type DomainEvent =
   | { readonly type: 'TIME_ADVANCED'; readonly hours: number; readonly day: number; readonly hour: number; readonly isNight: boolean }
   | { readonly type: 'SEASON_CHANGED'; readonly from: Season; readonly to: Season }
   | { readonly type: 'WEATHER_CHANGED'; readonly from: WeatherType; readonly to: WeatherType; readonly label: string; readonly tempDelta: number }
+  | { readonly type: 'REMIX_MUTATORS_ACTIVATED'; readonly day: number; readonly mutatorIds: readonly string[]; readonly mutatorNames: readonly string[] }
+  | { readonly type: 'REMIX_FOOD_SPOILED'; readonly day: number; readonly spoiled: Readonly<Record<string, number>> }
+  | { readonly type: 'ITEM_IDENTIFIED'; readonly itemId: string; readonly realName: string; readonly disguiseName: string; readonly method: 'drink' | 'assay' }
+  | { readonly type: 'ITEM_FORGED_WITH_AFFIX'; readonly outputItemId: string; readonly baseItemId: string; readonly affixId: string; readonly affixName: string; readonly catalystItemId: string; readonly count: number }
+  | { readonly type: 'COMBAT_ECOLOGY_MODIFIED'; readonly ecologyId: string; readonly ecologyName: string; readonly relation: 'weakness' | 'resistance'; readonly multiplier: number }
   | { readonly type: 'FACTION_CHOSEN'; readonly factionId: string; readonly name: string; readonly lockedFactionId: string; readonly skillId: string; readonly supplyItems: Readonly<Record<string, number>> }
   | { readonly type: 'QUICK_WEAPONS_UPDATED'; readonly weaponIds: readonly string[] }
   | { readonly type: 'THEFT_RESOLVED'; readonly success: boolean; readonly loot?: Readonly<Record<string, number>>; readonly penaltyHp?: number; readonly guardMonsterId?: string }
@@ -428,6 +556,7 @@ export interface PassiveBonuses {
 
 /** Minimal read-only catalog shape needed by pure domain rules */
 export interface DomainCatalogView {
+  readonly remix?: CatalogRemixConfig;
   readonly balance: {
     readonly MAX_STATE: number;
     readonly FULL_DESC_PER_HOUR: number;
@@ -503,6 +632,7 @@ export interface DomainCatalogView {
     readonly isDrink?: boolean;
     readonly upgrade?: string;
     readonly damage?: number;
+    readonly dmgMul?: number;
     readonly durable?: number;
     readonly equipType?: string;
     readonly weaponType?: string;
@@ -526,6 +656,8 @@ export interface DomainCatalogView {
     readonly travelTimeMul?: number;
     readonly value?: number;
     readonly effect?: Readonly<Record<string, number>>;
+    readonly baseItemId?: string;
+    readonly affixId?: string;
   } | undefined;
   getPlace(id: string): CatalogPlaceDef | undefined;
   getBuilding(id: string): CatalogBuildingDef | undefined;
@@ -617,8 +749,14 @@ export function isBuildingUnlocked(state: WorldState, buildingDef: CatalogBuildi
 export function createInitialWorldState(
   seed: number,
   catalog: DomainCatalogView,
-  options?: { readonly generation?: number; readonly startSeason?: 'spring' | 'autumn' }
+  options?: {
+    readonly generation?: number;
+    readonly startSeason?: 'spring' | 'autumn';
+    readonly worldMode?: WorldMode;
+  }
 ): WorldState {
+  const worldMode: WorldMode = options?.worldMode === 'remix' ? 'remix' : 'classic';
+  const remixFields = worldMode === 'remix' ? rollInitialRemixWorldFields(seed, catalog) : undefined;
   const startSeason = options?.startSeason ?? (seed % 2 === 0 ? 'spring' : 'autumn');
   const loadout = catalog.initialLoadout;
   const ownedSet = new Set(loadout.starterOwnedBuildings);
@@ -648,6 +786,16 @@ export function createInitialWorldState(
 
   return {
     schemaVersion: WORLD_SCHEMA_VERSION,
+    worldMode,
+    ...(remixFields
+      ? {
+          activeMutators: remixFields.activeMutators,
+          mutatorsActivatedAlerted: remixFields.mutatorsActivatedAlerted,
+          potionDisguises: remixFields.potionDisguises,
+          identifiedItems: remixFields.identifiedItems,
+          regionEcologies: remixFields.regionEcologies,
+        }
+      : {}),
     seed,
     rngState: seed >>> 0,
     generation: options?.generation ?? 0,
@@ -696,6 +844,7 @@ export function createInitialWorldState(
       monsterId: null,
       monsterName: null,
       prefixId: null,
+      ecologyId: null,
       monsterHp: 0,
       monsterMaxHp: 0,
       monsterDamage: 0,

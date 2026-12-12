@@ -11,6 +11,13 @@ import {
   type WorldState,
 } from '../state/world-state.js';
 import { addItemsToBagWithOverflow, addItemsToBox, computePassiveBonuses, consumeRequiredItems, hasRequiredItems, getTotalItemCount } from './inventory.js';
+import {
+  computeEffectiveMutatorModifiers,
+  hasRemixItemTag,
+  isRemixMode,
+  parseForgedItemId,
+  rollInitialRemixWorldFields,
+} from './remix.js';
 import { advanceTime, clampVital, getMaxState, TRAP_CYCLE_HOURS } from './time.js';
 
 function getFacilities(state: WorldState) {
@@ -23,6 +30,25 @@ function getTownProgress(state: WorldState) {
 
 function baseBuildingForChain(chainId: string): string {
   return chainId.replace(/Update$/, '');
+}
+
+function resolveTradeOfferUnitBaseValue(
+  state: WorldState,
+  itemId: string,
+  catalog: DomainCatalogView
+): number {
+  const itemDef = catalog.getItem(itemId);
+  if (!isRemixMode(state)) {
+    return itemDef?.value ?? 0;
+  }
+  const { baseItemId } = parseForgedItemId(itemId);
+  const remixFallback = catalog.remix?.remixBaseTradeValues?.[baseItemId];
+  let baseVal = itemDef?.value ?? remixFallback ?? 0;
+  if (baseVal > 0 && hasRemixItemTag(itemId, 'metal_trade', catalog)) {
+    const mutMods = computeEffectiveMutatorModifiers(state, catalog);
+    baseVal *= mutMods.metalTradeValueMul;
+  }
+  return baseVal;
 }
 
 export function upgradeBuildingChain(
@@ -451,7 +477,7 @@ export function executeTrade(
   const isCoupon = currencyId === catalog.initialLoadout.tradeCouponItemId;
   const discount = isCoupon ? (catalog.balance.TRADE_MUL ?? 0.75) : 1;
   const giveVal = Math.max(1, giveDef.value ?? 5);
-  const payVal = Math.max(1, payDef.value ?? 30);
+  const payVal = Math.max(1, resolveTradeOfferUnitBaseValue(state, currencyId, catalog) || (payDef.value ?? 30));
   const payCount = Math.max(1, Math.ceil((giveVal * qty * discount) / payVal));
 
   const consumed = consumeRequiredItems(state, { [currencyId]: payCount });
@@ -752,6 +778,24 @@ export function toggleSecurityItem(
 export function normalizeWorldState(state: WorldState, catalog: DomainCatalogView): WorldState {
   let cur = state;
 
+  // -1. Self-heal worldMode (legacy saves default cleanly to 'classic' with 0 Remix leakage)
+  if (cur.worldMode !== 'classic' && cur.worldMode !== 'remix') {
+    cur = { ...cur, worldMode: 'classic' };
+  } else if (
+    cur.worldMode === 'remix' &&
+    (!cur.activeMutators || !cur.potionDisguises || !cur.regionEcologies)
+  ) {
+    const rolled = rollInitialRemixWorldFields(cur.seed, catalog);
+    cur = {
+      ...cur,
+      activeMutators: cur.activeMutators ?? rolled.activeMutators,
+      mutatorsActivatedAlerted: cur.mutatorsActivatedAlerted ?? false,
+      potionDisguises: cur.potionDisguises ?? rolled.potionDisguises,
+      identifiedItems: cur.identifiedItems ?? {},
+      regionEcologies: cur.regionEcologies ?? rolled.regionEcologies,
+    };
+  }
+
   // 0. Self-heal legacy 4-slot saves into 6 independent EquipSlots (weapon/head/body/hand/foot/neck)
   const rawEquip = (cur.player.equip ?? {}) as Partial<Record<EquipSlot, string | null>>;
   const nextEquipMigrated: Record<EquipSlot, string | null> = {
@@ -976,8 +1020,7 @@ export function evaluateBarterOffer(
     const n = Math.floor(amt);
     if (n <= 0) continue;
     cleanOffer[itemId] = n;
-    const itemDef = catalog.getItem(itemId);
-    const baseVal = itemDef?.value ?? 0;
+    const baseVal = resolveTradeOfferUnitBaseValue(state, itemId, catalog);
     const unitVal = itemId === couponId ? (baseVal || 30) : baseVal * tradeMul;
     rawOffer += unitVal * n;
   }

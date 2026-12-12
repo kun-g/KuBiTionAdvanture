@@ -92,6 +92,12 @@ const ERROR_REASONS: Readonly<Record<string, string>> = {
   WELL_EMPTY: '水井储水量不足',
   BAG_FULL: '背包空间不足',
   INVALID_COUNT: '数量参数无效（需为 >= 1 的整数）',
+  NOT_REMIX_MODE: '该功能仅在异变挑战 (Remix) 模式下开放',
+  NOT_UNIDENTIFIED_POTION: '该物品不是未鉴定的炼金秘药',
+  ALREADY_IDENTIFIED: '该秘药已鉴定完毕，无需重复化验',
+  RECIPE_NOT_FORGEABLE: '仅武器或防具配方支持掺入锻造触媒',
+  INVALID_CATALYST: '该物品不能作为锻造触媒（请调用 query recipes 查看合法 forgingCatalysts）',
+  CATALYST_UNIDENTIFIED: '未鉴定的秘药无法直接作为锻造触媒，请先在科研台调用 identify_item 化验或试饮揭晓',
 };
 
 export function describeErrorCode(errorCode?: string, vm?: GameViewModel): string | undefined {
@@ -215,14 +221,15 @@ const AGENT_TOOLS: readonly AgentToolSpec[] = [
     ['itemId']
   ),
 
-  // Crafting, Cooking, Science & Academy Skills
+  // Crafting, Cooking, Science, Potion Assay & Academy Skills
   makeTool(
     'craft',
-    'Craft an item at a camp station (make, alchemy, or magic).',
+    'Craft an item at a camp station (make, alchemy, or magic). In Remix mode, pass optional catalystItemId on weapon/armor recipes to forge an equipment affix.',
     {
       station: { type: 'string', description: 'Crafting station', enum: ['make', 'alchemy', 'magic'] },
       recipeId: { type: 'string', description: 'Recipe / output item ID' },
       count: { type: 'number', description: 'Batch count (default 1)' },
+      catalystItemId: { type: 'string', description: 'Optional Remix forging catalyst item ID (gem, fang, feather, or identified potion)' },
     },
     ['station', 'recipeId']
   ),
@@ -237,6 +244,14 @@ const AGENT_TOOLS: readonly AgentToolSpec[] = [
     ['outputItemId']
   ),
   makeTool('research_science', 'Research a technology on the science table at camp.', { scienceId: { type: 'string', description: 'Science ID' } }, ['scienceId']),
+  makeTool(
+    'identify_item',
+    'Safely assay an owned unidentified potion on the camp Science Table in Remix mode (costs low-cost reagents and 1h without consuming the potion). Accepts disguise token like mystery_elixir_01.',
+    {
+      itemId: { type: 'string', description: 'Unidentified potion disguise token (e.g. mystery_elixir_01) or disguise name' },
+    },
+    ['itemId']
+  ),
   makeTool('learn_skill', 'Learn or upgrade one of the 16 skills at the Academy.', { skillId: { type: 'string', description: 'Skill ID' } }, ['skillId']),
 
   // Buildings & Upgrades
@@ -505,13 +520,6 @@ interface NormalizedToolInvocation {
   readonly errorReason?: string;
 }
 
-/**
- * Resolves smart parameter defaults & common LLM aliases dynamically from current ViewModel (zero hardcoded entity IDs):
- * - Default current wilderness `placeId` on `collect`, `scavenge`, `hunt`;
- * - `collect` `count` -> `times` alias and `itemId` -> `resourceId` yield matching;
- * - `plant_crop` output `itemId` -> `cropId` matching;
- * - `upgrade_building_chain` `buildingId` / `chainId` -> next `chainId + nextUpgradeId` auto-resolution (with explicit error for non-upgradable buildings).
- */
 function normalizeSmartToolArgs(
   toolName: string,
   args: Record<string, unknown>,
@@ -580,12 +588,19 @@ function normalizeSmartToolArgs(
     return { ok: true, normalizedArgs: { ...args, cropId: rawCrop } };
   }
 
+  if (toolName === 'identify_item') {
+    const rawItem = String(args.itemId ?? args.token ?? args.recipeId ?? '').trim();
+    if (!rawItem && vm.remix && vm.remix.assay.candidates.length > 0) {
+      return { ok: true, normalizedArgs: { ...args, itemId: vm.remix.assay.candidates[0]!.publicId } };
+    }
+    return { ok: true, normalizedArgs: { ...args, itemId: rawItem } };
+  }
+
   if (toolName === 'upgrade_building_chain') {
     const rawBld = String(args.buildingId ?? '').trim();
     const rawChain = String(args.chainId ?? '').trim();
     const rawUpg = String(args.upgradeId ?? '').trim();
 
-    // 1. If caller gave a concrete nextUpgradeId (possibly omitting chainId or putting baseBuildingId in chainId)
     if (rawUpg) {
       const byNextUpg = vm.upgrades.find((u) => u.nextUpgrade?.upgradeId === rawUpg);
       if (byNextUpg && (!rawChain || rawChain === byNextUpg.baseBuildingId || rawChain === byNextUpg.chainId)) {
@@ -600,7 +615,6 @@ function normalizeSmartToolArgs(
       }
     }
 
-    // 2. Check if caller passed buildingId or chainId (or put buildingId/chainId inside upgradeId)
     const candidates = [rawChain, rawBld, rawUpg].filter(Boolean);
     for (const cand of candidates) {
       const chain = vm.upgrades.find((u) => u.chainId === cand || u.baseBuildingId === cand);
@@ -623,7 +637,6 @@ function normalizeSmartToolArgs(
       }
     }
 
-    // 3. Check if caller attempted to upgrade a one-time building that has no upgrade chain
     for (const cand of candidates) {
       const nonUpgradable = vm.camp.find((b) => !b.hasUpgradeChain && b.buildingId === cand);
       if (nonUpgradable) {
@@ -639,7 +652,6 @@ function normalizeSmartToolArgs(
       }
     }
 
-    // 4. Normalize baseBuildingId passed in chainId alongside an explicit upgradeId (e.g. already-owned upgradeId)
     if (rawChain) {
       const chain = vm.upgrades.find((u) => u.baseBuildingId === rawChain);
       if (chain) {
@@ -686,6 +698,7 @@ function buildCommandFromTool(toolName: string, args: Record<string, unknown>): 
         station: String(args.station ?? 'make') as 'make' | 'alchemy' | 'magic',
         recipeId: String(args.recipeId ?? ''),
         count: args.count !== undefined ? Number(args.count) : 1,
+        ...(args.catalystItemId ? { catalystItemId: String(args.catalystItemId) } : {}),
       };
     case 'cook':
       return {
@@ -696,6 +709,8 @@ function buildCommandFromTool(toolName: string, args: Record<string, unknown>): 
       };
     case 'research_science':
       return { type: 'RESEARCH_SCIENCE', scienceId: String(args.scienceId ?? '') };
+    case 'identify_item':
+      return { type: 'IDENTIFY_ITEM', itemId: String(args.itemId ?? '') };
     case 'learn_skill':
       return { type: 'LEARN_SKILL', skillId: String(args.skillId ?? '') };
     case 'build':
@@ -969,8 +984,34 @@ export function invokeAgentTool(
       hotObservation: freshHot,
     };
   }
+
+  const identifiedEv = res.events.find((e): e is Extract<typeof e, { type: 'ITEM_IDENTIFIED' }> => e.type === 'ITEM_IDENTIFIED');
+  const forgedEv = res.events.find((e): e is Extract<typeof e, { type: 'ITEM_FORGED_WITH_AFFIX' }> => e.type === 'ITEM_FORGED_WITH_AFFIX');
+  const structuredData: Record<string, unknown> | undefined = identifiedEv
+    ? {
+        identified: {
+          itemId: identifiedEv.itemId,
+          realName: identifiedEv.realName,
+          disguiseName: identifiedEv.disguiseName,
+          method: identifiedEv.method,
+        },
+      }
+    : forgedEv
+      ? {
+          forged: {
+            outputItemId: forgedEv.outputItemId,
+            baseItemId: forgedEv.baseItemId,
+            affixId: forgedEv.affixId,
+            affixName: forgedEv.affixName,
+            catalystItemId: forgedEv.catalystItemId,
+            count: forgedEv.count,
+          },
+        }
+      : undefined;
+
   return {
     ok: true,
+    ...(structuredData ? { data: structuredData } : {}),
     hotObservation: freshHot,
   };
 }

@@ -35,10 +35,26 @@ export interface HotBagItem {
   readonly name: string;
   readonly count?: number;
   readonly quantity?: string;
+  readonly unidentified?: boolean;
+  readonly affix?: string;
 }
 
 export interface HotObservation {
+  readonly worldMode?: 'classic' | 'remix';
   readonly observationMode?: ObservationMode;
+  readonly remix?: {
+    readonly gracePeriod: boolean;
+    readonly activationDay: number;
+    readonly daysUntilActivation: number;
+    readonly mutators: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+      readonly positive: string;
+      readonly negative: string;
+      readonly penaltyActive: boolean;
+    }>;
+    readonly identifiedPotions: string;
+  };
   readonly time: {
     readonly day: number;
     readonly hour: number;
@@ -120,6 +136,7 @@ function describeResourceAbundance(remaining: number, cap: number): string {
 /**
  * Builds a compact, scene-cropped Hot Observation (~300-600 tokens) for LLM / MCP / Gym Agents.
  * Default (`numeric` + perturbations off) returns 100% pure exact values.
+ * In Remix mode, unidentified potions strictly expose ONLY their masked disguise token (`mystery_elixir_XX`) and disguise name.
  */
 export function buildHotObservation(
   vm: GameViewModel,
@@ -141,6 +158,15 @@ export function buildHotObservation(
     equipSummary[s.slot] = s.item ? `${s.item.itemId}(${s.item.name})` : null;
   }
 
+  const activeEco = vm.remix?.activeEcology
+    ? {
+        id: vm.remix.activeEcology.id,
+        name: vm.remix.activeEcology.name,
+        resist: vm.remix.activeEcology.resistDesc,
+        weakness: vm.remix.activeEcology.weaknessDesc,
+      }
+    : undefined;
+
   let focus: Record<string, unknown>;
   if (vm.battle) {
     const monsterObj: Record<string, unknown> = {
@@ -155,6 +181,7 @@ export function buildHotObservation(
       distance: vm.battle.distance ?? 0,
       isBoss: Boolean(vm.battle.isBoss),
       isElite: Boolean(vm.battle.isElite),
+      ...(activeEco ? { ecology: activeEco } : {}),
     };
     focus = {
       mode: 'battle',
@@ -175,6 +202,7 @@ export function buildHotObservation(
       maxFloor: vm.dungeon.maxFloor,
       room: vm.dungeon.roomCount,
       deepest: vm.dungeon.deepest,
+      ...(activeEco ? { ecology: activeEco } : {}),
       availableActions: ['next_room', 'next_stair', 'leave', 'boss'],
     };
   } else {
@@ -221,6 +249,16 @@ export function buildHotObservation(
         },
         canSleep: vm.sleepSummary.canSleep,
         marketUnlocked: vm.market.unlocked,
+        ...(vm.remix && vm.remix.assay.candidates.length > 0
+          ? {
+              assayCandidates: vm.remix.assay.candidates.map((c) => ({
+                itemId: c.publicId,
+                name: c.disguiseName,
+                count: c.count,
+                canAssay: c.canAssay,
+              })),
+            }
+          : {}),
         ...(vm.market.unlocked
           ? {
               marketPreview: vm.market.trades.slice(0, 6).map((t) => ({
@@ -238,6 +276,7 @@ export function buildHotObservation(
         placeId: vm.scene.placeId,
         placeName: vm.scene.placeName,
         returnHomeHours: vm.scene.returnHomeHours,
+        ...(activeEco ? { ecology: activeEco } : {}),
         resources: vm.placeResources.map((r) => ({
           id: r.resourceId,
           name: r.name,
@@ -294,7 +333,25 @@ export function buildHotObservation(
     bagLoadRatio >= 1 ? '背包已满' : bagLoadRatio >= 0.75 ? '接近满载' : bagLoadRatio >= 0.35 ? '半载尚有余位' : '空间宽裕';
 
   return {
+    ...(vm.worldMode === 'remix' ? { worldMode: 'remix' as const } : {}),
     ...(isNarrative ? { observationMode: 'narrative' as const } : {}),
+    ...(vm.remix
+      ? {
+          remix: {
+            gracePeriod: vm.remix.gracePeriod,
+            activationDay: vm.remix.activationDay,
+            daysUntilActivation: vm.remix.daysUntilActivation,
+            mutators: vm.remix.mutators.map((m) => ({
+              id: m.id,
+              name: m.name,
+              positive: m.positiveLabel,
+              negative: m.negativeLabel,
+              penaltyActive: m.penaltyActive,
+            })),
+            identifiedPotions: `${vm.remix.identifiedCount}/${vm.remix.totalPotions}`,
+          },
+        }
+      : {}),
     time: {
       day: vm.clock.day,
       hour: Math.floor(vm.clock.hour),
@@ -316,15 +373,22 @@ export function buildHotObservation(
     },
     bag: {
       ...(isNarrative ? { loadDesc } : { used: vm.bag.used, capacity: vm.bag.capacity }),
-      items: vm.bag.items.map((i) =>
-        isNarrative ? { id: i.itemId, name: i.name, quantity: describeQuantityFuzzy(i.count) } : { id: i.itemId, name: i.name, count: i.count }
-      ),
+      items: vm.bag.items.map((i) => ({
+        id: i.itemId,
+        name: i.name,
+        ...(isNarrative ? { quantity: describeQuantityFuzzy(i.count) } : { count: i.count }),
+        ...(i.unidentified ? { unidentified: true } : {}),
+        ...(i.affixBadge ? { affix: i.affixBadge } : {}),
+      })),
     },
     ...(vm.groundLoot.length > 0
       ? {
-          groundLoot: vm.groundLoot.map((g) =>
-            isNarrative ? { id: g.itemId, name: g.name, quantity: describeQuantityFuzzy(g.count) } : { id: g.itemId, name: g.name, count: g.count }
-          ),
+          groundLoot: vm.groundLoot.map((g) => ({
+            id: g.itemId,
+            name: g.name,
+            ...(isNarrative ? { quantity: describeQuantityFuzzy(g.count) } : { count: g.count }),
+            ...(g.unidentified ? { unidentified: true } : {}),
+          })),
         }
       : {}),
     focus,
@@ -339,7 +403,13 @@ export function queryColdStorage(vm: GameViewModel): Record<string, unknown> {
     accessible: vm.bigBox.accessible,
     used: vm.bigBox.used,
     capacity: vm.bigBox.capacity,
-    items: vm.bigBox.items.map((i) => ({ id: i.itemId, name: i.name, count: i.count })),
+    items: vm.bigBox.items.map((i) => ({
+      id: i.itemId,
+      name: i.name,
+      count: i.count,
+      ...(i.unidentified ? { unidentified: true } : {}),
+      ...(i.affixBadge ? { affix: i.affixBadge } : {}),
+    })),
   };
 }
 
@@ -363,10 +433,29 @@ export function queryColdRecipes(
         canCraft: r.canExecute,
         timeHours: r.timeCostHours,
         req: r.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
+        ...(r.unidentified ? { unidentified: true } : {}),
+        ...(r.canForgeAffix ? { canForgeAffix: true } : {}),
         ...(r.recipeIndex !== undefined ? { recipeIndex: r.recipeIndex } : {}),
       }));
   }
-  return { station, craftableOnly, recipes: out };
+  return {
+    station,
+    craftableOnly,
+    recipes: out,
+    ...(vm.remix && (station === 'all' || station === 'make' || station === 'magic')
+      ? {
+          forgingCatalysts: vm.remix.forging.catalysts.map((c) => ({
+            catalystItemId: c.catalystItemId,
+            name: c.catalystName,
+            have: c.haveCount,
+            affixId: c.affixId,
+            affix: c.affixName,
+            pos: c.positiveDesc,
+            neg: c.negativeDesc,
+          })),
+        }
+      : {}),
+  };
 }
 
 export function queryColdTechAndSkills(vm: GameViewModel): Record<string, unknown> {
@@ -409,6 +498,16 @@ export function queryColdPlaces(vm: GameViewModel): Record<string, unknown> {
         visited: p.visited,
         travelHours: p.timeNeed,
         resourceSummary: p.resourceSummary,
+        ...(p.ecology
+          ? {
+              ecology: {
+                id: p.ecology.id,
+                name: p.ecology.name,
+                resist: p.ecology.resistDesc,
+                weakness: p.ecology.weaknessDesc,
+              },
+            }
+          : {}),
       })),
   };
 }
@@ -455,5 +554,20 @@ export function queryColdFacilities(vm: GameViewModel): Record<string, unknown> 
       require: al.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
       canStart: al.canStart,
     })),
+    ...(vm.remix
+      ? {
+          assay: {
+            buildingOwned: vm.remix.assay.buildingOwned,
+            timeHours: vm.remix.assay.timeHours,
+            require: vm.remix.assay.requirements.map((q) => `${q.itemId}:${q.have}/${q.need}`),
+            candidates: vm.remix.assay.candidates.map((c) => ({
+              itemId: c.publicId,
+              name: c.disguiseName,
+              count: c.count,
+              canAssay: c.canAssay,
+            })),
+          },
+        }
+      : {}),
   };
 }

@@ -18,6 +18,15 @@ import {
   ImprovisedVerdictCard,
   type ImprovisedResolvedEvent,
 } from './ImprovisedTacticsBench.js';
+import {
+  checkCatalystStockSufficient,
+  RemixCatalystForgingBar,
+  RemixEcologyBanner,
+  RemixScienceAssayPanel,
+  RemixTacticalDrawer,
+  RemixTopMutatorCapsules,
+  resolveSelectedCatalyst,
+} from './RemixHudWidgets.js';
 
 interface Props {
   readonly ctx: PluginContext;
@@ -98,6 +107,8 @@ export function Renderer2DView({
   const [barterOffers, setBarterOffers] = useState<Record<string, number>>({});
   const [selectedStationRecipeId, setSelectedStationRecipeId] = useState<string | null>(null);
   const [batchCount, setBatchCount] = useState<number>(1);
+  const [remixPanelOpen, setRemixPanelOpen] = useState<boolean>(false);
+  const [selectedCatalystId, setSelectedCatalystId] = useState<string>('');
   const [sleepHoursInput, setSleepHoursInput] = useState<number>(6);
   const [activeProgress, setActiveProgress] = useState<{ label: string; hours: number; pct: number } | null>(null);
   const progressCommitRef = useRef<(() => void) | null>(null);
@@ -139,6 +150,21 @@ export function Renderer2DView({
           const scaled = rec.requirements.map((q) => ({ name: q.name, have: q.have, need: q.need * n }));
           return { ok: false, reason: formatMissingReqs(scaled) };
         }
+        if (cmd.catalystItemId) {
+          const cat = resolveSelectedCatalyst(curVm, rec, cmd.catalystItemId);
+          if (!cat) return { ok: false, reason: '所选触媒不可用（未鉴定秘药需先揭晓后方可作为触媒）' };
+          const stock = checkCatalystStockSufficient(rec, cat, n);
+          if (!stock.ok) {
+            return { ok: false, reason: `触媒不足（${cat.catalystName} 缺 ${stock.totalNeed - cat.haveCount}）` };
+          }
+        }
+        return { ok: true };
+      }
+      case 'IDENTIFY_ITEM': {
+        if (curVm.worldMode !== 'remix' || !curVm.remix) return { ok: false, reason: '仅异变挑战模式支持秘药化验' };
+        const cand = curVm.remix.assay.candidates.find((c) => c.publicId === cmd.itemId);
+        if (!cand) return { ok: false, reason: '未找到待化验的未知药剂' };
+        if (!cand.canAssay) return { ok: false, reason: cand.disabledReason ?? '当前无法进行试剂化验' };
         return { ok: true };
       }
       case 'RESEARCH_SCIENCE': {
@@ -265,6 +291,8 @@ export function Renderer2DView({
         const rec = curVm.studio.science.find((r) => r.id === cmd.scienceId);
         return rec?.timeCostHours ?? 2;
       }
+      case 'IDENTIFY_ITEM':
+        return curVm.remix?.assay.timeHours ?? 1;
       case 'COOK_RECIPE': {
         const rec = (cmd.recipeIndex !== undefined ? curVm.studio.cook.find((r) => r.recipeIndex === cmd.recipeIndex) : undefined) ?? curVm.studio.cook.find((r) => r.id === cmd.outputItemId);
         const unit = rec?.timeCostHours ?? 1;
@@ -517,6 +545,11 @@ export function Renderer2DView({
             >
               {t('vital.temp')} {vm.clock.tempStatus.label}
             </span>
+            <RemixTopMutatorCapsules
+              vm={vm}
+              expanded={remixPanelOpen}
+              onToggle={() => setRemixPanelOpen((prev) => !prev)}
+            />
           </div>
           <div className="kr2d-bars">
             {([
@@ -542,6 +575,11 @@ export function Renderer2DView({
             })}
           </div>
         </div>
+        <RemixTacticalDrawer
+          vm={vm}
+          expanded={remixPanelOpen}
+          onClose={() => setRemixPanelOpen(false)}
+        />
 
         <div className="kr2d-tabs desktop-only" style={{ justifyContent: 'space-between', alignItems: 'center', padding: '6px 12px' }}>
           <div style={{ fontSize: 12.5, fontWeight: 600, color: '#F2EDE4' }}>
@@ -685,7 +723,7 @@ export function Renderer2DView({
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 6 }}>
                       {vm.character.slots.map((s) => {
-                        const icon = s.item ? artManifest.resolveItemIcon(s.item.itemId) : undefined;
+                        const icon = s.item ? artManifest.resolveItemIcon(s.item.iconKey ?? s.item.itemId) : undefined;
                         return (
                           <div
                             key={s.slot}
@@ -914,9 +952,14 @@ export function Renderer2DView({
                       backdropFilter: 'blur(3px)',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
                       <span style={{ fontSize: 12, fontWeight: 700, color: '#FDE68A' }}>🧭 {vm.scene.placeName} · 实景探索</span>
                     </div>
+                    {vm.worldMode === 'remix' && vm.placeExploration.ecology && (
+                      <div style={{ marginBottom: 6 }}>
+                        <RemixEcologyBanner ecology={vm.placeExploration.ecology} compact />
+                      </div>
+                    )}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: 6 }}>
                       {vm.placeResources.map((r) => (
                         <div
@@ -1138,8 +1181,8 @@ export function Renderer2DView({
                             fontSize: 11.5,
                           }}
                         >
-                          {artManifest.resolveItemIcon(g.itemId) && (
-                            <img src={artManifest.resolveItemIcon(g.itemId)!} alt={g.name} style={{ width: 20, height: 20, objectFit: 'contain' }} />
+                          {artManifest.resolveItemIcon(g.iconKey ?? g.itemId) && (
+                            <img src={artManifest.resolveItemIcon(g.iconKey ?? g.itemId)!} alt={g.name} style={{ width: 20, height: 20, objectFit: 'contain' }} />
                           )}
                           <span>{g.name} <strong style={{ color: '#4ADE80' }}>×{g.count}</strong></span>
                           <button
@@ -1708,7 +1751,7 @@ export function Renderer2DView({
                           <div style={{ fontSize: 12, color: '#A69C8E' }}>大箱子为空，可在右侧背包存入物资。</div>
                         ) : (
                           vm.bigBox.items.map((it) => {
-                            const icon = artManifest.resolveItemIcon(it.itemId);
+                            const icon = artManifest.resolveItemIcon(it.iconKey ?? it.itemId);
                             return (
                               <div
                                 key={it.itemId}
@@ -1935,12 +1978,27 @@ export function Renderer2DView({
                       ? (filteredRecipes.find((r) => r.recipeKey === selectedStationRecipeId) ?? filteredRecipes[0] ?? null)
                       : null;
                     const safeCount = Math.max(1, Math.floor(batchCount || 1));
+                    const activeCatalyst = resolveSelectedCatalyst(vm, activeRec, selectedCatalystId);
+                    const catalystStock = activeRec ? checkCatalystStockSufficient(activeRec, activeCatalyst, safeCount) : { ok: true, totalNeed: 0 };
                     const batchTotalHours = activeRec ? Math.max(0.1, Math.round(activeRec.timeCostHours * safeCount * 100) / 100) : 0;
-                    const batchCanExec = Boolean(activeRec && activeRec.unlocked && activeRec.canExecute && safeCount >= 1 && safeCount <= activeRec.maxCraftable);
+                    const batchCanExec = Boolean(
+                      activeRec &&
+                      activeRec.unlocked &&
+                      activeRec.canExecute &&
+                      safeCount >= 1 &&
+                      safeCount <= activeRec.maxCraftable &&
+                      catalystStock.ok
+                    );
                     const batchCommand: GameCommand | null = activeRec
                       ? stationKey === 'cook'
                         ? { type: 'COOK_RECIPE', outputItemId: activeRec.id, count: safeCount, ...(activeRec.recipeIndex !== undefined ? { recipeIndex: activeRec.recipeIndex } : {}) }
-                        : { type: 'CRAFT_ITEM', station: stationKey as 'make' | 'alchemy' | 'magic', recipeId: activeRec.id, count: safeCount }
+                        : {
+                            type: 'CRAFT_ITEM',
+                            station: stationKey as 'make' | 'alchemy' | 'magic',
+                            recipeId: activeRec.id,
+                            count: safeCount,
+                            ...(activeCatalyst ? { catalystItemId: activeCatalyst.catalystItemId } : {}),
+                          }
                       : null;
 
                     return (
@@ -1964,7 +2022,7 @@ export function Renderer2DView({
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}>
                               {filteredRecipes.slice(0, 60).map((r) => {
                                 const isSel = activeRec?.recipeKey === r.recipeKey;
-                                const icon = artManifest.resolveItemIcon(r.id);
+                                const icon = (r.iconKey ? artManifest.resolveItemIcon(r.iconKey) : undefined) ?? artManifest.resolveItemIcon(r.id);
                                 return (
                                   <div
                                     key={r.recipeKey}
@@ -2048,9 +2106,9 @@ export function Renderer2DView({
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                     <span style={{ fontSize: 11, color: '#A69C8E' }}>清单</span>
-                                    {artManifest.resolveItemIcon(activeRec.id) && (
+                                    {((activeRec.iconKey ? artManifest.resolveItemIcon(activeRec.iconKey) : undefined) ?? artManifest.resolveItemIcon(activeRec.id)) && (
                                       <img
-                                        src={artManifest.resolveItemIcon(activeRec.id)}
+                                        src={(activeRec.iconKey ? artManifest.resolveItemIcon(activeRec.iconKey) : undefined) ?? artManifest.resolveItemIcon(activeRec.id)}
                                         alt={activeRec.name}
                                         style={{ width: 22, height: 22, objectFit: 'contain', flexShrink: 0 }}
                                       />
@@ -2126,6 +2184,16 @@ export function Renderer2DView({
                                   </div>
                                 </div>
 
+                                {activeRec.canForgeAffix && (
+                                  <RemixCatalystForgingBar
+                                    vm={vm}
+                                    recipe={activeRec}
+                                    batchCount={safeCount}
+                                    selectedCatalystId={selectedCatalystId}
+                                    onSelectCatalyst={setSelectedCatalystId}
+                                  />
+                                )}
+
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                                   <div style={{ fontSize: 11.5, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                                     <span style={{ color: '#A69C8E' }}>总消耗：</span>
@@ -2160,6 +2228,11 @@ export function Renderer2DView({
                             const grouped = sortScienceRecipes(filteredRecipes);
                             return (
                               <>
+                                <RemixScienceAssayPanel
+                                  vm={vm}
+                                  manifest={artManifest}
+                                  onDispatch={dispatchWithFeedback}
+                                />
                                 {grouped.pending.map((r) => (
                                   <div className="kr2d-row" key={r.id}>
                                     <div>
@@ -2284,6 +2357,9 @@ export function Renderer2DView({
 
         {vm.battle && vm.combatPreview && (
           <div style={{ padding: '10px 14px', borderTop: '1px solid #4A3832', background: '#181412', display: 'flex', flexDirection: 'column', gap: 7 }}>
+            {vm.worldMode === 'remix' && vm.remix?.activeEcology && (
+              <RemixEcologyBanner ecology={vm.remix.activeEcology} />
+            )}
             {vm.combatPreview.weapons.slice(0, 2).map((w, idx) => (
               <div key={`slot-${idx}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', borderRadius: 8, background: '#211C19', border: '1px solid #3B322C' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -2311,6 +2387,38 @@ export function Renderer2DView({
                   <span style={{ fontSize: 12, color: '#FDE68A', fontWeight: 600 }}>
                     {w.playerDamage} vs {w.monsterDamage}
                   </span>
+                  {vm.worldMode === 'remix' && w.ecologyRelation === 'weakness' && (
+                    <span
+                      data-combat-ecology-relation="weakness"
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        padding: '1px 6px',
+                        borderRadius: 999,
+                        background: 'rgba(20, 83, 45, 0.42)',
+                        border: '1px solid rgba(74, 222, 128, 0.45)',
+                        color: '#86EFAC',
+                      }}
+                    >
+                      🎯 弱点克制 ×{w.ecologyMultiplier ?? 1.35}
+                    </span>
+                  )}
+                  {vm.worldMode === 'remix' && w.ecologyRelation === 'resistance' && (
+                    <span
+                      data-combat-ecology-relation="resistance"
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        padding: '1px 6px',
+                        borderRadius: 999,
+                        background: 'rgba(127, 29, 29, 0.45)',
+                        border: '1px solid rgba(248, 113, 113, 0.45)',
+                        color: '#FECACA',
+                      }}
+                    >
+                      🛡️ 生态抗性 ×{w.ecologyMultiplier ?? 0.65}
+                    </span>
+                  )}
                   {w.ammoLabel && (
                     <span style={{ fontSize: 11, fontWeight: 600, color: (w.ammoHave ?? 0) >= (w.ammoNeed ?? 1) ? '#93C5FD' : '#F87171' }}>
                       {w.ammoLabel} {w.ammoNeed ?? 1}/{w.ammoHave ?? 0}
@@ -2770,6 +2878,13 @@ export function Renderer2DView({
                 placeholder="搜索配方或科技名称..."
                 style={{ width: '100%', boxSizing: 'border-box', padding: '6px 9px', marginBottom: 8, background: '#151412', color: '#F2EDE4', border: '1px solid #36312B', borderRadius: 6, fontSize: 12 }}
               />
+              {studioTab === 'science' && (
+                <RemixScienceAssayPanel
+                  vm={vm}
+                  manifest={artManifest}
+                  onDispatch={dispatchWithFeedback}
+                />
+              )}
               {studioItems.length === 0 ? (
                 <div className="kr2d-empty">暂无已解锁的配方，请先建造对应工坊或研发前置科技。</div>
               ) : (
@@ -3303,9 +3418,9 @@ export function Renderer2DView({
                     >
                       {item.equipped && <span className="kr2d-bag-equipped" title="已装备" />}
                       <div className="kr2d-bag-icon-wrap">
-                        {artManifest.resolveItemIcon(item.itemId) ? (
+                        {artManifest.resolveItemIcon(item.iconKey ?? item.itemId) ? (
                           <img
-                            src={artManifest.resolveItemIcon(item.itemId)!}
+                            src={artManifest.resolveItemIcon(item.iconKey ?? item.itemId)!}
                             alt={item.name}
                             className="kr2d-bag-icon"
                           />
@@ -3497,6 +3612,21 @@ export function Renderer2DView({
                             {pill.label}
                           </span>
                         ))}
+                      </div>
+                    )}
+                    {selectedBagItem.identifiedFromDisguise && (
+                      <div style={{ fontSize: 11, color: '#C4B5FD', marginBottom: 4 }}>
+                        🧪 本局已揭晓秘药（原伪装：{selectedBagItem.identifiedFromDisguise}）
+                      </div>
+                    )}
+                    {selectedBagItem.affixBadge && (
+                      <div style={{ fontSize: 11, marginBottom: 5, padding: '4px 7px', borderRadius: 6, background: 'rgba(88, 28, 135, 0.18)', border: '1px solid #6B21A8', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {selectedBagItem.affixPositiveDesc && (
+                          <span style={{ color: '#4ADE80' }}>✦ {selectedBagItem.affixBadge}增益：{selectedBagItem.affixPositiveDesc}</span>
+                        )}
+                        {selectedBagItem.affixNegativeDesc && (
+                          <span style={{ color: '#FCA5A5' }}>✦ {selectedBagItem.affixBadge}代价：{selectedBagItem.affixNegativeDesc}</span>
+                        )}
                       </div>
                     )}
                     <div style={{ fontSize: 12, color: '#D6CFC2', lineHeight: 1.5 }}>

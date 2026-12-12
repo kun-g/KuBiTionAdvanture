@@ -349,17 +349,6 @@ function makePlainEntry(params: {
   };
 }
 
-/**
- * Aggregates all DomainEvents emitted during a single GameCommand transaction into:
- * 1) At most one synthesized, subject-clear main action narrative entry (merging cross-container item costs/gains
- *    and attaching elapsed hours as a compact `· X.Xh` suffix instead of spamming standalone `时间流逝` lines);
- * 2) Optional combat outcome or ambush entries;
- * 3) Independent top-priority `alert` entries for passive world/crisis events (`ROBBER_RAIDED`, `ITEM_BROKEN`,
- *    `WEATHER_CHANGED`, `SEASON_CHANGED`, `ELITE_ENCOUNTERED`, `BOSS_DEFEATED`, `RESOURCES_REGENERATED`, `PLAYER_DIED`).
- *
- * Returned array is ordered **newest-first** (matching UI top-of-list = most recent causal consequence/alert,
- * sitting directly above the action that triggered it).
- */
 export function aggregateCommandLogs(
   command: GameCommand | undefined,
   events: readonly DomainEvent[],
@@ -392,6 +381,9 @@ export function aggregateCommandLogs(
   let eventBlockedEv: Extract<DomainEvent, { type: 'EVENT_BLOCKED_DIALOG' }> | undefined;
   let eventResolvedEv: Extract<DomainEvent, { type: 'EVENT_RESOLVED' }> | undefined;
   let improvisedResolvedEv: Extract<DomainEvent, { type: 'IMPROVISED_TACTIC_RESOLVED' }> | undefined;
+  let itemIdentifiedEv: Extract<DomainEvent, { type: 'ITEM_IDENTIFIED' }> | undefined;
+  let forgedAffixEv: Extract<DomainEvent, { type: 'ITEM_FORGED_WITH_AFFIX' }> | undefined;
+  let combatEcologyEv: Extract<DomainEvent, { type: 'COMBAT_ECOLOGY_MODIFIED' }> | undefined;
   let combatStartedEv: Extract<DomainEvent, { type: 'COMBAT_STARTED' }> | undefined;
   let combatEndedEv: Extract<DomainEvent, { type: 'COMBAT_ENDED' }> | undefined;
   let skillLearnedEv: Extract<DomainEvent, { type: 'SKILL_LEARNED' }> | undefined;
@@ -466,6 +458,25 @@ export function aggregateCommandLogs(
       case 'IMPROVISED_TACTIC_RESOLVED':
         improvisedResolvedEv = ev;
         break;
+      case 'ITEM_IDENTIFIED':
+        itemIdentifiedEv = ev;
+        if (ev.method === 'drink') {
+          alertsChronological.push(
+            makePlainEntry({
+              text: `🧪 试药揭晓：「${ev.disguiseName}」实为【${ev.realName}】（本局同类秘药已永久解锁真实名称与属性）！`,
+              category: 'alert',
+              tone: 'gain',
+              time,
+            })
+          );
+        }
+        break;
+      case 'ITEM_FORGED_WITH_AFFIX':
+        forgedAffixEv = ev;
+        break;
+      case 'COMBAT_ECOLOGY_MODIFIED':
+        combatEcologyEv = ev;
+        break;
       case 'COMBAT_STARTED':
         combatStartedEv = ev;
         break;
@@ -531,6 +542,28 @@ export function aggregateCommandLogs(
         break;
 
       // --- Independent World & Crisis Alerts ---
+      case 'REMIX_MUTATORS_ACTIVATED':
+        alertsChronological.push(
+          makePlainEntry({
+            text: `⚠️ 异变灾变降临（第 ${ev.day} 日）：世界法则「${ev.mutatorNames.join(' · ')}」负面压力已全面激活！`,
+            category: 'alert',
+            tone: 'danger',
+            time,
+          })
+        );
+        break;
+      case 'REMIX_FOOD_SPOILED': {
+        const spoiledStr = formatItemMap(ev.spoiled, lookup);
+        alertsChronological.push(
+          makePlainEntry({
+            text: `🍄 潮湿霉变：跨天存放的熟食发生霉变损耗（损失 ${spoiledStr || '部分熟食'}）`,
+            category: 'alert',
+            tone: 'warn',
+            time,
+          })
+        );
+        break;
+      }
       case 'SEASON_CHANGED':
         alertsChronological.push(
           makePlainEntry({
@@ -687,6 +720,15 @@ export function aggregateCommandLogs(
         break;
       }
       case 'CRAFT_ITEM': {
+        if (forgedAffixEv) {
+          mainEntry = makePlainEntry({
+            text: `🔮 触媒锻造：注入「${resolveName(forgedAffixEv.catalystItemId, lookup)}」打造出 ${resolveName(forgedAffixEv.outputItemId, lookup)} ×${forgedAffixEv.count}${costTimeTail}`,
+            category: 'production',
+            tone: 'gain',
+            time,
+          });
+          break;
+        }
         const stationLabel =
           command.station === 'alchemy' ? '炼金' : command.station === 'magic' ? '秘术' : '制造';
         mainEntry = makeFoldEntry({
@@ -706,6 +748,24 @@ export function aggregateCommandLogs(
             nameLookup: lookup,
           },
         });
+        break;
+      }
+      case 'IDENTIFY_ITEM': {
+        if (itemIdentifiedEv) {
+          mainEntry = makePlainEntry({
+            text: `🧪 试剂化验：「${itemIdentifiedEv.disguiseName}」鉴定揭晓为【${itemIdentifiedEv.realName}】${costTimeTail}`,
+            category: 'production',
+            tone: 'gain',
+            time,
+          });
+        } else {
+          mainEntry = makePlainEntry({
+            text: `🧪 试剂化验：鉴定完成${costTimeTail}`,
+            category: 'production',
+            tone: 'gain',
+            time,
+          });
+        }
         break;
       }
       case 'COLLECT_RESOURCE': {
@@ -1257,7 +1317,7 @@ export function aggregateCommandLogs(
 
         const parts: string[] = [];
         if (command.action === 'use_item') {
-          const itemName = resolveName(command.itemId, lookup);
+          const itemName = itemIdentifiedEv?.realName ?? resolveName(command.itemId, lookup);
           const vStr = formatVitalDelta(vitalsDelta);
           parts.push(`使用 ${itemName}${vStr ? `（${vStr}）` : ''}`);
         }
@@ -1266,7 +1326,12 @@ export function aggregateCommandLogs(
           parts.push(`拉近距离至 ${lastDist}`);
         }
         if (playerDmg > 0) {
-          parts.push(`对 ${enemyName} 造成 ${playerDmg} 伤害`);
+          const ecoTag = combatEcologyEv
+            ? combatEcologyEv.relation === 'weakness'
+              ? ` [弱点克制·${combatEcologyEv.ecologyName} ×${combatEcologyEv.multiplier}]`
+              : ` [生态抗性·${combatEcologyEv.ecologyName} ×${combatEcologyEv.multiplier}]`
+            : '';
+          parts.push(`对 ${enemyName} 造成 ${playerDmg} 伤害${ecoTag}`);
         }
         if (poisonDmg > 0) {
           parts.push(`毒素追加 ${poisonDmg} 伤害`);
@@ -1282,7 +1347,6 @@ export function aggregateCommandLogs(
           parts.push(`受反击 ${enemyDmg} 伤害`);
         }
 
-        // Only build a clash line if something happened before combat ended (e.g. skip empty flee clash when fled immediately)
         if (parts.length > 0) {
           const ammoNote = command.action === 'attack' && consumedStr ? `（耗：${consumedStr}）` : '';
           const clashTone: LogEntry['tone'] =
@@ -1514,7 +1578,6 @@ export function aggregateCommandLogs(
       }
     }
   } else {
-    // Fallback when command is omitted: synthesize any non-alert residual events cleanly without TIME_ADVANCED spam
     const consumedStr = formatItemMap(consumed, lookup);
     const gainStr = formatGainAndOverflow(gained, overflow, lookup, '获得 ');
     const vitalStr = formatVitalDelta(vitalsDelta);
@@ -1532,15 +1595,12 @@ export function aggregateCommandLogs(
     }
   }
 
-  // Chronological sequence within this transaction:
-  // 1) mainEntry -> 2) secondaryChronological (ambush / combat resolution) -> 3) alertsChronological (crisis / weather / raid / death)
   const chronological: AggregatedLogEntry[] = [
     ...(mainEntry ? [mainEntry] : []),
     ...secondaryChronological,
     ...alertsChronological,
   ];
 
-  // Return newest-first so index 0 is the latest causal consequence/alert sitting directly above the triggering action
   return chronological.reverse();
 }
 
@@ -1576,11 +1636,6 @@ function mergeTwoFoldEntries(
   };
 }
 
-/**
- * Prepends a newest-first batch produced by `aggregateCommandLogs` onto an existing newest-first log history,
- * automatically folding consecutive same-day entries that share a non-empty `mergeKey` (unless separated by an alert
- * or another action) and capping history at `maxEntries` (default 200).
- */
 export function prependAggregatedLogs(
   prevNewestFirst: readonly AggregatedLogEntry[],
   newBatchNewestFirst: readonly AggregatedLogEntry[],
@@ -1590,7 +1645,6 @@ export function prependAggregatedLogs(
     return prevNewestFirst.slice(0, maxEntries);
   }
   const stack: AggregatedLogEntry[] = [...prevNewestFirst];
-  // Process new batch in chronological order (oldest -> newest)
   const chronologicalBatch = [...newBatchNewestFirst].reverse();
 
   for (const incoming of chronologicalBatch) {
@@ -1619,6 +1673,37 @@ export function formatEventLog(
       return {
         text: `时间流逝 ${ev.hours} 小时（第 ${ev.day} 日 ${String(Math.floor(ev.hour)).padStart(2, '0')}:00）`,
         tone: 'info',
+      };
+    case 'REMIX_MUTATORS_ACTIVATED':
+      return {
+        text: `⚠️ 异变灾变降临（第 ${ev.day} 日）：世界法则「${ev.mutatorNames.join(' · ')}」负面压力已全面激活！`,
+        tone: 'danger',
+      };
+    case 'REMIX_FOOD_SPOILED':
+      return {
+        text: `🍄 潮湿霉变：跨天存放的熟食发生霉变损耗（损失 ${formatItemMap(ev.spoiled, nameLookup)}）`,
+        tone: 'warn',
+      };
+    case 'ITEM_IDENTIFIED':
+      return {
+        text:
+          ev.method === 'assay'
+            ? `🧪 试剂化验：「${ev.disguiseName}」鉴定揭晓为【${ev.realName}】`
+            : `🧪 试药揭晓：「${ev.disguiseName}」实为【${ev.realName}】！`,
+        tone: 'gain',
+      };
+    case 'ITEM_FORGED_WITH_AFFIX':
+      return {
+        text: `🔮 触媒锻造：注入「${resolveName(ev.catalystItemId, nameLookup)}」打造出 ${resolveName(ev.outputItemId, nameLookup)} ×${ev.count}`,
+        tone: 'gain',
+      };
+    case 'COMBAT_ECOLOGY_MODIFIED':
+      return {
+        text:
+          ev.relation === 'weakness'
+            ? `⚡ 弱点克制（${ev.ecologyName}）：伤害 ×${ev.multiplier}`
+            : `🛡️ 生态抗性（${ev.ecologyName}）：伤害 ×${ev.multiplier}`,
+        tone: ev.relation === 'weakness' ? 'gain' : 'warn',
       };
     case 'WEATHER_CHANGED':
       return {
@@ -1806,6 +1891,12 @@ export function formatEventLog(
           tone: 'gain',
         };
       }
+      if (ev.reason === 'affix_bloodthirst' && deltaText) {
+        return {
+          text: `🩸 嗜血狂战回复（${deltaText}）`,
+          tone: 'gain',
+        };
+      }
       return null;
     }
     case 'IMPROVISED_TACTIC_RESOLVED': {
@@ -1843,11 +1934,6 @@ export function formatEventLog(
   }
 }
 
-/**
- * Formats a batch of DomainEvents into concise, high-density Chinese transactional log lines for Agent `hotObservation.recentLogs`.
- * When `vm` (and optional `command`) is provided, reuses `aggregateCommandLogs` in chronological order with `[X日 HH:mm]` prefix
- * so a single action consumes 1 slot in `recentLogs` instead of 4-9 atomic fragments.
- */
 export function formatEventsForAgentLogs(
   events: readonly DomainEvent[],
   nameLookup?: Readonly<Record<string, string>>,

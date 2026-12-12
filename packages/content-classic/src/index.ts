@@ -14,6 +14,7 @@ import makeJson from './data/make.json' with { type: 'json' };
 import monstersJson from './data/monsters.json' with { type: 'json' };
 import placesJson from './data/places.json' with { type: 'json' };
 import prefixesJson from './data/prefixes.json' with { type: 'json' };
+import remixJson from './data/remix.json' with { type: 'json' };
 import scienceJson from './data/science.json' with { type: 'json' };
 import skillsJson from './data/skills.json' with { type: 'json' };
 import tradesJson from './data/trades.json' with { type: 'json' };
@@ -25,9 +26,21 @@ export { validateClassicBundle, type ClassicBundle };
 
 export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): ContentCatalogPort {
   const valid = validateClassicBundle(bundle);
+  const affixById = new Map((valid.remix?.affixes ?? []).map((a) => [a.id, a]));
+
+  function resolveBaseItem(baseKey: string) {
+    const raw = valid.items[baseKey];
+    if (!raw) return undefined;
+    if (baseKey === 'fastShoe') {
+      return { ...raw, travelTimeMul: 0.5 };
+    }
+    return raw;
+  }
+
   return {
     id,
     version: '0.32.0',
+    ...(valid.remix ? { remix: valid.remix } : {}),
     balance: valid.balance,
     initialLoadout: {
       starterBagItems: { axe: 1, water: 2, bread: 2 },
@@ -100,12 +113,48 @@ export function createCatalogFromBundle(bundle: unknown, id = 'classic-v0.32'): 
       },
     },
     getItem: (k) => {
-      const item = valid.items[k];
-      if (!item) return undefined;
-      if (k === 'fastShoe') {
-        return { ...item, travelTimeMul: 0.5 };
-      }
-      return item;
+      const direct = resolveBaseItem(k);
+      if (direct) return direct;
+      const hashIdx = k.indexOf('#');
+      if (hashIdx <= 0 || hashIdx >= k.length - 1) return undefined;
+      const baseId = k.slice(0, hashIdx);
+      const affixId = k.slice(hashIdx + 1);
+      const base = resolveBaseItem(baseId);
+      const affix = affixById.get(affixId);
+      if (!base || !affix) return undefined;
+
+      const baseDurable = base.durable ?? valid.balance.DEFAULT_EQUIP_DURABLE ?? 30;
+      const forgedDurable =
+        base.durable !== undefined || base.type === 'equip' || Boolean(base.equipType)
+          ? Math.max(1, Math.round(baseDurable * (affix.durableMul ?? 1)))
+          : undefined;
+      const forgedRange =
+        affix.rangeBonus && base.type === 'weapon'
+          ? Math.max(0, (base.range ?? 0) + affix.rangeBonus)
+          : base.range;
+      const forgedAgileInc =
+        affix.rangeBonus && base.type !== 'weapon'
+          ? ((base as { readonly agileInc?: number }).agileInc ?? 0) + affix.rangeBonus
+          : (base as { readonly agileInc?: number }).agileInc;
+      const forgedTempBuff =
+        affix.tempBuff !== undefined
+          ? (base.tempBuff ?? 0) + affix.tempBuff
+          : base.tempBuff;
+      const affixDescLine = `词缀${affix.name}：${affix.positiveDesc}；代价：${affix.negativeDesc}。`;
+
+      return {
+        ...base,
+        name: `${affix.name}${base.name}`,
+        desc: base.desc ? `${base.desc} ${affixDescLine}` : affixDescLine,
+        stackable: false,
+        maxStack: 1,
+        ...(forgedDurable !== undefined ? { durable: forgedDurable } : {}),
+        ...(forgedRange !== undefined ? { range: forgedRange } : {}),
+        ...(forgedAgileInc !== undefined ? { agileInc: forgedAgileInc } : {}),
+        ...(forgedTempBuff !== undefined ? { tempBuff: forgedTempBuff } : {}),
+        baseItemId: baseId,
+        affixId,
+      };
     },
     getPlace: (k) => valid.places[k],
     getBuilding: (k) => valid.buildings[k],
@@ -174,5 +223,6 @@ export function createClassicCatalog(): ContentCatalogPort {
     events: eventsJson,
     cook: cookJson,
     balance: balanceJson,
+    remix: remixJson,
   });
 }

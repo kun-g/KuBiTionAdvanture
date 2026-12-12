@@ -54,12 +54,13 @@ export const COMPACT_TOOL_SPECS: readonly AgentToolSpec[] = [
   ),
   makeCompactTool(
     'craft_or_cook',
-    'Craft or cook at camp stations.',
+    'Craft or cook at camp stations (optional catalystItemId for Remix affix forging).',
     {
       station: { type: 'string', enum: ['make', 'cook', 'alchemy', 'magic'] },
       recipeId: { type: 'string' },
       count: { type: 'number' },
       recipeIndex: { type: 'number' },
+      catalystItemId: { type: 'string' },
     },
     ['station', 'recipeId']
   ),
@@ -119,10 +120,11 @@ export const COMPACT_TOOL_SPECS: readonly AgentToolSpec[] = [
   ),
   makeCompactTool(
     'progression',
-    'Research science, learn skill, or reincarnate.',
+    'Research science, identify_item (Remix potion assay), learn skill, or reincarnate.',
     {
-      action: { type: 'string', enum: ['research_science', 'learn_skill', 'reincarnate'] },
+      action: { type: 'string', enum: ['research_science', 'identify_item', 'learn_skill', 'reincarnate'] },
       scienceId: { type: 'string' },
+      itemId: { type: 'string' },
       skillId: { type: 'string' },
       keepItemIds: { type: 'array', items: { type: 'string' } },
       keepSkillIds: { type: 'array', items: { type: 'string' } },
@@ -162,14 +164,14 @@ Inside run_script / skills, write async JS using ONLY the injected \`game\` obje
     - Compact:
       game.call('query', { scope: 'state'|'storage'|'recipes'|'tech_skills'|'places'|'facilities', station?, craftableOnly? })
       game.call('explore', { action: 'travel'|'return_home'|'collect'|'scavenge'|'hunt'|'take_loot', placeId?, resourceId?, times?, itemId?, count? })
-      game.call('craft_or_cook', { station: 'make'|'cook'|'alchemy'|'magic', recipeId, count? })
+      game.call('craft_or_cook', { station: 'make'|'cook'|'alchemy'|'magic', recipeId, count?, catalystItemId? })
       game.call('camp_facility', { action: 'build'|'upgrade'|'plant'|'harvest_crop'|'set_trap'|'harvest_trap'|'remove_trap'|'brew'|'harvest_brew'|'draw_water'|'toilet'|'sleep', buildingId?, chainId?, upgradeId?, cropId?, ... })
       game.call('inventory', { action: 'use'|'equip'|'unequip'|'drop'|'transfer'|'store_materials'|'store_all'|'sort'|'toggle_security'|'set_quick_weapons', itemId?, count?, ... })
       game.call('social_event', { action: 'trade'|'barter'|'feed_tramp'|'town_event'|'resolve_event'|'choose_faction'|'theft', ... })
-      game.call('progression', { action: 'research_science'|'learn_skill'|'reincarnate', ... })
+      game.call('progression', { action: 'research_science'|'identify_item'|'learn_skill'|'reincarnate', scienceId?, itemId?, skillId?, ... })
       game.call('combat', { action: 'start'|'attack'|'flee'|'use_item', ... })
       game.call('dungeon', { action: 'enter'|'next_room'|'next_stair'|'leave'|'boss' })
-    - Granular aliases also work: 'travel', 'return_home', 'collect', 'craft', 'cook', 'sleep', 'use_item', 'equip_item', 'build', 'upgrade_building_chain', 'plant_crop', 'list_facilities', 'learn_skill', 'research_science', 'combat_action', 'dungeon_step', etc.
+    - Granular aliases also work: 'travel', 'return_home', 'collect', 'craft', 'cook', 'identify_item', 'sleep', 'use_item', 'equip_item', 'build', 'upgrade_building_chain', 'plant_crop', 'list_facilities', 'learn_skill', 'research_science', 'combat_action', 'dungeon_step', etc.
   await game.runSkill(name, args?) // compose saved Voyager skills (max depth 4)
 `.trim();
 
@@ -251,6 +253,7 @@ export function resolveCompactToolCall(
         station,
         recipeId,
         ...(args.count !== undefined ? { count: args.count } : {}),
+        ...(args.catalystItemId ? { catalystItemId: args.catalystItemId } : {}),
       },
     };
   }
@@ -270,6 +273,7 @@ export function resolveCompactToolCall(
       draw_water: 'draw_well_water',
       toilet: 'use_toilet',
       sleep: 'sleep',
+      identify_item: 'identify_item',
     };
     const target = map[action];
     if (!target) {
@@ -297,6 +301,7 @@ export function resolveCompactToolCall(
       sort: 'sort_container',
       toggle_security: 'toggle_security_item',
       set_quick_weapons: 'set_quick_weapons',
+      identify_item: 'identify_item',
     };
     const target = map[action];
     if (!target) {
@@ -333,6 +338,7 @@ export function resolveCompactToolCall(
     const action = String(args.action ?? '');
     const map: Record<string, string> = {
       research_science: 'research_science',
+      identify_item: 'identify_item',
       learn_skill: 'learn_skill',
       reincarnate: 'reincarnate',
     };
@@ -340,7 +346,7 @@ export function resolveCompactToolCall(
     if (!target) {
       return {
         ok: false,
-        errorReason: `progression 参数 action 无效（收到 "${action}"，可选：research_science|learn_skill|reincarnate）`,
+        errorReason: `progression 参数 action 无效（收到 "${action}"，可选：research_science|identify_item|learn_skill|reincarnate）`,
       };
     }
     return { ok: true, targetTool: target, targetArgs: args };

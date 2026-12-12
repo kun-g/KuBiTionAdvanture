@@ -154,6 +154,7 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
       getRunMetadata(sess)
     );
     return {
+      worldMode: vm.worldMode,
       day: vm.clock.day,
       hour: Math.floor(vm.clock.hour),
       season: vm.clock.season,
@@ -170,6 +171,7 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
   function createOrReplaceSession(params: {
     readonly sessionId?: string;
     readonly seed?: string | number;
+    readonly worldMode?: 'classic' | 'remix';
     readonly scenarioId?: BenchmarkScenarioId | null;
     readonly worldState?: WorldState;
     readonly obsMode?: ObservationMode;
@@ -192,7 +194,11 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
     destroySession(sid);
 
     let seed = parseDeterministicSeed(params.seed);
-    const engine = createGameEngine({ catalog, seed });
+    const engine = createGameEngine({
+      catalog,
+      seed,
+      worldMode: params.worldMode === 'remix' ? 'remix' : 'classic',
+    });
 
     if (params.scenarioId) {
       const scState = buildScenarioWorldState(params.scenarioId, catalog);
@@ -516,18 +522,12 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           activeSessions: sessions.size,
           maxSessions,
         });
-        return;
-      }
-
-      if (req.method === 'GET' && urlObj.pathname === '/env/scenarios') {
+      } else if (req.method === 'GET' && urlObj.pathname === '/env/scenarios') {
         sendJson(res, 200, {
           ok: true,
           scenarios: listBenchmarkScenarios(),
         });
-        return;
-      }
-
-      if (req.method === 'GET' && urlObj.pathname === '/env/tools') {
+      } else if (req.method === 'GET' && urlObj.pathname === '/env/tools') {
         const rawProfile = urlObj.searchParams.get('profile') ?? 'compact';
         const profile: ToolProfile =
           rawProfile === 'granular' || rawProfile === 'codeact' ? rawProfile : 'compact';
@@ -542,10 +542,7 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           tools,
           sdkCheatsheet: CODEACT_GAME_SDK_CHEATSHEET,
         });
-        return;
-      }
-
-      if (req.method === 'POST' && urlObj.pathname === '/env/reset') {
+      } else if (req.method === 'POST' && urlObj.pathname === '/env/reset') {
         const body = await readJsonBody(req);
         const rawSc = body.scenarioId ? String(body.scenarioId) : undefined;
         if (rawSc && !isBenchmarkScenarioId(rawSc)) {
@@ -553,9 +550,15 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           return;
         }
         const scenarioId = rawSc && isBenchmarkScenarioId(rawSc) ? rawSc : null;
+        const rawMode = body.worldMode ? String(body.worldMode) : undefined;
+        if (rawMode && rawMode !== 'classic' && rawMode !== 'remix') {
+          sendJson(res, 400, { ok: false, error: `UNKNOWN_WORLD_MODE:${rawMode}` });
+          return;
+        }
         const created = createOrReplaceSession({
           sessionId: body.sessionId ? String(body.sessionId) : undefined,
           seed: body.seed as string | number | undefined,
+          worldMode: rawMode === 'remix' ? 'remix' : 'classic',
           scenarioId,
           worldState: body.saveState as WorldState | undefined,
           obsMode: body.obsMode === 'narrative' ? 'narrative' : 'numeric',
@@ -574,15 +577,13 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           ok: true,
           sessionId: sess.sessionId,
           seed: sess.engine.getState().seed,
+          worldMode: sess.engine.getViewModel().worldMode,
           scenarioId: sess.scenarioId,
           observation,
           done: sess.engine.getViewModel().dead,
           info: buildSessionInfo(sess),
         });
-        return;
-      }
-
-      if (req.method === 'POST' && urlObj.pathname === '/env/step') {
+      } else if (req.method === 'POST' && urlObj.pathname === '/env/step') {
         const body = await readJsonBody(req);
         const sid = String(body.sessionId ?? '').trim();
         const sess = sessions.get(sid);
@@ -602,10 +603,7 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           sessionId: sess.sessionId,
           ...stepOut,
         });
-        return;
-      }
-
-      if (req.method === 'GET' && urlObj.pathname === '/env/snapshot') {
+      } else if (req.method === 'GET' && urlObj.pathname === '/env/snapshot') {
         const sid = (urlObj.searchParams.get('sessionId') ?? '').trim();
         const sess = sessions.get(sid);
         if (!sess) {
@@ -631,10 +629,7 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           sessionId: sess.sessionId,
           snapshot,
         });
-        return;
-      }
-
-      if (req.method === 'POST' && urlObj.pathname === '/env/restore') {
+      } else if (req.method === 'POST' && urlObj.pathname === '/env/restore') {
         const body = await readJsonBody(req);
         const rawSnap = body.snapshot as Partial<GymSessionSnapshot> | WorldState | undefined;
         if (!rawSnap || typeof rawSnap !== 'object') {
@@ -650,6 +645,7 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
         const created = createOrReplaceSession({
           sessionId: body.sessionId ? String(body.sessionId) : undefined,
           seed: worldState.seed,
+          worldMode: worldState.worldMode === 'remix' ? 'remix' : 'classic',
           scenarioId: envSnap?.scenarioId ?? null,
           worldState,
           obsMode: envSnap?.obsMode ?? 'numeric',
@@ -670,15 +666,13 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           ok: true,
           sessionId: sess.sessionId,
           seed: sess.engine.getState().seed,
+          worldMode: sess.engine.getViewModel().worldMode,
           scenarioId: sess.scenarioId,
           observation,
           done: sess.engine.getViewModel().dead,
           info: buildSessionInfo(sess),
         });
-        return;
-      }
-
-      if (req.method === 'GET' && urlObj.pathname === '/env/trajectory') {
+      } else if (req.method === 'GET' && urlObj.pathname === '/env/trajectory') {
         const sid = (urlObj.searchParams.get('sessionId') ?? '').trim();
         const sess = sessions.get(sid);
         if (!sess) {
@@ -701,10 +695,7 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           summary,
           jsonl,
         });
-        return;
-      }
-
-      if (req.method === 'DELETE' && urlObj.pathname === '/env/session') {
+      } else if (req.method === 'DELETE' && urlObj.pathname === '/env/session') {
         const sid = (urlObj.searchParams.get('sessionId') ?? '').trim();
         const deleted = destroySession(sid);
         sendJson(res, 200, {
@@ -712,10 +703,9 @@ export function createAgentGymServer(options: GymServerOptions = {}): GymServerH
           sessionId: sid,
           deleted,
         });
-        return;
+      } else {
+        sendJson(res, 404, { ok: false, error: `NOT_FOUND: ${req.method} ${urlObj.pathname}` });
       }
-
-      sendJson(res, 404, { ok: false, error: `NOT_FOUND: ${req.method} ${urlObj.pathname}` });
     } catch (err) {
       sendJson(res, 400, {
         ok: false,

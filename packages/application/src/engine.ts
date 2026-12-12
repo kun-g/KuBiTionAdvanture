@@ -17,6 +17,7 @@ import {
   harvestBrewing,
   harvestCrop,
   harvestTrap,
+  identifyItemAtScienceTable,
   removeTrap,
   isPlaceUnlocked,
   learnSkill,
@@ -32,6 +33,7 @@ import {
   reincarnateWorld,
   researchScience,
   resolveCombatAction,
+  resolveRemixItemToken,
   resolveWorldEvent,
   setTrap,
   sleepAtCamp,
@@ -48,6 +50,7 @@ import {
   useConsumableItem,
   useToilet,
   type DomainEvent,
+  type WorldMode,
   type WorldState,
 } from '@kubition/domain';
 import type { CommandResult, GameCommand } from './commands.js';
@@ -68,13 +71,23 @@ export interface GameEngine {
 export function createGameEngine(options: {
   readonly catalog: ContentCatalogPort;
   readonly seed?: number;
+  readonly worldMode?: WorldMode;
   readonly initialState?: WorldState;
 }): GameEngine {
   const { catalog } = options;
-  let state: WorldState = normalizeWorldState(options.initialState ?? createInitialWorldState(options.seed ?? 1, catalog), catalog);
+  let state: WorldState = normalizeWorldState(
+    options.initialState ??
+      createInitialWorldState(
+        options.seed ?? 1,
+        catalog,
+        options.worldMode ? { worldMode: options.worldMode } : undefined
+      ),
+    catalog
+  );
   const listeners = new Set<EngineListener>();
 
   function emit(events: readonly DomainEvent[], command?: GameCommand): void {
+    if (listeners.size === 0) return;
     const vm = projectViewModel(state, catalog);
     for (const fn of [...listeners]) {
       fn(vm, events, command);
@@ -289,7 +302,8 @@ export function createGameEngine(options: {
           break;
         }
         case 'FEED_TRAMP': {
-          const res = feedTramp(state, command.foodItemId, catalog);
+          const realFoodId = resolveRemixItemToken(state, command.foodItemId, catalog);
+          const res = feedTramp(state, realFoodId, catalog);
           if (!res.ok) return reject(command, res.errorCode ?? 'FEED_TRAMP_FAILED');
           nextState = res.nextState;
           events = res.events;
@@ -310,8 +324,23 @@ export function createGameEngine(options: {
           break;
         }
         case 'CRAFT_ITEM': {
-          const res = craftItem(state, command.station, command.recipeId, command.count ?? 1, catalog);
+          const realRecipeId = resolveRemixItemToken(state, command.recipeId, catalog);
+          const res = craftItem(
+            state,
+            command.station,
+            realRecipeId,
+            command.count ?? 1,
+            catalog,
+            command.catalystItemId
+          );
           if (!res.ok) return reject(command, res.errorCode ?? 'CRAFT_FAILED');
+          nextState = res.nextState;
+          events = res.events;
+          break;
+        }
+        case 'IDENTIFY_ITEM': {
+          const res = identifyItemAtScienceTable(state, command.itemId, catalog);
+          if (!res.ok) return reject(command, res.errorCode ?? 'IDENTIFY_FAILED');
           nextState = res.nextState;
           events = res.events;
           break;
@@ -415,7 +444,8 @@ export function createGameEngine(options: {
           break;
         }
         case 'TOGGLE_SECURITY_ITEM': {
-          const res = toggleSecurityItem(state, command.itemId, catalog);
+          const realSecId = resolveRemixItemToken(state, command.itemId, catalog);
+          const res = toggleSecurityItem(state, realSecId, catalog);
           if (!res.ok) return reject(command, res.errorCode ?? 'SECURITY_BOX_FAILED');
           nextState = res.nextState;
           events = res.events;
@@ -429,7 +459,7 @@ export function createGameEngine(options: {
           break;
         }
         case 'DROP_BAG_ITEM': {
-          const res = dropBagItem(state, command.itemId, command.count ?? 'all');
+          const res = dropBagItem(state, command.itemId, command.count ?? 'all', catalog);
           if (!res.ok) return reject(command, res.errorCode ?? 'DROP_ITEM_FAILED');
           nextState = res.nextState;
           events = res.events;

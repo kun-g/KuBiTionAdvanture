@@ -1,9 +1,17 @@
 import { t, getResourceTierLabel } from './i18n.js';
 import {
   computeBodyTemperature,
+  computeEffectiveMutatorModifiers,
   computeEnvTemperature,
+  computePlayerDamageTakenMul,
   computeRangeBonus,
+  findAffixForCatalyst,
+  getActiveMutatorDefs,
+  getActiveRegionEcology,
+  getAffixDef,
   getMaxState,
+  getPotionDisguiseForItem,
+  getRemixProtectionDays,
   computePassiveBonuses,
   countContainerUsedSlots,
   computeTradeMaxStock,
@@ -13,6 +21,12 @@ import {
   describeTimeOfDay,
   describeRegenSpeed,
   describeTrampDialog,
+  isForgeableEquipmentDef,
+  isItemUnidentified,
+  isRemixGracePeriod,
+  isRemixMode,
+  isRemixMutatorPenaltyActive,
+  parseForgedItemId,
   previewSleepRecovery,
   getCombatActionPreview,
   type CombatPreview,
@@ -38,6 +52,7 @@ import {
   type TempStatus,
   type WeatherState,
   type TrapSlotState,
+  type WorldMode,
   type WorldState,
 } from '@kubition/domain';
 import type { GameCommand } from './commands.js';
@@ -72,6 +87,9 @@ export interface StudioRecipeView {
   readonly recipeIndex?: number;
   readonly name: string;
   readonly desc: string;
+  readonly iconKey?: string;
+  readonly unidentified?: boolean;
+  readonly canForgeAffix?: boolean;
   readonly outputBadges: readonly StatBadgeView[];
   readonly yieldAmount: number;
   readonly maxCraftable: number;
@@ -161,6 +179,14 @@ export interface TradeView {
   readonly canBuyWithCoupon: boolean;
 }
 
+export interface EcologyBadgeView {
+  readonly id: string;
+  readonly name: string;
+  readonly icon: string;
+  readonly resistDesc: string;
+  readonly weaknessDesc: string;
+}
+
 export interface PlaceView {
   readonly placeId: string;
   readonly name: string;
@@ -170,10 +196,12 @@ export interface PlaceView {
   readonly timeNeed: number;
   readonly resourceSummary: string;
   readonly isDungeonEntry: boolean;
+  readonly ecology?: EcologyBadgeView;
 }
 
 export interface BagItemView {
   readonly itemId: string;
+  readonly iconKey?: string;
   readonly name: string;
   readonly desc: string;
   readonly type: string;
@@ -185,6 +213,12 @@ export interface BagItemView {
   readonly equipped: boolean;
   readonly durable?: number;
   readonly maxDurable?: number;
+  readonly unidentified?: boolean;
+  readonly identifiedFromDisguise?: string;
+  readonly affixId?: string;
+  readonly affixBadge?: string;
+  readonly affixPositiveDesc?: string;
+  readonly affixNegativeDesc?: string;
   readonly restoreTags: readonly ('nutrition' | 'hydration' | 'hp' | 'san')[];
   readonly categoryLabel: string;
   readonly statPills: ReadonlyArray<{ readonly label: string; readonly tone: 'pos' | 'neg' | 'neutral' }>;
@@ -204,7 +238,73 @@ export interface SkillView {
   readonly canLearn: boolean;
 }
 
+export interface RemixMutatorView {
+  readonly id: string;
+  readonly name: string;
+  readonly icon: string;
+  readonly mutexGroup: string;
+  readonly positiveLabel: string;
+  readonly negativeLabel: string;
+  readonly summary: string;
+  readonly penaltyActive: boolean;
+}
+
+export interface RemixAssayCandidateView {
+  readonly publicId: string;
+  readonly iconKey: string;
+  readonly disguiseName: string;
+  readonly desc: string;
+  readonly count: number;
+  readonly canAssay: boolean;
+  readonly disabledReason?: string;
+}
+
+export interface RemixCatalystOptionView {
+  readonly catalystItemId: string;
+  readonly catalystName: string;
+  readonly haveCount: number;
+  readonly affixId: string;
+  readonly affixName: string;
+  readonly badge: string;
+  readonly positiveDesc: string;
+  readonly negativeDesc: string;
+}
+
+export interface RemixViewModel {
+  readonly gracePeriod: boolean;
+  readonly protectionDays: number;
+  readonly activationDay: number;
+  readonly daysUntilActivation: number;
+  readonly mutators: readonly RemixMutatorView[];
+  readonly identifiedCount: number;
+  readonly totalPotions: number;
+  readonly assay: {
+    readonly buildingOwned: boolean;
+    readonly requiredBuildingName: string;
+    readonly timeHours: number;
+    readonly requirements: readonly RequirementView[];
+    readonly materialsSatisfied: boolean;
+    readonly candidates: readonly RemixAssayCandidateView[];
+  };
+  readonly forging: {
+    readonly catalysts: readonly RemixCatalystOptionView[];
+    readonly ownedUnidentifiedPotionCount: number;
+  };
+  readonly activeEcology: EcologyBadgeView | null;
+  readonly equippedAffixes: ReadonlyArray<{
+    readonly slot: EquipSlot;
+    readonly itemName: string;
+    readonly affixId: string;
+    readonly affixName: string;
+    readonly badge: string;
+    readonly positiveDesc: string;
+    readonly negativeDesc: string;
+  }>;
+}
+
 export interface GameViewModel {
+  readonly worldMode: WorldMode;
+  readonly remix: RemixViewModel | null;
   readonly dead: boolean;
   readonly deathCause: string | null;
   readonly generation: number;
@@ -388,6 +488,8 @@ export interface GameViewModel {
   };
   readonly groundLoot: ReadonlyArray<{
     readonly itemId: string;
+    readonly iconKey?: string;
+    readonly unidentified?: boolean;
     readonly name: string;
     readonly count: number;
     readonly desc: string;
@@ -400,6 +502,7 @@ export interface GameViewModel {
     readonly canHunt: boolean;
     readonly huntSummary: string;
     readonly huntPsCost: number;
+    readonly ecology?: EcologyBadgeView;
     readonly hasTramp: boolean;
     readonly tramp: {
       readonly eventId: string | null;
@@ -490,13 +593,35 @@ export interface GameViewModel {
   };
 }
 
+function pickDisguiseIconKey(disguiseId: string, catalog: ContentCatalogPort): string {
+  const pool = catalog.remix?.potionItemIds ?? [];
+  if (pool.length === 0) return disguiseId;
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < disguiseId.length; i++) {
+    h = Math.imul(h ^ disguiseId.charCodeAt(i), 16777619) >>> 0;
+  }
+  return pool[h % pool.length]!;
+}
+
 function mapReqList(state: WorldState, req: Readonly<Record<string, number>>, catalog: ContentCatalogPort): readonly RequirementView[] {
-  return Object.entries(req).map(([itemId, need]) => ({
-    itemId,
-    name: catalog.getItem(itemId)?.name ?? itemId,
-    need,
-    have: getTotalItemCount(state, itemId),
-  }));
+  return Object.entries(req).map(([itemId, need]) => {
+    const disguise = getPotionDisguiseForItem(state, itemId, catalog);
+    const unidentified = isItemUnidentified(state, itemId);
+    if (unidentified && disguise) {
+      return {
+        itemId: disguise.token,
+        name: disguise.name,
+        need,
+        have: getTotalItemCount(state, itemId),
+      };
+    }
+    return {
+      itemId,
+      name: catalog.getItem(itemId)?.name ?? itemId,
+      need,
+      have: getTotalItemCount(state, itemId),
+    };
+  });
 }
 
 function amountToRichness(amount: number): string {
@@ -532,10 +657,18 @@ function computePlaceResourceSummary(placeDef: CatalogPlaceDef, catalog: Content
 
 function buildItemStatPills(
   def: ReturnType<ContentCatalogPort['getItem']>,
-  opts?: { readonly durable?: number; readonly maxDurable?: number; readonly includeValue?: boolean }
+  opts?: {
+    readonly durable?: number;
+    readonly maxDurable?: number;
+    readonly includeValue?: boolean;
+    readonly affixBadge?: string;
+  }
 ): readonly StatBadgeView[] {
   if (!def) return [];
   const pills: StatBadgeView[] = [];
+  if (opts?.affixBadge) {
+    pills.push({ label: opts.affixBadge, tone: 'pos' });
+  }
   const d = def as unknown as Record<string, unknown>;
   const eff = def.effect;
   if (eff) {
@@ -648,10 +781,35 @@ function projectContainerItems(
   equippedIds: ReadonlySet<string>,
   catalog: ContentCatalogPort
 ): BagItemView[] {
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog);
   return Object.entries(rawItems)
     .filter(([, count]) => count > 0)
     .map(([itemId, count]) => {
       const def = catalog.getItem(itemId);
+      const { baseItemId, affixId } = parseForgedItemId(itemId);
+      const affix = getAffixDef(affixId, catalog);
+      const disguise = getPotionDisguiseForItem(state, baseItemId, catalog);
+      const unidentified = isItemUnidentified(state, baseItemId);
+
+      if (unidentified && disguise) {
+        return {
+          itemId: disguise.token,
+          iconKey: pickDisguiseIconKey(disguise.id, catalog),
+          name: disguise.name,
+          desc: disguise.desc,
+          type: 'mystery_elixir',
+          count,
+          canUse: true,
+          canEquip: false,
+          equipped: false,
+          unidentified: true,
+          restoreTags: [],
+          categoryLabel: '秘药',
+          statPills: [{ label: '？效果未知', tone: 'neutral' }],
+          tradeValue: Math.round(15 * (catalog.balance.TRADE_MUL ?? 0.75) * 100) / 100,
+        };
+      }
+
       const restoreTags: Array<'nutrition' | 'hydration' | 'hp' | 'san'> = [];
       if ((def?.effect?.full ?? 0) > 0 || def?.type === 'food' || def?.type === 'cooked') restoreTags.push('nutrition');
       if ((def?.effect?.moist ?? 0) > 0) restoreTags.push('hydration');
@@ -659,8 +817,15 @@ function projectContainerItems(
       if ((def?.effect?.san ?? 0) > 0) restoreTags.push('san');
       const maxDurable = def?.durable;
       const durable = maxDurable !== undefined ? (state.player.durable[itemId] ?? maxDurable) : undefined;
+
+      const remixFallbackVal = isRemixMode(state) ? catalog.remix?.remixBaseTradeValues?.[baseItemId] : undefined;
+      const rawVal = def?.value ?? remixFallbackVal ?? 0;
+      const isMetalTrade = isRemixMode(state) && Boolean(catalog.remix?.itemTags[baseItemId]?.includes('metal_trade'));
+      const effectiveBaseVal = isMetalTrade ? rawVal * mutMods.metalTradeValueMul : rawVal;
+
       return {
         itemId,
+        iconKey: baseItemId,
         name: def?.name ?? itemId,
         desc: def?.desc ?? '',
         type: def?.type ?? 'met',
@@ -672,6 +837,15 @@ function projectContainerItems(
         equipped: equippedIds.has(itemId),
         durable,
         maxDurable,
+        ...(disguise && !unidentified ? { identifiedFromDisguise: disguise.name } : {}),
+        ...(affix
+          ? {
+              affixId: affix.id,
+              affixBadge: affix.badge,
+              affixPositiveDesc: affix.positiveDesc,
+              affixNegativeDesc: affix.negativeDesc,
+            }
+          : {}),
         restoreTags,
         categoryLabel: (() => {
           const tp = def?.type ?? 'met';
@@ -685,19 +859,26 @@ function projectContainerItems(
           if (tp === 'quest') return '任务';
           return '材料';
         })(),
-        statPills: buildItemStatPills(def, { durable, maxDurable }),
+        statPills: buildItemStatPills(def, {
+          durable,
+          maxDurable,
+          ...(affix ? { affixBadge: affix.badge } : {}),
+        }),
         tradeValue:
           itemId === catalog.initialLoadout.tradeCouponItemId
             ? (def?.value ?? 30)
-            : Math.round((def?.value ?? 0) * (catalog.balance.TRADE_MUL ?? 0.75) * 100) / 100,
+            : Math.round(effectiveBaseVal * (catalog.balance.TRADE_MUL ?? 0.75) * 100) / 100,
       };
     });
 }
 
 export function projectViewModel(state: WorldState, catalog: ContentCatalogPort): GameViewModel {
+  const worldMode: WorldMode = state.worldMode === 'remix' ? 'remix' : 'classic';
+  const remixActive = isRemixMode(state);
+  const mutMods = computeEffectiveMutatorModifiers(state, catalog);
   const night = isNightHour(state.time.hour, catalog);
   const weather: WeatherState = state.weather ?? { type: 'clear', label: '晴朗', tempDelta: 0, sanDeltaPerHour: 0, remainingHours: 8 };
-  const envTemp = computeEnvTemperature(state.season, night, weather.tempDelta);
+  const envTemp = computeEnvTemperature(state.season, night, weather.tempDelta) + mutMods.envTempDelta;
   const bodyTemp = Math.round(state.player.vitals.temp * 10) / 10;
   const tempStatus = describeBodyTemperature(bodyTemp);
   const passives = computePassiveBonuses(state, catalog);
@@ -986,7 +1167,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         return {
           ...a,
           itemName: (adef ? catalog.getItem(adef.itemGet)?.name : undefined) ?? a.recipeId,
-          remainingHours: a.ready ? 0 : Math.max(0.1, Math.round((a.timeMax - a.elapsedHours) * 10) / 10),
+          remainingHours: a.ready ? 0 : Math.max(0.1, Math.round(((a.timeMax - a.elapsedHours) / Math.max(0.25, mutMods.alcoSpeedMul)) * 10) / 10),
         };
       }),
       recipes: (catalog.listAlcoRecipeIds?.() ?? []).map((recipeId) => {
@@ -997,7 +1178,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
           outputItemId: adef.itemGet,
           name: formatAlcoDisplayName(recipeId, adef),
           yieldAmount: adef.itemAmount,
-          timeMax: adef.timeMax,
+          timeMax: Math.max(1, Math.round((adef.timeMax / Math.max(0.25, mutMods.alcoSpeedMul)) * 10) / 10),
           requirements: mapReqList(state, req, catalog),
           canStart: alcoOwned && state.season !== 'winter' && fac.alco.length < passives.alcoSlotCap && hasRequiredItems(state, req),
         };
@@ -1024,7 +1205,11 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   );
   const currencyId = catalog.initialLoadout.tradeCurrencyItemId ?? '';
   const couponId = catalog.initialLoadout.tradeCouponItemId ?? null;
-  const currencyVal = Math.max(1, catalog.getItem(currencyId)?.value ?? 30);
+  const currencyBaseVal = Math.max(1, catalog.getItem(currencyId)?.value ?? 30);
+  const currencyVal =
+    remixActive && catalog.remix?.itemTags[currencyId]?.includes('metal_trade')
+      ? currencyBaseVal * mutMods.metalTradeValueMul
+      : currencyBaseVal;
   const couponVal = couponId ? Math.max(1, catalog.getItem(couponId)?.value ?? 30) : 30;
   const discount = catalog.balance.TRADE_MUL ?? 0.75;
 
@@ -1061,10 +1246,26 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         .filter((t): t is TradeView => t !== null)
     : [];
 
+  const lookupPlaceEcology = (placeId: string): EcologyBadgeView | undefined => {
+    if (!remixActive || !catalog.remix) return undefined;
+    const ecoId = state.regionEcologies?.[placeId];
+    if (!ecoId) return undefined;
+    const eco = catalog.remix.ecologies.find((e) => e.id === ecoId);
+    if (!eco) return undefined;
+    return {
+      id: eco.id,
+      name: eco.name,
+      icon: eco.icon,
+      resistDesc: eco.resistDesc,
+      weaknessDesc: eco.weaknessDesc,
+    };
+  };
+
   const allPlaces: PlaceView[] = catalog.listPlaceIds().map((placeId) => {
     const def = catalog.getPlace(placeId)!;
     const unlocked = isPlaceUnlocked(state, def);
     const visited = state.places[placeId]?.visited ?? false;
+    const ecology = lookupPlaceEcology(placeId);
     return {
       placeId,
       name: def.name,
@@ -1074,6 +1275,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       timeNeed: computeTravelTime(state, def.timeNeed ?? catalog.balance.DEFAULT_TRAVEL_TIME ?? 1, catalog),
       resourceSummary: computePlaceResourceSummary(def, catalog),
       isDungeonEntry: def.entry === 'dungeon',
+      ...(ecology ? { ecology } : {}),
     };
   });
 
@@ -1101,12 +1303,24 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       const unlocked = scienceOk && eventOk;
       const matsOk = hasRequiredItems(state, req);
       const canExec = state.scene.current === 'home' && unlocked && matsOk;
+
+      const disguise = getPotionDisguiseForItem(state, id, catalog);
+      const unidentified = isItemUnidentified(state, id);
+      const publicRecipeId = unidentified && disguise ? disguise.token : id;
+      const canForgeAffix = remixActive && isForgeableEquipmentDef(itemDef);
+
       return {
-        id,
-        recipeKey: `${station}:${id}`,
-        name: itemDef?.name ?? id,
-        desc: itemDef?.desc ?? '',
-        outputBadges: buildItemStatPills(itemDef, { includeValue: true }),
+        id: publicRecipeId,
+        recipeKey: `${station}:${publicRecipeId}`,
+        name: unidentified && disguise ? disguise.name : (itemDef?.name ?? id),
+        desc: unidentified && disguise ? disguise.desc : (itemDef?.desc ?? ''),
+        iconKey: unidentified && disguise ? pickDisguiseIconKey(disguise.id, catalog) : id,
+        ...(unidentified ? { unidentified: true } : {}),
+        ...(canForgeAffix ? { canForgeAffix: true } : {}),
+        outputBadges:
+          unidentified && disguise
+            ? [{ label: '？未鉴定秘药', tone: 'neutral' }]
+            : buildItemStatPills(itemDef, { includeValue: true }),
         yieldAmount: def?.amount ?? 1,
         maxCraftable: computeMaxCraftable(req, state.scene.current === 'home' && unlocked),
         station,
@@ -1115,7 +1329,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         unlocked,
         canExecute: canExec,
         disabledReason: state.scene.current !== 'home' ? '需返回营地' : !scienceOk ? '需解锁前置科技' : !eventOk ? '需完成前置事件' : !matsOk ? '材料不足' : undefined,
-        command: { type: 'CRAFT_ITEM', station, recipeId: id, count: 1 },
+        command: { type: 'CRAFT_ITEM', station, recipeId: publicRecipeId, count: 1 },
       };
     });
 
@@ -1148,6 +1362,10 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     };
   });
 
+  const effCookSpeedMul = remixActive
+    ? Math.max(0.3, passives.cookSpeedMul * mutMods.cookTimeMul)
+    : passives.cookSpeedMul;
+
   const cookList: StudioRecipeView[] = catalog.getCookRecipes().map((r, idx) => {
     const itemDef = catalog.getItem(r.name);
     const req: Record<string, number> = {};
@@ -1165,7 +1383,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       maxCraftable: computeMaxCraftable(req, state.scene.current === 'home'),
       station: 'cook',
       requirements: mapReqList(state, req, catalog),
-      timeCostHours: Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * passives.cookSpeedMul * 100) / 100),
+      timeCostHours: Math.max(0.1, Math.round(catalog.balance.COOK_TIME_NEED * effCookSpeedMul * 100) / 100),
       unlocked: true,
       canExecute: canExec,
       disabledReason: state.scene.current !== 'home' ? '需返回营地' : matsOk ? undefined : '食材不足',
@@ -1188,7 +1406,6 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       const unlocked = !def.event || Boolean(state.events[def.event]?.experienced);
       if (!unlocked && !experienced) return null;
       const wantMap = def.want ?? {};
-      const canResolve = !experienced && unlocked && hasRequiredItems(state, wantMap);
       return {
         eventId,
         name: def.name,
@@ -1229,8 +1446,18 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       { id: 'combat-attack', label: '武器攻击', subLabel: `当前距离 ${dist}${poisonInfo}`, command: { type: 'COMBAT_ACTION', action: 'attack' }, enabled: true },
       { id: 'combat-flee', label: '逃跑 (1h)', subLabel: `怪物追击率 ${Math.round(Math.min(catalog.balance.FLEE_CHASE_CAP ?? 0.75, state.battle.chaseChance ?? 0) * 100)}%`, command: { type: 'COMBAT_ACTION', action: 'flee' }, enabled: true, timeCostHours: 1 }
     );
-    // In-combat quick items: healing potions, throwables (durable===1), and poisons
+    // In-combat quick items: unidentified mystery potions (neutral verb, 0 effect leak), healing potions, throwables, and poisons
     for (const item of bagItems) {
+      if (item.unidentified) {
+        availableActions.push({
+          id: `combat-item-${item.itemId}`,
+          label: `试药 · ${item.name} (×${item.count})`,
+          subLabel: item.desc,
+          command: { type: 'COMBAT_ACTION', action: 'use_item', itemId: item.itemId },
+          enabled: true,
+        });
+        continue;
+      }
       const idef = catalog.getItem(item.itemId);
       const isPoison = idef?.type === 'poizon' && (idef.effect?.hp ?? 0) < 0;
       const isHeal = idef?.type === 'poizon' && (idef.effect?.hp ?? 0) > 0;
@@ -1417,9 +1644,23 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
   const groundLoot = Object.entries(state.groundLoot ?? {})
     .filter(([, count]) => count > 0)
     .map(([itemId, count]) => {
+      const { baseItemId } = parseForgedItemId(itemId);
+      const disguise = getPotionDisguiseForItem(state, baseItemId, catalog);
+      const unidentified = isItemUnidentified(state, baseItemId);
+      if (unidentified && disguise) {
+        return {
+          itemId: disguise.token,
+          iconKey: pickDisguiseIconKey(disguise.id, catalog),
+          unidentified: true,
+          name: disguise.name,
+          count,
+          desc: disguise.desc,
+        };
+      }
       const def = catalog.getItem(itemId);
       return {
         itemId,
+        iconKey: baseItemId,
         name: def?.name ?? itemId,
         count,
         desc: def?.desc ?? '',
@@ -1431,50 +1672,50 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       ? Object.entries(activePlaceDef.resource)
           .filter(([, rdef]) => !rdef.event || Boolean(state.events[rdef.event]?.experienced))
           .map(([resourceId, rdef]) => {
-          const cap = rdef.initAmount ?? 15;
-          const remaining = state.places[state.scene.placeId!]?.remainingResources[resourceId] ?? cap;
-          const timeNeed = Math.max(0.1, Math.round(rdef.timeNeed * passives.collectCostMul * 100) / 100);
-          const psCost = Math.round((rdef.require?.ps ?? 0) * passives.collectCostMul * 100) / 100;
-          const regen =
-            remaining >= cap
-              ? { level: 'stopped' as const, label: '停止', color: '#64748B' }
-              : describeRegenSpeed(rdef.circle ?? 0, state.season);
-          const yields = Object.entries(rdef.things).map(([itemId, count]) => ({
-            itemId,
-            name: catalog.getItem(itemId)?.name ?? itemId,
-            count,
-          }));
-          const toolRequirements: Array<{ readonly label: string; readonly satisfied: boolean }> = [];
-          if (psCost > 0) {
-            toolRequirements.push({ label: `体力 ${psCost}`, satisfied: state.player.vitals.ps >= psCost });
-          }
-          for (const [reqKey, reqVal] of Object.entries(rdef.require ?? {})) {
-            if (reqKey === 'ps') continue;
-            const reqName = catalog.getItem(reqKey)?.name ?? reqKey;
-            const have = getTotalItemCount(state, reqKey);
-            toolRequirements.push({ label: `${reqName} ${reqVal}`, satisfied: have >= reqVal });
-          }
-          return {
-            resourceId,
-            name: rdef.name,
-            actionLabel: rdef.action ?? '采集',
-            remaining,
-            cap,
-            timeNeed,
-            psCost,
-            yields,
-            toolRequirements,
-            regen,
-            canCollect: remaining >= 1 && state.player.vitals.ps >= psCost && toolRequirements.every((req) => req.satisfied),
-            canExecute: remaining >= 1 && state.player.vitals.ps >= psCost && toolRequirements.every((req) => req.satisfied),
-            disabledReason:
-              remaining < 1
-                ? '该资源点已枯竭'
-                : !toolRequirements.every((req) => req.satisfied)
-                  ? `缺少条件：${toolRequirements.filter((req) => !req.satisfied).map((req) => req.label).join('、')}`
-                  : undefined,
-          };
-        })
+            const cap = rdef.initAmount ?? 15;
+            const remaining = state.places[state.scene.placeId!]?.remainingResources[resourceId] ?? cap;
+            const timeNeed = Math.max(0.1, Math.round(rdef.timeNeed * passives.collectCostMul * 100) / 100);
+            const psCost = Math.round((rdef.require?.ps ?? 0) * passives.collectCostMul * 100) / 100;
+            const regen =
+              remaining >= cap
+                ? { level: 'stopped' as const, label: '停止', color: '#64748B' }
+                : describeRegenSpeed(rdef.circle ?? 0, state.season);
+            const yields = Object.entries(rdef.things).map(([itemId, count]) => ({
+              itemId,
+              name: catalog.getItem(itemId)?.name ?? itemId,
+              count,
+            }));
+            const toolRequirements: Array<{ readonly label: string; readonly satisfied: boolean }> = [];
+            if (psCost > 0) {
+              toolRequirements.push({ label: `体力 ${psCost}`, satisfied: state.player.vitals.ps >= psCost });
+            }
+            for (const [reqKey, reqVal] of Object.entries(rdef.require ?? {})) {
+              if (reqKey === 'ps') continue;
+              const reqName = catalog.getItem(reqKey)?.name ?? reqKey;
+              const have = getTotalItemCount(state, reqKey);
+              toolRequirements.push({ label: `${reqName} ${reqVal}`, satisfied: have >= reqVal });
+            }
+            return {
+              resourceId,
+              name: rdef.name,
+              actionLabel: rdef.action ?? '采集',
+              remaining,
+              cap,
+              timeNeed,
+              psCost,
+              yields,
+              toolRequirements,
+              regen,
+              canCollect: remaining >= 1 && state.player.vitals.ps >= psCost && toolRequirements.every((req) => req.satisfied),
+              canExecute: remaining >= 1 && state.player.vitals.ps >= psCost && toolRequirements.every((req) => req.satisfied),
+              disabledReason:
+                remaining < 1
+                  ? '该资源点已枯竭'
+                  : !toolRequirements.every((req) => req.satisfied)
+                    ? `缺少条件：${toolRequirements.filter((req) => !req.satisfied).map((req) => req.label).join('、')}`
+                    : undefined,
+            };
+          })
       : [];
 
   const scavengePool = Object.entries(activePlaceDef?.things ?? {}).filter(([, w]) => w > 0);
@@ -1510,6 +1751,17 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     activePlaceDef?.event &&
     Object.prototype.hasOwnProperty.call(activePlaceDef.event, trampEvId)
   );
+  const activeRegionEcoDef = getActiveRegionEcology(state, catalog);
+  const activeEcologyView: EcologyBadgeView | null = activeRegionEcoDef
+    ? {
+        id: activeRegionEcoDef.id,
+        name: activeRegionEcoDef.name,
+        icon: activeRegionEcoDef.icon,
+        resistDesc: activeRegionEcoDef.resistDesc,
+        weaknessDesc: activeRegionEcoDef.weaknessDesc,
+      }
+    : null;
+
   const placeExploration = {
     canScavenge: state.scene.current === 'place' && scavengePool.length > 0 && state.player.vitals.ps >= scavengePsCost,
     scavengeSummary: scavengeTags.join(' · ') || '可搜刮零散物资',
@@ -1518,6 +1770,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     canHunt: state.scene.current === 'place' && huntMonsters.length > 0 && state.player.vitals.ps >= 8,
     huntSummary: huntMonsters.length > 0 ? huntMonsters.join(' / ') : '暂无野兽出没',
     huntPsCost: 8,
+    ...(state.scene.current === 'place' && activeEcologyView ? { ecology: activeEcologyView } : {}),
     hasTramp,
     tramp: {
       eventId: catalog.initialLoadout.trampEventId ?? null,
@@ -1551,7 +1804,135 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
     state.dungeon.deepest >= maxFloor
   );
 
+  const remixView: RemixViewModel | null = (() => {
+    if (!remixActive || !catalog.remix) return null;
+    const protectionDays = getRemixProtectionDays(catalog);
+    const gracePeriod = isRemixGracePeriod(state, catalog);
+    const penaltyActive = isRemixMutatorPenaltyActive(state, catalog);
+    const mutators: RemixMutatorView[] = getActiveMutatorDefs(state, catalog).map((m) => ({
+      id: m.id,
+      name: m.name,
+      icon: m.icon,
+      mutexGroup: m.mutexGroup,
+      positiveLabel: m.positiveLabel,
+      negativeLabel: m.negativeLabel,
+      summary: m.summary,
+      penaltyActive,
+    }));
+
+    const potionKeys = Object.keys(state.potionDisguises ?? {});
+    const identifiedCount = potionKeys.filter((pid) => Boolean(state.identifiedItems?.[pid])).length;
+
+    const assayCfg = catalog.remix.assay;
+    const reqBldId = assayCfg.requiredBuildingId;
+    const assayBuildingOwned = !reqBldId || Boolean(state.buildings[reqBldId]?.owned);
+    const assayBuildingName = reqBldId ? (catalog.getBuilding(reqBldId)?.name ?? reqBldId) : '';
+    const assayReqs = mapReqList(state, assayCfg.cost, catalog);
+    const assayMatsOk = hasRequiredItems(state, assayCfg.cost);
+    const atHome = state.scene.current === 'home';
+
+    const candidates: RemixAssayCandidateView[] = [];
+    for (const realId of potionKeys) {
+      if (state.identifiedItems?.[realId]) continue;
+      const count = getTotalItemCount(state, realId);
+      if (count <= 0) continue;
+      const disguise = getPotionDisguiseForItem(state, realId, catalog);
+      if (!disguise) continue;
+      const canAssay = atHome && assayBuildingOwned && assayMatsOk;
+      const disabledReason = !atHome
+        ? '需返回营地'
+        : !assayBuildingOwned
+          ? `需先建造 ${assayBuildingName}`
+          : !assayMatsOk
+            ? '化验试剂材料不足'
+            : undefined;
+      candidates.push({
+        publicId: disguise.token,
+        iconKey: pickDisguiseIconKey(disguise.id, catalog),
+        disguiseName: disguise.name,
+        desc: disguise.desc,
+        count,
+        canAssay,
+        ...(disabledReason ? { disabledReason } : {}),
+      });
+    }
+
+    const catalysts: RemixCatalystOptionView[] = [];
+    for (const affix of catalog.remix.affixes) {
+      for (const cid of affix.catalystItemIds) {
+        // Never expose an unidentified potion in the catalyst list (prevents cheating its real identity!)
+        if (isItemUnidentified(state, cid)) continue;
+        const cdef = catalog.getItem(cid);
+        if (!cdef) continue;
+        const haveCount = getTotalItemCount(state, cid);
+        catalysts.push({
+          catalystItemId: cid,
+          catalystName: cdef.name,
+          haveCount,
+          affixId: affix.id,
+          affixName: affix.name,
+          badge: affix.badge,
+          positiveDesc: affix.positiveDesc,
+          negativeDesc: affix.negativeDesc,
+        });
+      }
+    }
+    catalysts.sort((a, b) => Number(b.haveCount > 0) - Number(a.haveCount > 0));
+
+    const equippedAffixes: Array<{
+      readonly slot: EquipSlot;
+      readonly itemName: string;
+      readonly affixId: string;
+      readonly affixName: string;
+      readonly badge: string;
+      readonly positiveDesc: string;
+      readonly negativeDesc: string;
+    }> = [];
+    for (const [slotKey, eqId] of Object.entries(state.player.equip)) {
+      if (!eqId) continue;
+      const { affixId } = parseForgedItemId(eqId);
+      const affix = getAffixDef(affixId, catalog);
+      const eqDef = catalog.getItem(eqId);
+      if (!affix || !eqDef) continue;
+      equippedAffixes.push({
+        slot: slotKey as EquipSlot,
+        itemName: eqDef.name,
+        affixId: affix.id,
+        affixName: affix.name,
+        badge: affix.badge,
+        positiveDesc: affix.positiveDesc,
+        negativeDesc: affix.negativeDesc,
+      });
+    }
+
+    return {
+      gracePeriod,
+      protectionDays,
+      activationDay: protectionDays + 1,
+      daysUntilActivation: Math.max(0, protectionDays + 1 - state.time.day),
+      mutators,
+      identifiedCount,
+      totalPotions: potionKeys.length,
+      assay: {
+        buildingOwned: assayBuildingOwned,
+        requiredBuildingName: assayBuildingName,
+        timeHours: assayCfg.timeHours,
+        requirements: assayReqs,
+        materialsSatisfied: assayMatsOk,
+        candidates,
+      },
+      forging: {
+        catalysts,
+        ownedUnidentifiedPotionCount: candidates.reduce((s, c) => s + c.count, 0),
+      },
+      activeEcology: activeEcologyView,
+      equippedAffixes,
+    };
+  })();
+
   return {
+    worldMode,
+    remix: remixView,
     dead: state.dead,
     deathCause: state.deathCause,
     generation: state.generation,
@@ -1629,6 +2010,31 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         const d = catalog.getItem(id);
         if (d?.name) map[id] = d.name;
       }
+      // Mask unidentified potion display names in logs so crafting/looting never leaks real potion identity!
+      if (remixActive && catalog.remix && state.potionDisguises) {
+        for (const [realId, disId] of Object.entries(state.potionDisguises)) {
+          const disDef = catalog.remix.potionDisguises.find((d) => d.id === disId);
+          if (!disDef) continue;
+          map[disDef.token] = state.identifiedItems?.[realId]
+            ? (catalog.getItem(realId)?.name ?? disDef.name)
+            : disDef.name;
+          if (!state.identifiedItems?.[realId]) {
+            map[realId] = disDef.name;
+          }
+        }
+      }
+      // Resolve forged composite item IDs (baseId#affixId) currently owned or equipped
+      const dynamicIds = new Set<string>([
+        ...Object.keys(bagBox.items),
+        ...Object.keys(bigBoxRaw.items),
+        ...Object.keys(state.groundLoot ?? {}),
+        ...Object.values(state.player.equip).filter((x): x is string => Boolean(x)),
+      ]);
+      for (const dynId of dynamicIds) {
+        if (!dynId.includes('#')) continue;
+        const d = catalog.getItem(dynId);
+        if (d?.name) map[dynId] = d.name;
+      }
       for (const id of catalog.listBuildingIds()) {
         const d = catalog.getBuilding(id);
         if (d?.name) map[id] = d.name;
@@ -1656,6 +2062,10 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
       for (const id of catalog.listAlcoRecipeIds?.() ?? []) {
         const d = catalog.getAlcoRecipe?.(id);
         if (d) map[id] = formatAlcoDisplayName(id, d);
+      }
+      for (const id of catalog.listMonsterIds()) {
+        const d = catalog.getMonster(id);
+        if (d?.name) map[id] = d.name;
       }
       return map;
     })(),
@@ -1724,7 +2134,7 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         if (!eqId) continue;
         const eqDef = catalog.getItem(eqId);
         if (!eqDef) continue;
-        const rawDmgMul = (eqDef as { readonly dmgMul?: number }).dmgMul;
+        const rawDmgMul = eqDef.dmgMul;
         if (typeof rawDmgMul === 'number' && rawDmgMul > 0 && rawDmgMul < 1) {
           armorDmgMul *= rawDmgMul;
         }
@@ -1736,8 +2146,12 @@ export function projectViewModel(state: WorldState, catalog: ContentCatalogPort)
         if (typeof rawRun === 'number') runBonus += rawRun;
       }
       const defSkillLvl = state.player.skills.def ?? 0;
-      const totalDmgMul = armorDmgMul * Math.pow(0.9, defSkillLvl);
-      const damageReductionPct = Math.max(0, Math.min(95, Math.round((1 - totalDmgMul) * 100)));
+      const totalDmgMul = remixActive
+        ? computePlayerDamageTakenMul(state, catalog)
+        : armorDmgMul * Math.pow(0.9, defSkillLvl);
+      const damageReductionPct = remixActive
+        ? Math.max(0, Math.min(85, Math.round((1 - totalDmgMul) * 100)))
+        : Math.max(0, Math.min(95, Math.round((1 - totalDmgMul) * 100)));
       const fighterBonus = (state.player.skills.fighter ?? 0) * 100;
       const meleeBonusPct = Math.round(((state.player.skills.melee ?? 0) * 15) + fighterBonus + meleeEq * 100);
       const shootBonusPct = Math.round(((state.player.skills.shoot ?? 0) * 15) + fighterBonus + shootEq * 100);

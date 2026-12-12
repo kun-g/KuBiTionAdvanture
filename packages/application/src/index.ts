@@ -23,6 +23,7 @@ export {
   type ReincarnationRecord,
   type SceneId,
   type Season,
+  type WorldMode,
   type WorldState,
 } from '@kubition/domain';
 

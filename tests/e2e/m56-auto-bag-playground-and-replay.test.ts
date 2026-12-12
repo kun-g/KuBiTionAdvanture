@@ -102,6 +102,7 @@ describe('M56: Wilderness Auto-Bag Overflow + Playground Benchmark Suite, Time-T
       's2_winter_crisis',
       's3_dungeon_push',
       's4_camp_economy',
+      's5_remix_adaptation',
     ]);
 
     for (const sc of scenarios) {

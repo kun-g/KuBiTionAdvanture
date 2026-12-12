@@ -11,6 +11,7 @@ import {
   DEFAULT_LLM_SAFETY_GUARDRAILS,
   DEFAULT_SAFETY_GUARDRAILS,
   describeAgentRunPhase,
+  describeCompactPhasePill,
   estimateToolProfileStats,
   evaluateScenario,
   formatAutopilotOutcome,
@@ -23,6 +24,7 @@ import {
   type AgentActionCardMeta,
   type AgentLogEntry,
   type AgentPhaseBanner,
+  type AgentPhaseStatusPill,
   type AgentRunPhase,
   type AgentSkillRecord,
   type AutopilotGoal,
@@ -168,14 +170,66 @@ export function buildExpandedModalCopyText(
     .join('\n\n');
 }
 
+function AgentCompactStatusBadge({
+  pill,
+  surface,
+}: {
+  readonly pill: AgentPhaseStatusPill;
+  readonly surface: 'inline' | 'modal';
+}): React.ReactElement {
+  const isWarn = pill.tone === 'warn';
+  const isCooldown = pill.tone === 'cooldown';
+  const isActive = pill.tone === 'active';
+  return (
+    <span
+      data-agent-phase-pill={pill.kind}
+      data-phase-pill-surface={surface}
+      style={{
+        fontSize: 10.5,
+        padding: '2px 8px',
+        borderRadius: 999,
+        fontWeight: 700,
+        whiteSpace: 'nowrap',
+        background: isWarn
+          ? 'rgba(217, 119, 6, 0.24)'
+          : isCooldown
+            ? 'rgba(30, 58, 138, 0.28)'
+            : isActive
+              ? 'rgba(20, 83, 45, 0.45)'
+              : '#272420',
+        border: `1px solid ${
+          isWarn
+            ? '#F59E0B'
+            : isCooldown
+              ? '#3B82F6'
+              : isActive
+                ? 'rgba(45, 212, 191, 0.55)'
+                : '#3A342D'
+        }`,
+        color: isWarn
+          ? '#FDE68A'
+          : isCooldown
+            ? '#BFDBFE'
+            : isActive
+              ? '#99F6E4'
+              : '#A69C8E',
+      }}
+    >
+      {pill.label}
+    </span>
+  );
+}
+
 function AgentHeartbeatBanner({
   banner,
   onCancelStep,
   compact = false,
+  surface = 'modal',
 }: {
   readonly banner: AgentPhaseBanner;
   readonly onCancelStep?: () => void;
   readonly compact?: boolean;
+  readonly surface?: 'inline' | 'modal';
 }): React.ReactElement | null {
   if (!banner.active) return null;
   const isWarn = banner.tone === 'warn';
@@ -183,6 +237,7 @@ function AgentHeartbeatBanner({
   return (
     <div
       data-agent-heartbeat={banner.kind}
+      data-heartbeat-surface={surface}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -227,19 +282,26 @@ function AgentHeartbeatBanner({
   );
 }
 
-function AgentGamifiedLogCard({
+export function AgentGamifiedLogCard({
   entry,
   rawExpanded,
   onToggleRaw,
+  badgesExpanded = false,
+  onToggleBadges,
   showClock = false,
 }: {
   readonly entry: AgentLogEntry;
   readonly rawExpanded: boolean;
   readonly onToggleRaw: () => void;
+  readonly badgesExpanded?: boolean;
+  readonly onToggleBadges?: () => void;
   readonly showClock?: boolean;
 }): React.ReactElement {
   const clockEl = showClock ? (
-    <span style={{ color: '#78716C', fontSize: 10.5, fontFamily: 'monospace', flexShrink: 0 }}>
+    <span
+      data-log-clock="true"
+      style={{ color: '#78716C', fontSize: 10.5, fontFamily: 'monospace', flexShrink: 0 }}
+    >
       {formatLogClock(entry.ts)}
     </span>
   ) : null;
@@ -258,9 +320,9 @@ function AgentGamifiedLogCard({
           gap: 3,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <span style={{ fontSize: 10.5, fontWeight: 700, color: '#93C5FD' }}>💭 思考</span>
+        <div data-log-card-header="thought" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           {clockEl}
+          <span style={{ fontSize: 10.5, fontWeight: 700, color: '#93C5FD' }}>💭 思考</span>
         </div>
         <div style={{ fontSize: 11.5, lineHeight: 1.5, color: '#DBEAFE', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
           {entry.message}
@@ -272,6 +334,9 @@ function AgentGamifiedLogCard({
   if (entry.level === 'action' && entry.card) {
     const card: AgentActionCardMeta = entry.card;
     const qp = card.queryPreview;
+    const fullBadges = qp?.allBadges && qp.allBadges.length > qp.badges.length ? qp.allBadges : (qp?.badges ?? []);
+    const canExpandBadges = Boolean(qp && qp.overflowCount > 0 && fullBadges.length > qp.badges.length);
+    const visibleBadges = badgesExpanded && canExpandBadges ? fullBadges : (qp?.badges ?? []);
     return (
       <div
         data-log-card="action"
@@ -285,9 +350,9 @@ function AgentGamifiedLogCard({
           gap: 5,
         }}
       >
-        {/* Header Row: Icon + Game Action Title + Target + Status Pill + { } Raw JSON Toggle */}
+        {/* Header Row: Left-aligned Clock + Icon + Game Action Title + Target + Status Pill + { } Raw JSON Toggle */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' }}>
+          <div data-log-card-header="action" style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' }}>
             {clockEl}
             <span style={{ fontSize: 12.5 }}>{card.icon}</span>
             <strong style={{ fontSize: 11.5, color: '#F2EDE4' }}>{card.title}</strong>
@@ -381,11 +446,12 @@ function AgentGamifiedLogCard({
             }}
           >
             <div style={{ fontSize: 10.5, fontWeight: 700, color: '#D6CEC2' }}>{qp.summaryLabel}</div>
-            {qp.badges.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                {qp.badges.map((b, bIdx) => (
+            {visibleBadges.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                {visibleBadges.map((b, bIdx) => (
                   <span
                     key={`${b.label}-${bIdx}`}
+                    data-query-badge="true"
                     style={{
                       fontSize: 10,
                       padding: '1px 6px',
@@ -399,11 +465,34 @@ function AgentGamifiedLogCard({
                     {b.label}
                   </span>
                 ))}
-                {qp.overflowCount > 0 && (
-                  <span style={{ fontSize: 10, padding: '1px 5px', color: '#A69C8E' }}>
-                    +{qp.overflowCount} 项
-                  </span>
-                )}
+                {qp.overflowCount > 0 &&
+                  (canExpandBadges && onToggleBadges ? (
+                    <button
+                      type="button"
+                      data-toggle-badges="true"
+                      aria-expanded={badgesExpanded}
+                      aria-label={badgesExpanded ? '收起全部条目' : `展开其余 ${qp.overflowCount} 项`}
+                      onClick={onToggleBadges}
+                      style={{
+                        fontSize: 10,
+                        padding: '1px 7px',
+                        borderRadius: 999,
+                        border: `1px solid ${badgesExpanded ? '#D97706' : '#4A4035'}`,
+                        background: badgesExpanded ? '#3B2F23' : '#241F1B',
+                        color: badgesExpanded ? '#FDE68A' : '#E7CBA9',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {badgesExpanded ? '收起 ▴' : `+${qp.overflowCount} 项`}
+                    </button>
+                  ) : (
+                    !badgesExpanded && (
+                      <span style={{ fontSize: 10, padding: '1px 5px', color: '#A69C8E' }}>
+                        +{qp.overflowCount} 项
+                      </span>
+                    )
+                  ))}
               </div>
             )}
             {qp.logLines && qp.logLines.length > 0 && (
@@ -502,6 +591,7 @@ export interface AgentConsoleProps {
   readonly initialLogs?: readonly AgentLogEntry[];
   readonly initialPhase?: AgentRunPhase;
   readonly initialExpandAllRawJson?: boolean;
+  readonly initialExpandAllBadges?: boolean;
   readonly nowMsOverride?: number;
   readonly onCancelCurrentStep?: () => void;
 }
@@ -523,6 +613,7 @@ export function AgentConsole({
   initialLogs = [],
   initialPhase = { kind: 'idle' },
   initialExpandAllRawJson = false,
+  initialExpandAllBadges = false,
   nowMsOverride,
   onCancelCurrentStep,
 }: AgentConsoleProps): React.ReactElement | null {
@@ -631,6 +722,7 @@ export function AgentConsole({
   const [runPhase, setRunPhase] = useState<AgentRunPhase>(initialPhase);
   const [phaseClockMs, setPhaseClockMs] = useState<number>(() => nowMsOverride ?? Date.now());
   const [rawExpandedMap, setRawExpandedMap] = useState<Record<string, boolean>>({});
+  const [badgesExpandedMap, setBadgesExpandedMap] = useState<Record<string, boolean>>({});
 
   const recentGameLogsRef = useRef<string[]>([]);
   const ruleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -1230,10 +1322,19 @@ export function AgentConsole({
       : (uiPrefs.guardrailsCollapsed ? 230 : 170);
 
   const filteredModalLogs = filterAgentConsoleLogs(logs, expandedLogFilter);
-  const phaseBanner = describeAgentRunPhase(runPhase, nowMsOverride ?? phaseClockMs);
+  const effectiveNowMs = nowMsOverride ?? phaseClockMs;
+  const phaseBanner = describeAgentRunPhase(runPhase, effectiveNowMs);
+  const compactPhasePill: AgentPhaseStatusPill = replayPlaying
+    ? { kind: 'idle', tone: 'active', label: '● 回放中' }
+    : mcpStatus === 'connected' && !phaseBanner.active
+      ? { kind: 'idle', tone: humanPaused ? 'warn' : 'active', label: humanPaused ? '● MCP 已暂停' : '● MCP 已连' }
+      : describeCompactPhasePill(runPhase, effectiveNowMs, ruleRunning || llmRunning);
   const isRawJsonOpen = (key: string): boolean => rawExpandedMap[key] ?? initialExpandAllRawJson;
   const toggleRawJson = (key: string): void =>
     setRawExpandedMap((prev) => ({ ...prev, [key]: !(prev[key] ?? initialExpandAllRawJson) }));
+  const isBadgesOpen = (key: string): boolean => badgesExpandedMap[key] ?? initialExpandAllBadges;
+  const toggleBadges = (key: string): void =>
+    setBadgesExpandedMap((prev) => ({ ...prev, [key]: !(prev[key] ?? initialExpandAllBadges) }));
 
 
   return (
@@ -1262,9 +1363,7 @@ export function AgentConsole({
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderBottom: '1px solid #36312B', flexShrink: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <strong style={{ fontSize: 13.5 }}>🤖 Agent 控制台</strong>
-            <span style={{ fontSize: 10.5, padding: '2px 6px', borderRadius: 999, background: (ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') ? '#14532D' : '#272420', color: (ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') ? '#86EFAC' : '#A69C8E' }}>
-              {replayPlaying ? '回放中' : ruleRunning || llmRunning ? '运行中' : mcpStatus === 'connected' ? (humanPaused ? 'MCP 已暂停' : 'MCP 已连') : '待命'}
-            </span>
+            <AgentCompactStatusBadge pill={compactPhasePill} surface="inline" />
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
@@ -1311,12 +1410,6 @@ export function AgentConsole({
             </button>
           ))}
         </div>
-
-        {phaseBanner.active && (
-          <div style={{ padding: '6px 12px 0', flexShrink: 0 }}>
-            <AgentHeartbeatBanner banner={phaseBanner} onCancelStep={handleCancelCurrentStep} compact />
-          </div>
-        )}
 
         {/* Scrollable Body */}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -2026,7 +2119,10 @@ export function AgentConsole({
                 </button>
               </div>
             </div>
-            <div style={{ maxHeight: inlineLogsMaxHeight, overflowY: 'auto', background: '#12100E', border: '1px solid #2C2824', borderRadius: 6, padding: 6, fontSize: 11, display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <div
+              data-log-stream="inline"
+              style={{ maxHeight: inlineLogsMaxHeight, overflowY: 'auto', background: '#12100E', border: '1px solid #2C2824', borderRadius: 6, padding: 6, fontSize: 11, display: 'flex', flexDirection: 'column', gap: 5 }}
+            >
               {logs.length === 0 && !phaseBanner.active ? (
                 <span style={{ color: '#6E665C' }}>暂无日志，点击启动或单步执行开始…</span>
               ) : (
@@ -2038,12 +2134,19 @@ export function AgentConsole({
                       entry={entry}
                       rawExpanded={isRawJsonOpen(rawKey)}
                       onToggleRaw={() => toggleRawJson(rawKey)}
+                      badgesExpanded={isBadgesOpen(rawKey)}
+                      onToggleBadges={() => toggleBadges(rawKey)}
                     />
                   );
                 })
               )}
-              {phaseBanner.active && (
-                <AgentHeartbeatBanner banner={phaseBanner} onCancelStep={handleCancelCurrentStep} compact />
+              {phaseBanner.active && expandedModal !== 'logs' && (
+                <AgentHeartbeatBanner
+                  banner={phaseBanner}
+                  onCancelStep={handleCancelCurrentStep}
+                  compact
+                  surface="inline"
+                />
               )}
             </div>
           </div>
@@ -2111,11 +2214,7 @@ export function AgentConsole({
                       ? `📡 实时思考与指令日志（${filteredModalLogs.length} / ${logs.length} 条）`
                       : `🧩 Voyager 模型技能库（${agentSkills.length} 项）`}
                 </strong>
-                {(ruleRunning || llmRunning || replayPlaying || mcpStatus === 'connected') && (
-                  <span style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 999, background: '#14532D', color: '#86EFAC', fontWeight: 700 }}>
-                    ● 后台实时同步中
-                  </span>
-                )}
+                <AgentCompactStatusBadge pill={compactPhasePill} surface="modal" />
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -2244,10 +2343,10 @@ export function AgentConsole({
               )}
 
               {expandedModal === 'logs' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12, lineHeight: 1.55 }}>
-                  {phaseBanner.active && (
-                    <AgentHeartbeatBanner banner={phaseBanner} onCancelStep={handleCancelCurrentStep} />
-                  )}
+                <div
+                  data-log-stream="modal"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12, lineHeight: 1.55 }}
+                >
                   {filteredModalLogs.length === 0 && !phaseBanner.active ? (
                     <div style={{ color: '#78716C', fontSize: 12.5 }}>当前筛选条件下暂无日志记录。</div>
                   ) : (
@@ -2259,13 +2358,19 @@ export function AgentConsole({
                           entry={entry}
                           rawExpanded={isRawJsonOpen(rawKey)}
                           onToggleRaw={() => toggleRawJson(rawKey)}
+                          badgesExpanded={isBadgesOpen(rawKey)}
+                          onToggleBadges={() => toggleBadges(rawKey)}
                           showClock
                         />
                       );
                     })
                   )}
-                  {phaseBanner.active && filteredModalLogs.length > 0 && (
-                    <AgentHeartbeatBanner banner={phaseBanner} onCancelStep={handleCancelCurrentStep} />
+                  {phaseBanner.active && (
+                    <AgentHeartbeatBanner
+                      banner={phaseBanner}
+                      onCancelStep={handleCancelCurrentStep}
+                      surface="modal"
+                    />
                   )}
                 </div>
               )}

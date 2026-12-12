@@ -30,7 +30,7 @@ describe('M57: Headless Multi-Session Gym HTTP Environment Server & Python Quick
       // 1. Scenarios & Tools discovery endpoints
       const scRes = await callGym('GET', '/env/scenarios');
       expect(scRes.status).toBe(200);
-      expect((scRes.json.scenarios as unknown[]).length).toBe(4);
+      expect((scRes.json.scenarios as unknown[]).length).toBe(5);
 
       const toolsCompact = await callGym('GET', '/env/tools?profile=compact');
       const toolsGranular = await callGym('GET', '/env/tools?profile=granular');
